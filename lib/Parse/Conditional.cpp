@@ -15,6 +15,8 @@
 
 #include <algorithm>
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
@@ -41,12 +43,11 @@ public:
   ConfigRuntime(Pruner &Pruner, uint32_t UseIndex, unsigned Depth)
       : P(&Pruner), UseIndex(UseIndex), Depth(Depth) {}
 
-  llvm::Expected<meta::Value> findConstant(llvm::StringRef Name) override;
-  llvm::Expected<meta::Value> call(llvm::StringRef Callee,
-                                   llvm::ArrayRef<meta::Value> Arguments,
-                                   TokenIndex Location) override;
-  llvm::Expected<meta::Value> evaluatePredicate(llvm::StringRef Expression,
-                                                TokenIndex Location) override;
+  Expected<meta::Value> findConstant(StringRef Name) override;
+  Expected<meta::Value> call(StringRef Callee, ArrayRef<meta::Value> Arguments,
+                             TokenIndex Location) override;
+  Expected<meta::Value> evaluatePredicate(StringRef Expression,
+                                          TokenIndex Location) override;
   bool allowsBuilderCalls() const override { return false; }
 
 private:
@@ -64,7 +65,7 @@ public:
   TokenizedBuffer run() {
     collectConfigFunctions();
     diagnoseMetaIfInMetaBodies();
-    llvm::SmallVector<Token, 0> Output;
+    SmallVector<Token, 0> Output;
     Output.reserve(Tokens.size());
     filter(0, static_cast<uint32_t>(Tokens.size() - 1), Output);
     Output.push_back(Token{
@@ -109,7 +110,7 @@ private:
 
     // Mark the opening brace of every meta body, then walk the braces once to
     // track whether the current token is inside one.
-    llvm::DenseSet<uint32_t> BodyOpenings;
+    DenseSet<uint32_t> BodyOpenings;
     for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
       bool Definition =
           (keyword(I, "meta") && keyword(I + 1, "define")) ||
@@ -122,9 +123,9 @@ private:
         BodyOpenings.insert(Open);
     }
 
-    llvm::SmallVector<bool, 0> BodyStack;
+    SmallVector<bool, 0> BodyStack;
     unsigned MetaBodyDepth = 0;
-    llvm::DenseSet<uint32_t> Reported;
+    DenseSet<uint32_t> Reported;
     for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
       if (at(I, TokenKind::LBrace)) {
         bool MetaBody = BodyOpenings.contains(I);
@@ -153,7 +154,7 @@ private:
     return Index < Tokens.size() &&
            Tokens.getToken(TokenIndex(Index)).Kind == Kind;
   }
-  bool keyword(uint32_t Index, llvm::StringRef Text) const {
+  bool keyword(uint32_t Index, StringRef Text) const {
     return at(Index, TokenKind::Identifier) &&
            Tokens.getSpelling(TokenIndex(Index)) == Text;
   }
@@ -193,15 +194,15 @@ private:
   }
 
   std::string conditionText(uint32_t Begin, uint32_t End) const {
-    llvm::SmallVector<llvm::StringRef, 0> Spellings;
+    SmallVector<StringRef, 0> Spellings;
     Spellings.reserve(End - Begin);
     for (uint32_t I = Begin; I < End; ++I)
       Spellings.push_back(Tokens.getSpelling(TokenIndex(I)));
-    return llvm::join(Spellings, " ");
+    return join(Spellings, " ");
   }
 
-  static bool isTypeSpelling(llvm::StringRef Spelling) {
-    if (llvm::StringSwitch<bool>(Spelling)
+  static bool isTypeSpelling(StringRef Spelling) {
+    if (StringSwitch<bool>(Spelling)
             .Cases({"str", "ptr", "void", "float", "double", "half", "bfloat",
                     "fp128", "x86_fp80", "ppc_fp128", "type", "symbol", "value",
                     "code", "list"},
@@ -210,11 +211,10 @@ private:
       return true;
     if (!Spelling.starts_with("i") || Spelling.size() < 2)
       return false;
-    return llvm::all_of(Spelling.drop_front(),
-                        [](char C) { return llvm::isDigit(C); });
+    return all_of(Spelling.drop_front(), [](char C) { return isDigit(C); });
   }
 
-  static std::string unquote(llvm::StringRef Text) {
+  static std::string unquote(StringRef Text) {
     if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
       Text = Text.slice(1, Text.size() - 1);
     std::string Result;
@@ -246,13 +246,12 @@ private:
   }
 
   static llvm::Error reportedError() {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "pllvm-config-reported");
+    return createStringError(inconvertibleErrorCode(), "pllvm-config-reported");
   }
 
   /// Keeps a malformed predicate in a diagnostic readable when the source is
   /// long or deeply nested.
-  static std::string diagnosticText(llvm::StringRef Text) {
+  static std::string diagnosticText(StringRef Text) {
     constexpr size_t MaxLength = 80;
     if (Text.size() <= MaxLength)
       return Text.str();
@@ -261,15 +260,15 @@ private:
     return Result;
   }
 
-  llvm::Expected<meta::Value> evaluateValue(uint32_t Begin, uint32_t End,
-                                            uint32_t UseIndex);
-  llvm::Expected<meta::Value>
-  callConfigFunction(llvm::StringRef Callee,
-                     llvm::ArrayRef<meta::Value> Arguments, TokenIndex Location,
-                     uint32_t UseIndex, unsigned Depth);
-  llvm::Expected<meta::Value>
-  evaluateBuiltin(llvm::StringRef Name, llvm::ArrayRef<meta::Value> Arguments,
-                  SourceLocation Location);
+  Expected<meta::Value> evaluateValue(uint32_t Begin, uint32_t End,
+                                      uint32_t UseIndex);
+  Expected<meta::Value> callConfigFunction(StringRef Callee,
+                                           ArrayRef<meta::Value> Arguments,
+                                           TokenIndex Location,
+                                           uint32_t UseIndex, unsigned Depth);
+  Expected<meta::Value> evaluateBuiltin(StringRef Name,
+                                        ArrayRef<meta::Value> Arguments,
+                                        SourceLocation Location);
   bool configFunctionImpure(const ConfigFunction &Definition) const;
 
   /// Evaluates a `meta if` condition with the same grammar as `#[cfg]`:
@@ -362,7 +361,7 @@ private:
       unsigned ErrorsBefore = Diagnostics.getErrorCount();
       auto Value = evaluateValue(Name, CallEnd, UseIndex);
       if (!Value) {
-        std::string Message = llvm::toString(Value.takeError());
+        std::string Message = toString(Value.takeError());
         // The runtime reports predicate and argument errors at their source
         // locations; do not follow them with an engine-level message.
         if (Message.find("pllvm-config-reported") == std::string::npos &&
@@ -406,12 +405,12 @@ private:
       return false;
     }
     std::string Text = conditionText(Start, Position);
-    llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Text);
+    Expected<bool> Evaluated = ConfigRef.evaluateChecked(Text);
     if (!Evaluated) {
       Diagnostics.report(
           DiagnosticID::err_cfg_predicate,
           Tokens.getLocation(TokenIndex(Start)),
-          {diagnosticText(Text), llvm::toString(Evaluated.takeError())});
+          {diagnosticText(Text), toString(Evaluated.takeError())});
       Ok = false;
       return false;
     }
@@ -451,7 +450,7 @@ private:
       }
       unsigned Depth = 1;
       bool Closed = false;
-      llvm::SmallVector<llvm::StringRef, 8> PredicateTokens;
+      SmallVector<StringRef, 8> PredicateTokens;
       for (uint32_t K = Open + 1; K < Close; ++K) {
         const Token &Token = Tokens.getToken(TokenIndex(K));
         if (Token.Kind == TokenKind::LParen)
@@ -464,7 +463,7 @@ private:
         }
         PredicateTokens.push_back(Tokens.getSpelling(TokenIndex(K)));
       }
-      std::string Predicate = llvm::join(PredicateTokens, " ");
+      std::string Predicate = join(PredicateTokens, " ");
       if (!Closed) {
         if (Report)
           Diagnostics.report(DiagnosticID::err_cfg_predicate,
@@ -479,12 +478,12 @@ private:
           return false;
         continue;
       }
-      llvm::Expected<bool> Evaluated = ConfigRef.evaluateChecked(Predicate);
+      Expected<bool> Evaluated = ConfigRef.evaluateChecked(Predicate);
       if (!Evaluated) {
         Diagnostics.report(
             DiagnosticID::err_cfg_predicate,
             Tokens.getLocation(TokenIndex(Open)),
-            {diagnosticText(Predicate), llvm::toString(Evaluated.takeError())});
+            {diagnosticText(Predicate), toString(Evaluated.takeError())});
         return false;
       }
       if (!*Evaluated)
@@ -539,9 +538,9 @@ private:
   void validateBranch(uint32_t Begin, uint32_t End, bool FunctionBody) {
     if (Begin >= End)
       return;
-    llvm::SmallVector<Token, 0> SyntheticTokens;
-    auto AddSynthetic = [&](llvm::StringRef Text, TokenKind Kind,
-                            llvm::DenseMap<uint32_t, std::string> &Spellings,
+    SmallVector<Token, 0> SyntheticTokens;
+    auto AddSynthetic = [&](StringRef Text, TokenKind Kind,
+                            DenseMap<uint32_t, std::string> &Spellings,
                             uint32_t Offset, uint32_t Line) {
       uint32_t Index = static_cast<uint32_t>(SyntheticTokens.size());
       SyntheticTokens.push_back(
@@ -549,8 +548,8 @@ private:
       Spellings[Index] = Text.str();
       (void)Line;
     };
-    llvm::DenseMap<uint32_t, std::string> Spellings;
-    llvm::DenseMap<uint32_t, uint32_t> Lines;
+    DenseMap<uint32_t, std::string> Spellings;
+    DenseMap<uint32_t, uint32_t> Lines;
     uint32_t Offset = Tokens.getToken(TokenIndex(Begin)).Offset;
     uint32_t Line = Tokens.getLine(TokenIndex(Begin));
     if (FunctionBody) {
@@ -584,8 +583,7 @@ private:
         std::move(Buffer), Diagnostics);
   }
 
-  void filter(uint32_t Begin, uint32_t End,
-              llvm::SmallVectorImpl<Token> &Output) {
+  void filter(uint32_t Begin, uint32_t End, SmallVectorImpl<Token> &Output) {
     uint32_t I = Begin;
     while (I < End) {
       if (at(I, TokenKind::Hash) && at(I + 1, TokenKind::LBracket)) {
@@ -808,7 +806,7 @@ private:
   const TokenizedBuffer &Tokens;
   const Config &ConfigRef;
   DiagnosticEngine &Diagnostics;
-  llvm::StringMap<ConfigFunction> ConfigFunctions;
+  StringMap<ConfigFunction> ConfigFunctions;
   bool FunctionBody = false;
   bool PendingFunction = false;
   unsigned BraceDepth = 0;
@@ -820,18 +818,18 @@ private:
 
 } // namespace
 
-llvm::Expected<meta::Value> Pruner::evaluateValue(uint32_t Begin, uint32_t End,
-                                                  uint32_t UseIndex) {
+Expected<meta::Value> Pruner::evaluateValue(uint32_t Begin, uint32_t End,
+                                            uint32_t UseIndex) {
   while (Begin < End && at(Begin, TokenKind::Identifier) &&
          isTypeSpelling(Tokens.getSpelling(TokenIndex(Begin))))
     ++Begin;
   if (Begin >= End)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "expected a configuration value");
+    return createStringError(inconvertibleErrorCode(),
+                             "expected a configuration value");
   if (at(Begin, TokenKind::GlobalName)) {
     std::string Callee = Tokens.getSpelling(TokenIndex(Begin)).str();
     uint32_t Index = Begin + 1;
-    llvm::SmallVector<meta::Value, 4> Arguments;
+    SmallVector<meta::Value, 4> Arguments;
     if (Index < End && at(Index, TokenKind::LParen)) {
       ++Index;
       while (Index < End && !at(Index, TokenKind::RParen)) {
@@ -871,9 +869,9 @@ llvm::Expected<meta::Value> Pruner::evaluateValue(uint32_t Begin, uint32_t End,
   if (Begin < End && at(Begin, TokenKind::Integer)) {
     uint64_t Value = 0;
     if (Tokens.getSpelling(TokenIndex(Begin)).getAsInteger(10, Value))
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "invalid integer in config condition");
-    llvm::APInt Integer(64, Value);
+      return createStringError(inconvertibleErrorCode(),
+                               "invalid integer in config condition");
+    APInt Integer(64, Value);
     if (Negative)
       Integer = -Integer;
     return meta::Value::integer(Integer);
@@ -883,25 +881,26 @@ llvm::Expected<meta::Value> Pruner::evaluateValue(uint32_t Begin, uint32_t End,
     return meta::Value::text(meta::ValueKind::String,
                              unquote(Tokens.getSpelling(TokenIndex(Begin))));
   if (keyword(Begin, "true"))
-    return meta::Value::integer(llvm::APInt(1, 1));
+    return meta::Value::integer(APInt(1, 1));
   if (keyword(Begin, "false"))
-    return meta::Value::integer(llvm::APInt(1, 0));
-  return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                 "unsupported configuration value");
+    return meta::Value::integer(APInt(1, 0));
+  return createStringError(inconvertibleErrorCode(),
+                           "unsupported configuration value");
 }
 
-llvm::Expected<meta::Value> Pruner::callConfigFunction(
-    llvm::StringRef Callee, llvm::ArrayRef<meta::Value> Arguments,
-    TokenIndex Location, uint32_t UseIndex, unsigned Depth) {
+Expected<meta::Value>
+Pruner::callConfigFunction(StringRef Callee, ArrayRef<meta::Value> Arguments,
+                           TokenIndex Location, uint32_t UseIndex,
+                           unsigned Depth) {
   if (Depth > 64)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "recursive config function");
+    return createStringError(inconvertibleErrorCode(),
+                             "recursive config function");
   SourceLocation SourceLocation = Tokens.getLocation(Location);
   std::string Name = Callee.str();
-  if (llvm::StringRef(Name).starts_with("@"))
+  if (StringRef(Name).starts_with("@"))
     Name.erase(0, 1);
-  if (llvm::StringRef(Name).starts_with("pllvm.")) {
-    if (llvm::StringSwitch<bool>(Name)
+  if (StringRef(Name).starts_with("pllvm.")) {
+    if (StringSwitch<bool>(Name)
             .Cases({"pllvm.cfg", "pllvm.cfg_value", "pllvm.llvm_version",
                     "pllvm.llvm_version_full", "pllvm.llvm_version_at_least",
                     "pllvm.target_triple", "pllvm.target_arch",
@@ -953,10 +952,9 @@ llvm::Expected<meta::Value> Pruner::callConfigFunction(
   return Engine.execute(Function, Arguments);
 }
 
-llvm::Expected<meta::Value>
-Pruner::evaluateBuiltin(llvm::StringRef Name,
-                        llvm::ArrayRef<meta::Value> Arguments,
-                        SourceLocation Location) {
+Expected<meta::Value> Pruner::evaluateBuiltin(StringRef Name,
+                                              ArrayRef<meta::Value> Arguments,
+                                              SourceLocation Location) {
   auto StringArgument = [&](size_t Index) -> std::optional<std::string> {
     if (Index >= Arguments.size() ||
         (Arguments[Index].Kind != meta::ValueKind::String &&
@@ -970,14 +968,14 @@ Pruner::evaluateBuiltin(llvm::StringRef Name,
       return std::nullopt;
     return Arguments[Index].Integer.getZExtValue();
   };
-  auto Invalid = [&](llvm::StringRef Expected) {
+  auto Invalid = [&](StringRef Expected) {
     Diagnostics.report(
         DiagnosticID::err_meta_diagnostic, Location,
         {"invalid arguments to '@" + Name.str() + "': " + Expected.str()});
     return reportedError();
   };
   auto BoolValue = [](bool Value) {
-    return meta::Value::integer(llvm::APInt(1, Value ? 1 : 0));
+    return meta::Value::integer(APInt(1, Value ? 1 : 0));
   };
   if (Name == "pllvm.cfg") {
     auto Value = StringArgument(0);
@@ -994,7 +992,7 @@ Pruner::evaluateBuiltin(llvm::StringRef Name,
                              Configured ? Configured->str() : std::string());
   }
   if (Name == "pllvm.llvm_version")
-    return meta::Value::integer(llvm::APInt(64, ConfigRef.getLLVMVersion()));
+    return meta::Value::integer(APInt(64, ConfigRef.getLLVMVersion()));
   if (Name == "pllvm.llvm_version_full")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getLLVMVersionFull().str());
@@ -1016,7 +1014,7 @@ Pruner::evaluateBuiltin(llvm::StringRef Name,
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getEnvironment().str());
   if (Name == "pllvm.target_pointer_width")
-    return meta::Value::integer(llvm::APInt(64, ConfigRef.getPointerWidth()));
+    return meta::Value::integer(APInt(64, ConfigRef.getPointerWidth()));
   if (Name == "pllvm.target_cpu")
     return meta::Value::text(meta::ValueKind::String,
                              ConfigRef.getTargetCPU().str());
@@ -1072,32 +1070,30 @@ bool Pruner::configFunctionImpure(const ConfigFunction &Definition) const {
   return false;
 }
 
-llvm::Expected<meta::Value> ConfigRuntime::findConstant(llvm::StringRef Name) {
-  return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                 "unknown compile-time constant '$" +
-                                     Name.str() + "'");
+Expected<meta::Value> ConfigRuntime::findConstant(StringRef Name) {
+  return createStringError(inconvertibleErrorCode(),
+                           "unknown compile-time constant '$" + Name.str() +
+                               "'");
 }
 
-llvm::Expected<meta::Value>
-ConfigRuntime::call(llvm::StringRef Callee,
-                    llvm::ArrayRef<meta::Value> Arguments,
-                    TokenIndex Location) {
+Expected<meta::Value> ConfigRuntime::call(StringRef Callee,
+                                          ArrayRef<meta::Value> Arguments,
+                                          TokenIndex Location) {
   return P->callConfigFunction(Callee, Arguments, Location, UseIndex, Depth);
 }
 
-llvm::Expected<meta::Value>
-ConfigRuntime::evaluatePredicate(llvm::StringRef Expression,
-                                 TokenIndex Location) {
-  llvm::Expected<bool> Evaluated = P->ConfigRef.evaluateChecked(Expression);
+Expected<meta::Value> ConfigRuntime::evaluatePredicate(StringRef Expression,
+                                                       TokenIndex Location) {
+  Expected<bool> Evaluated = P->ConfigRef.evaluateChecked(Expression);
   if (!Evaluated) {
     SourceLocation DiagnosticLocation =
         Location.isValid() ? P->Tokens.getLocation(Location) : SourceLocation();
-    P->Diagnostics.report(DiagnosticID::err_cfg_predicate, DiagnosticLocation,
-                          {Pruner::diagnosticText(Expression),
-                           llvm::toString(Evaluated.takeError())});
+    P->Diagnostics.report(
+        DiagnosticID::err_cfg_predicate, DiagnosticLocation,
+        {Pruner::diagnosticText(Expression), toString(Evaluated.takeError())});
     return Pruner::reportedError();
   }
-  return meta::Value::integer(llvm::APInt(1, *Evaluated ? 1 : 0));
+  return meta::Value::integer(APInt(1, *Evaluated ? 1 : 0));
 }
 
 TokenizedBuffer pruneConditionalTokens(TokenizedBuffer Tokens,

@@ -6,11 +6,13 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Writes a deterministic C header for functions marked #[c_export].
-llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
-                         llvm::StringRef HeaderName);
+llvm::Error writeCHeader(const semir::Module &Module, raw_ostream &Os,
+                         StringRef HeaderName);
 
 } // namespace pllvm
 

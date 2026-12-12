@@ -18,19 +18,20 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
 namespace {
 
 struct NullCImportHooks : CImportHooks {
-  bool hasFunction(llvm::StringRef) const override { return false; }
-  void addFunction(llvm::StringRef, semir::FunctionId) override {}
-  bool hasGlobal(llvm::StringRef) const override { return false; }
-  void addGlobal(llvm::StringRef, semir::GlobalId) override {}
-  bool hasConstant(llvm::StringRef) const override { return false; }
-  void addConstant(llvm::StringRef, semir::TypeId, semir::ConstantId) override {
-  }
-  void addNamedType(llvm::StringRef, semir::TypeId) override {}
+  bool hasFunction(StringRef) const override { return false; }
+  void addFunction(StringRef, semir::FunctionId) override {}
+  bool hasGlobal(StringRef) const override { return false; }
+  void addGlobal(StringRef, semir::GlobalId) override {}
+  bool hasConstant(StringRef) const override { return false; }
+  void addConstant(StringRef, semir::TypeId, semir::ConstantId) override {}
+  void addNamedType(StringRef, semir::TypeId) override {}
   void applyFunctionDefaults(semir::Function &) override {}
   bool exportsDeclarations() const override { return false; }
 };
@@ -43,7 +44,7 @@ CImporter::Impl::Impl(semir::Module &Module, CImportOptions CImportOpts,
       Diagnostics(Diagnostics) {
   std::string Triple = Options.TargetTriple;
   if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
+    Triple = sys::getDefaultTargetTriple();
   TargetTriple = llvm::Triple(Triple);
   PointerWidth = TargetTriple.isArch64Bit() ? 64 : 32;
 }
@@ -55,18 +56,17 @@ CImporter::CImporter(semir::Module &Module, CImportOptions Options,
 
 CImporter::~CImporter() = default;
 
-bool CImporter::isSkippedMacro(llvm::StringRef QualifiedName) const {
+bool CImporter::isSkippedMacro(StringRef QualifiedName) const {
   return Implementation->SkippedMacros.contains(QualifiedName);
 }
 
-void CImporter::importHeader(llvm::StringRef Header,
-                             llvm::StringRef NameSpace) {
+void CImporter::importHeader(StringRef Header, StringRef NameSpace) {
   std::string Owned = Header.str();
   Implementation->importCHeaders(Owned, NameSpace);
 }
 
-void CImporter::importHeaders(llvm::ArrayRef<std::string> Headers,
-                              llvm::StringRef NameSpace) {
+void CImporter::importHeaders(ArrayRef<std::string> Headers,
+                              StringRef NameSpace) {
   Implementation->importCHeaders(Headers, NameSpace);
 }
 
@@ -74,22 +74,23 @@ bool CImporter::isCAbiAggregate(semir::TypeId Type) const {
   return Implementation->isCAbiAggregate(Type);
 }
 
-bool CImporter::classifyCAbiSignature(
-    semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
-    CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
+bool CImporter::classifyCAbiSignature(semir::TypeId ReturnType,
+                                      ArrayRef<semir::TypeId> Params,
+                                      CAbiInfo &ReturnAbi,
+                                      SmallVectorImpl<CAbiInfo> &ParameterAbi) {
   return Implementation->classifyCAbiSignature(ReturnType, Params, ReturnAbi,
                                                ParameterAbi);
 }
 
 void CImporter::createCExportWrapper(semir::FunctionId SourceFunction,
-                                     llvm::ArrayRef<CAbiInfo> ParameterAbi,
+                                     ArrayRef<CAbiInfo> ParameterAbi,
                                      CAbiInfo ReturnAbi) {
   Implementation->createCExportWrapper(SourceFunction, ParameterAbi, ReturnAbi);
 }
 
 void CImporter::addCAbiAttributes(semir::Function &Function,
                                   const CAbiInfo &ReturnAbi,
-                                  llvm::ArrayRef<CAbiInfo> ParameterAbi) {
+                                  ArrayRef<CAbiInfo> ParameterAbi) {
   Implementation->addABIAttributes(Function, ReturnAbi, ParameterAbi);
 }
 
@@ -97,12 +98,12 @@ void CImporter::addTargetExtensionAttributes(semir::Function &Function) {
   Implementation->addTargetExtensionAttributes(Function);
 }
 
-bool CImporter::queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts) {
+bool CImporter::queryLayouts(StringRef Source, CImportLayouts &Layouts) {
   return Implementation->collectLayouts(Source, Layouts);
 }
 
 uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
-                                         llvm::ArrayRef<std::string> Headers) {
+                                         ArrayRef<std::string> Headers) {
   if (Headers.empty())
     return 0;
   CImportCache Cache(Options, Headers, /*Persistent=*/false);
@@ -120,11 +121,9 @@ uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
   if (!Unit)
     return 0;
   uint64_t Hash = 0;
-  auto Mix = [&](llvm::StringRef Value) {
-    Hash = llvm::hash_combine(Hash, Value);
-  };
+  auto Mix = [&](StringRef Value) { Hash = hash_combine(Hash, Value); };
   clang::SourceManager &SourceManager = Unit->Unit->getSourceManager();
-  llvm::StringRef MainFile;
+  StringRef MainFile;
   if (auto Main =
           SourceManager.getFileEntryRefForID(SourceManager.getMainFileID()))
     MainFile = Main->getName();
@@ -136,7 +135,7 @@ uint64_t CImporter::headerSetFingerprint(const CImportOptions &Options,
     if (Dependency.first == MainFile)
       continue;
     Mix(Dependency.first);
-    Mix(llvm::utohexstr(Dependency.second));
+    Mix(utohexstr(Dependency.second));
   }
   Mix(pllvm::version());
   Mix(clang::getClangFullVersion());

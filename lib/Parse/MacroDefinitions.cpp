@@ -8,6 +8,8 @@
 #include <atomic>
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 namespace {
@@ -32,10 +34,10 @@ uint32_t Expander::findMatching(uint32_t Open, TokenKind OpenKind,
 
 std::shared_ptr<TokenizedBuffer> Expander::copyRange(uint32_t Begin,
                                                      uint32_t End) {
-  llvm::SmallVector<Token, 0> CopiedTokens;
+  SmallVector<Token, 0> CopiedTokens;
   CopiedTokens.reserve(End - Begin + 2);
-  llvm::DenseMap<uint32_t, std::string> Spellings;
-  llvm::DenseMap<uint32_t, uint32_t> Lines;
+  DenseMap<uint32_t, std::string> Spellings;
+  DenseMap<uint32_t, uint32_t> Lines;
   for (uint32_t I = Begin; I <= End; ++I) {
     uint32_t Index = static_cast<uint32_t>(CopiedTokens.size());
     CopiedTokens.push_back(Tokens.getToken(TokenIndex(I)));
@@ -69,9 +71,9 @@ void Expander::collectDefinitions() {
 
 void Expander::buildQuoteTemplates(
     TokenizedBuffer &Buffer, TokenIndex BodyOpen, TokenIndex BodyClose,
-    llvm::ArrayRef<meta::Parameter> Parameters,
-    llvm::SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &Quotes,
-    llvm::DenseMap<uint32_t, uint64_t> &QuoteIds) {
+    ArrayRef<meta::Parameter> Parameters,
+    SmallVectorImpl<std::shared_ptr<QuoteTemplate>> &Quotes,
+    DenseMap<uint32_t, uint64_t> &QuoteIds) {
   auto FindMatchingInBuffer = [&](uint32_t Open, TokenKind OpenKind,
                                   TokenKind CloseKind) -> uint32_t {
     unsigned Depth = 0;
@@ -111,16 +113,15 @@ void Expander::buildQuoteTemplates(
   // Infer code/type/symbol/value kinds for local meta variables in the macro
   // body. Parameters are resolved first; this covers values such as
   // `$frag = call code @helper()`.
-  llvm::StringMap<TemplateSpliceKind> Locals;
+  StringMap<TemplateSpliceKind> Locals;
   for (uint32_t I = BodyOpen.getRawEncoding() + 1;
        I + 2 < BodyClose.getRawEncoding(); ++I) {
     if (Buffer.getToken(TokenIndex(I)).Kind != TokenKind::MetaName ||
         Buffer.getToken(TokenIndex(I + 1)).Kind != TokenKind::Equal)
       continue;
-    llvm::StringRef Name = Buffer.getSpelling(TokenIndex(I)).drop_front();
+    StringRef Name = Buffer.getSpelling(TokenIndex(I)).drop_front();
     uint32_t Rhs = I + 2;
-    auto KindOf =
-        [&](llvm::StringRef Spelling) -> std::optional<TemplateSpliceKind> {
+    auto KindOf = [&](StringRef Spelling) -> std::optional<TemplateSpliceKind> {
       if (Spelling == "quote" || Spelling == "code")
         return TemplateSpliceKind::Code;
       if (Spelling == "type")
@@ -140,7 +141,7 @@ void Expander::buildQuoteTemplates(
     };
     if (Buffer.getToken(TokenIndex(Rhs)).Kind != TokenKind::Identifier)
       continue;
-    llvm::StringRef Spelling = Buffer.getSpelling(TokenIndex(Rhs));
+    StringRef Spelling = Buffer.getSpelling(TokenIndex(Rhs));
     if (Spelling == "call") {
       if (Rhs + 1 >= BodyClose.getRawEncoding())
         continue;
@@ -187,7 +188,7 @@ void Expander::buildQuoteTemplates(
     uint32_t PreviousSourceLine = ~0u;
 
     auto AppendToken = [](SyntaxFragment &Fragment, TokenKind Kind,
-                          llvm::StringRef Spelling, uint32_t Line) {
+                          StringRef Spelling, uint32_t Line) {
       Token Token{Kind, 0, static_cast<uint32_t>(Spelling.size())};
       uint32_t Position = static_cast<uint32_t>(Fragment.Tokens.size());
       Fragment.Tokens.push_back(Token);
@@ -195,9 +196,9 @@ void Expander::buildQuoteTemplates(
       Fragment.Lines[Position] = Line;
     };
     auto AppendPlaceholder = [&](SyntaxFragment &Fragment,
-                                 llvm::SmallVectorImpl<uint32_t> &TokenSlots,
+                                 SmallVectorImpl<uint32_t> &TokenSlots,
                                  uint32_t SlotIndex, TokenKind Kind,
-                                 llvm::StringRef Spelling, uint32_t Line) {
+                                 StringRef Spelling, uint32_t Line) {
       AppendToken(Fragment, Kind, Spelling, Line);
       TokenSlots.push_back(SlotIndex);
     };
@@ -205,7 +206,7 @@ void Expander::buildQuoteTemplates(
     for (uint32_t J = Open + 1; J < Close; ++J) {
       TokenIndex Token(J);
       TokenKind Kind = Buffer.getToken(Token).Kind;
-      llvm::StringRef Spelling = Buffer.getSpelling(Token);
+      StringRef Spelling = Buffer.getSpelling(Token);
       uint32_t Line = Buffer.getLine(Token);
       if (Line != PreviousSourceLine) {
         ++TemplateLine;
@@ -254,7 +255,7 @@ void Expander::buildQuoteTemplates(
         continue;
       }
 
-      llvm::StringRef Name = Spelling.drop_front();
+      StringRef Name = Spelling.drop_front();
       const meta::Parameter *Parameter = nullptr;
       uint32_t ParameterIndex = 0;
       for (uint32_t P = 0; P != Parameters.size(); ++P) {
@@ -291,7 +292,7 @@ void Expander::buildQuoteTemplates(
       BodySlot.TemplateBegin =
           static_cast<uint32_t>(BodyTemplate.Tokens.size());
       std::string Placeholder = "__pllvm_splice_" + std::to_string(SlotIndex);
-      auto AppendBoth = [&](TokenKind PlaceholderKind, llvm::StringRef Text,
+      auto AppendBoth = [&](TokenKind PlaceholderKind, StringRef Text,
                             uint32_t PlaceholderLine) {
         AppendPlaceholder(ModuleTemplate, NewQuoteTemplate->ModuleTokenSlot,
                           SlotIndex, PlaceholderKind, Text, PlaceholderLine);
@@ -498,8 +499,8 @@ void Expander::collectMacroDefinitions() {
         size_t Colon = Display.rfind(':');
         if (Colon != std::string::npos) {
           uint64_t Line = 0;
-          if (!llvm::StringRef(Display).drop_front(Colon + 1).getAsInteger(
-                  10, Line)) {
+          if (!StringRef(Display).drop_front(Colon + 1).getAsInteger(10,
+                                                                     Line)) {
             Macro.OriginFile = Display.substr(0, Colon);
             Macro.OriginLine = static_cast<uint32_t>(Line);
           } else {
@@ -519,11 +520,11 @@ void Expander::collectMacroDefinitions() {
         meta::parseParameters(*Macro.Buffer, ParamsBegin, ParamsEnd, true);
     if (!Parameters) {
       Diagnostics.report(DiagnosticID::err_macro_invalid, Macro.Location,
-                         {llvm::toString(Parameters.takeError())});
+                         {toString(Parameters.takeError())});
       continue;
     }
     Macro.Parameters = std::move(*Parameters);
-    llvm::StringSet<> ParameterNames;
+    StringSet<> ParameterNames;
     for (const meta::Parameter &Parameter : Macro.Parameters) {
       if (Parameter.Name.empty())
         continue;
@@ -564,13 +565,13 @@ void Expander::collectMetaDefinitions() {
       return Tokens.getLine(TokenIndex(Index)) !=
              Tokens.getLine(TokenIndex(Index - 1));
     };
-    auto IsHeaderTypeName = [](llvm::StringRef Spelling) {
+    auto IsHeaderTypeName = [](StringRef Spelling) {
       if (Spelling.starts_with("i") || Spelling.starts_with("b")) {
-        llvm::StringRef Digits = Spelling.drop_front();
+        StringRef Digits = Spelling.drop_front();
         return !Digits.empty() &&
-               llvm::all_of(Digits, [](char C) { return llvm::isDigit(C); });
+               all_of(Digits, [](char C) { return isDigit(C); });
       }
-      return llvm::StringSwitch<bool>(Spelling)
+      return StringSwitch<bool>(Spelling)
           .Cases({"void", "ptr", "str", "float", "double", "half", "bfloat",
                   "fp128", "x86_fp80", "ppc_fp128", "type", "symbol", "code",
                   "value", "module", "list", "token", "label"},
@@ -727,7 +728,7 @@ void Expander::collectMetaDefinitions() {
     if (ReturnBegin < ReturnEnd &&
         Definition.Buffer->getToken(TokenIndex(ReturnBegin)).Kind ==
             TokenKind::Identifier) {
-      llvm::StringRef ReturnName =
+      StringRef ReturnName =
           Definition.Buffer->getSpelling(TokenIndex(ReturnBegin));
       unsigned Bits = 0;
       if (ReturnName == "code") {
@@ -779,7 +780,7 @@ void Expander::collectNamedTypes() {
   for (uint32_t I = 0; I + 2 < Tokens.size(); ++I) {
     if (at(I, TokenKind::LocalName) && at(I + 1, TokenKind::Equal) &&
         keyword(I + 2, "type")) {
-      llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
+      StringRef Name = Tokens.getSpelling(TokenIndex(I));
       if (Name.starts_with("%"))
         Name = Name.drop_front();
       NamedTypeNames.insert(Name);
@@ -791,7 +792,7 @@ void Expander::buildEnclosingBraces() {
   BracesBuilt = true;
   EnclosingBraces.assign(Tokens.size(), TokenIndex::InvalidIndex);
   BraceOwners.assign(Tokens.size(), -1);
-  llvm::SmallVector<uint32_t, 0> Open;
+  SmallVector<uint32_t, 0> Open;
   for (uint32_t I = 0; I < Tokens.size(); ++I) {
     if (!Open.empty())
       EnclosingBraces[I] = Open.back();

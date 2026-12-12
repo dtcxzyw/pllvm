@@ -3,6 +3,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 bool InstructionParserImpl::parseAggregate() {
   if (OpcodeName == "bitextract") {
@@ -59,8 +61,8 @@ bool InstructionParserImpl::parseAggregate() {
   }
   if (OpcodeName == "extractvalue") {
     auto Aggregate = parseInstructionTypedValue();
-    llvm::SmallVector<semir::ValueId, 4> Operands = {Aggregate.second};
-    llvm::SmallVector<unsigned, 4> Indices;
+    SmallVector<semir::ValueId, 4> Operands = {Aggregate.second};
+    SmallVector<unsigned, 4> Indices;
     semir::TypeId CurrentType = Aggregate.first;
     parseAggregateIndices(CurrentType, Indices);
     InstructionEmission &Inst =
@@ -73,9 +75,9 @@ bool InstructionParserImpl::parseAggregate() {
     auto Aggregate = parseInstructionTypedValue();
     Cursor.consume(TokenKind::Comma);
     auto Element = parseInstructionTypedValue();
-    llvm::SmallVector<semir::ValueId, 4> Operands = {Aggregate.second,
-                                                     Element.second};
-    llvm::SmallVector<unsigned, 4> Indices;
+    SmallVector<semir::ValueId, 4> Operands = {Aggregate.second,
+                                               Element.second};
+    SmallVector<unsigned, 4> Indices;
     semir::TypeId CurrentType = Aggregate.first;
     parseAggregateIndices(CurrentType, Indices);
     InstructionEmission &Inst =

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 /// Finds the matching closing token at or before `Limit`. Returns `Limit` when
@@ -51,17 +53,17 @@ ParserImpl::insertionAt(TokenIndex Index, const MacroInsertion *Exclude) const {
   return Best;
 }
 
-llvm::SmallVector<const MacroInsertion *, 2>
+SmallVector<const MacroInsertion *, 2>
 ParserImpl::nestedInsertions(const MacroInsertion &Outer, uint32_t Begin,
                              uint32_t End) const {
-  llvm::SmallVector<const MacroInsertion *, 2> Candidates;
+  SmallVector<const MacroInsertion *, 2> Candidates;
   // The index is sorted by start token, so only insertions that can begin in
   // [Begin, End) need to be examined.
   const auto *First =
-      llvm::lower_bound(SortedInsertions, Begin,
-                        [](const MacroInsertion *Candidate, uint32_t Start) {
-                          return Candidate->TokenStart < Start;
-                        });
+      lower_bound(SortedInsertions, Begin,
+                  [](const MacroInsertion *Candidate, uint32_t Start) {
+                    return Candidate->TokenStart < Start;
+                  });
   for (const auto *It = First;
        It != SortedInsertions.end() && (*It)->TokenStart < End; ++It) {
     const MacroInsertion *Candidate = *It;
@@ -72,7 +74,7 @@ ParserImpl::nestedInsertions(const MacroInsertion &Outer, uint32_t Begin,
       continue;
     Candidates.push_back(Candidate);
   }
-  llvm::SmallVector<const MacroInsertion *, 2> Result;
+  SmallVector<const MacroInsertion *, 2> Result;
   for (const MacroInsertion *Candidate : Candidates) {
     bool Contained = false;
     for (const MacroInsertion *Selected : Result)
@@ -115,7 +117,7 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &Insertion,
   if (!Function.isValid())
     return false;
   ChildRange Blocks = Insertion.Parsed->Tree.children(Function);
-  llvm::SmallVector<NodeId, 0> BodyBlocks;
+  SmallVector<NodeId, 0> BodyBlocks;
   for (NodeId Block : Blocks.Children) {
     NodeKind Kind = Insertion.Parsed->Tree.getNodeKind(Block);
     if (Kind == NodeKind::BasicBlock) {
@@ -178,7 +180,7 @@ bool ParserImpl::spliceFunctionBody(const MacroInsertion &Insertion,
     }
     ChildRange InstructionList =
         Insertion.Parsed->Tree.children(BodyBlocks[BlockIndex]);
-    llvm::ArrayRef<NodeId> Instructions = InstructionList.Children;
+    ArrayRef<NodeId> Instructions = InstructionList.Children;
     for (size_t InstructionIndex = 0; InstructionIndex != Instructions.size();
          ++InstructionIndex) {
       NodeId Instruction = Instructions[InstructionIndex];
@@ -247,7 +249,7 @@ bool ParserImpl::appendFunctionItem(const MacroInsertion &Insertion,
     BlockFirstChild = static_cast<uint32_t>(Tree.size());
     InBlock = true;
     ChildRange InstructionList = Source.children(Child);
-    llvm::ArrayRef<NodeId> Instructions = InstructionList.Children;
+    ArrayRef<NodeId> Instructions = InstructionList.Children;
     for (size_t InstructionIndex = 0; InstructionIndex != Instructions.size();
          ++InstructionIndex) {
       NodeId Instruction = Instructions[InstructionIndex];

@@ -4,6 +4,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Shared state and argument helpers for procedural macro builder evaluation.
@@ -15,7 +17,7 @@ namespace pllvm {
 /// state stay owned by Sema, while the argument vector belongs to the current
 /// builder call.
 struct Sema::Impl::ProcMacroContext {
-  ProcMacroContext(Impl &Sema, llvm::SmallVectorImpl<ProcValue> &Args,
+  ProcMacroContext(Impl &Sema, SmallVectorImpl<ProcValue> &Args,
                    TokenIndex Location)
       : Sema(Sema), Args(Args), Location(Location) {}
 
@@ -52,7 +54,7 @@ struct Sema::Impl::ProcMacroContext {
     if (!requireKind(Index, ProcValue::Kind::List) ||
         Args[Index].ElementKinds.size() != Args[Index].Elements.size())
       return false;
-    return llvm::all_of(
+    return all_of(
         Args[Index].ElementKinds,
         [Kind](ProcValue::Kind ElementKind) { return ElementKind == Kind; });
   }
@@ -60,8 +62,8 @@ struct Sema::Impl::ProcMacroContext {
   bool listIdsInRange(size_t Index, size_t Count) const {
     if (!requireKind(Index, ProcValue::Kind::List))
       return false;
-    return llvm::all_of(Args[Index].Elements,
-                        [Count](uint64_t Id) { return Id < Count; });
+    return all_of(Args[Index].Elements,
+                  [Count](uint64_t Id) { return Id < Count; });
   }
 
   bool isValidValueId(semir::ValueId Value) const {
@@ -74,11 +76,11 @@ struct Sema::Impl::ProcMacroContext {
            isValidValue(Args[Index]);
   }
 
-  llvm::StringRef symbolText(size_t Index) const {
+  StringRef symbolText(size_t Index) const {
     if (Args.size() <= Index ||
         (Args[Index].ValueKind != ProcValue::Kind::Symbol &&
          Args[Index].ValueKind != ProcValue::Kind::String))
-      return llvm::StringRef();
+      return StringRef();
     return Args[Index].Text;
   }
 
@@ -186,7 +188,7 @@ struct Sema::Impl::ProcMacroContext {
                                     Constant.getRawEncoding());
     }
     if (Args[Index].ValueKind == ProcValue::Kind::Symbol) {
-      llvm::StringRef Name = Args[Index].Text;
+      StringRef Name = Args[Index].Text;
       auto Global = Sema.GlobalNames.find(Name);
       if (Global != Sema.GlobalNames.end()) {
         uint32_t Id = Global->second.getRawEncoding();
@@ -213,7 +215,7 @@ struct Sema::Impl::ProcMacroContext {
   }
 
   Impl &Sema;
-  llvm::SmallVectorImpl<ProcValue> &Args;
+  SmallVectorImpl<ProcValue> &Args;
   TokenIndex Location;
 };
 

@@ -8,6 +8,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// A compile-time function definition exported by a module. Token indices
@@ -39,8 +41,8 @@ struct ProcMacroDefinition {
 /// kept outside SemIR because they carry source-level token ranges and are
 /// consumed only while the importing module is being checked.
 struct MetaExports {
-  llvm::StringMap<MetaFunctionDefinition> MetaFunctions;
-  llvm::StringMap<ProcMacroDefinition> ProcMacros;
+  StringMap<MetaFunctionDefinition> MetaFunctions;
+  StringMap<ProcMacroDefinition> ProcMacros;
 };
 
 } // namespace pllvm

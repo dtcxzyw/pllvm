@@ -9,24 +9,26 @@
 #include <optional>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
-static const llvm::fltSemantics &floatSemanticsForKind(unsigned Kind) {
+static const fltSemantics &floatSemanticsForKind(unsigned Kind) {
   switch (static_cast<FloatKind>(Kind)) {
   case FloatKind::Half:
-    return llvm::APFloat::IEEEhalf();
+    return APFloat::IEEEhalf();
   case FloatKind::BFloat:
-    return llvm::APFloat::BFloat();
+    return APFloat::BFloat();
   case FloatKind::Float:
-    return llvm::APFloat::IEEEsingle();
+    return APFloat::IEEEsingle();
   case FloatKind::Double:
-    return llvm::APFloat::IEEEdouble();
+    return APFloat::IEEEdouble();
   case FloatKind::X86_FP80:
-    return llvm::APFloat::x87DoubleExtended();
+    return APFloat::x87DoubleExtended();
   case FloatKind::FP128:
-    return llvm::APFloat::IEEEquad();
+    return APFloat::IEEEquad();
   case FloatKind::PPC_FP128:
-    return llvm::APFloat::PPCDoubleDouble();
+    return APFloat::PPCDoubleDouble();
   }
   llvm_unreachable("unknown meta floating-point kind");
 }
@@ -75,7 +77,7 @@ void readScalarType(TokenCursor &Cursor, unsigned &IntegerBits,
   FloatType = static_cast<unsigned>(FloatKind::Double);
   if (!Cursor.at(TokenKind::Identifier))
     return;
-  llvm::StringRef Name = Cursor.spelling();
+  StringRef Name = Cursor.spelling();
   (void)integerTypeBits(Name, IntegerBits);
   (void)floatKindForName(Name, FloatType);
   skipType(Cursor);
@@ -212,8 +214,7 @@ bool parseMetaType(TokenCursor &Cursor, MetaType &Type) {
   if (floatKindForName(Cursor.spelling(), FloatType)) {
     Type.Kind = MetaType::Kind::Float;
     Type.FloatKind = semirFloatKind(FloatType);
-    Type.Bits =
-        llvm::APFloat::semanticsSizeInBits(floatSemanticsForKind(FloatType));
+    Type.Bits = APFloat::semanticsSizeInBits(floatSemanticsForKind(FloatType));
     Cursor.advance();
     return true;
   }
@@ -228,7 +229,7 @@ bool parseMetaType(TokenCursor &Cursor, MetaType &Type) {
 bool readConstantIndex(TokenCursor &Cursor, uint64_t &Value) {
   if (!Cursor.at(TokenKind::Integer))
     return false;
-  llvm::APInt Integer;
+  APInt Integer;
   if (!parseIntegerLiteral(Cursor.spelling(), 64, Integer))
     return false;
   Cursor.advance();
@@ -237,11 +238,11 @@ bool readConstantIndex(TokenCursor &Cursor, uint64_t &Value) {
 }
 
 static void tokenText(const TokenizedBuffer &Tokens, TokenIndex Begin,
-                      TokenIndex End, llvm::SmallVectorImpl<char> &Text) {
+                      TokenIndex End, SmallVectorImpl<char> &Text) {
   for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding(); ++I) {
     if (!Text.empty())
       Text.push_back(' ');
-    llvm::StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
+    StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
     Text.append(Spelling.begin(), Spelling.end());
   }
 }
@@ -271,7 +272,7 @@ builder::Handle Compiler::builderType(const MetaType &Type) {
                  ? builder::InvalidHandle
                  : Builder.vectorType(Element, Type.ArrayCount);
     }
-    llvm::SmallVector<builder::Handle, 4> Fields;
+    SmallVector<builder::Handle, 4> Fields;
     for (const MetaType &Element : Type.Elements) {
       builder::Handle Field = builderType(Element);
       if (Field == builder::InvalidHandle)
@@ -308,7 +309,7 @@ bool Compiler::parseVectorType(TokenCursor &Cursor, uint64_t &Count,
     return false;
   if (!Probe.at(TokenKind::Identifier))
     return false;
-  llvm::StringRef Element = Probe.spelling();
+  StringRef Element = Probe.spelling();
   Probe.advance();
   unsigned Width = 64;
   bool Floats = Element == "float" || Element == "double" ||
@@ -336,7 +337,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
   if (Negative)
     Cursor.advance();
   if (Cursor.at(TokenKind::LocalName) || Cursor.at(TokenKind::MetaName)) {
-    llvm::StringRef Name = stripSigil(Cursor.spelling());
+    StringRef Name = stripSigil(Cursor.spelling());
     Cursor.advance();
     auto Found = Values.find(Name);
     if (Found == Values.end())
@@ -344,7 +345,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     return Found->second;
   }
   if (Cursor.at(TokenKind::Integer)) {
-    llvm::APInt Integer;
+    APInt Integer;
     if (!parseIntegerLiteral(Cursor.spelling(), IntegerBits, Integer))
       return std::nullopt;
     Cursor.advance();
@@ -353,33 +354,33 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     return Emitter->boxConstant(Value::integer(std::move(Integer)));
   }
   if (Cursor.at(TokenKind::Float)) {
-    llvm::StringRef Spelling = Cursor.spelling();
+    StringRef Spelling = Cursor.spelling();
     Cursor.advance();
-    llvm::APFloat Floating(llvm::APFloat::IEEEdouble());
+    APFloat Floating(APFloat::IEEEdouble());
     if (Spelling.starts_with("f0x") || Spelling.starts_with("f0X")) {
-      llvm::StringRef Digits = Spelling.drop_front(3);
-      const llvm::fltSemantics &Semantics = floatSemanticsForKind(FloatType);
-      unsigned Width = llvm::APFloat::semanticsSizeInBits(Semantics);
+      StringRef Digits = Spelling.drop_front(3);
+      const fltSemantics &Semantics = floatSemanticsForKind(FloatType);
+      unsigned Width = APFloat::semanticsSizeInBits(Semantics);
       if (Digits.size() * 4 != Width ||
-          !llvm::all_of(Digits, [](char C) { return llvm::isHexDigit(C); }))
+          !all_of(Digits, [](char C) { return isHexDigit(C); }))
         return std::nullopt;
-      llvm::APFloat Pattern(Semantics, llvm::APInt(Width, Digits, 16));
+      APFloat Pattern(Semantics, APInt(Width, Digits, 16));
       bool LosesInfo = false;
-      Pattern.convert(llvm::APFloat::IEEEdouble(),
-                      llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+      Pattern.convert(APFloat::IEEEdouble(), APFloat::rmNearestTiesToEven,
+                      &LosesInfo);
       Floating = Pattern;
     } else {
       double Value = 0.0;
       if (Spelling.getAsDouble(Value))
         return std::nullopt;
-      Floating = llvm::APFloat(Value);
+      Floating = APFloat(Value);
     }
     if (Negative)
       Floating.changeSign();
     return Emitter->boxConstant(Value::floating(std::move(Floating)));
   }
   if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)) {
-    llvm::StringRef Text = Cursor.spelling();
+    StringRef Text = Cursor.spelling();
     if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
       Text = Text.slice(1, Text.size() - 1);
     Cursor.advance();
@@ -387,11 +388,11 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
   }
   if (Cursor.atKeyword("true")) {
     Cursor.advance();
-    return Emitter->boxConstant(Value::integer(llvm::APInt(1, 1)));
+    return Emitter->boxConstant(Value::integer(APInt(1, 1)));
   }
   if (Cursor.atKeyword("false")) {
     Cursor.advance();
-    return Emitter->boxConstant(Value::integer(llvm::APInt(1, 0)));
+    return Emitter->boxConstant(Value::integer(APInt(1, 0)));
   }
   if (Cursor.atKeyword("null")) {
     Cursor.advance();
@@ -402,7 +403,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
   if (Cursor.atKeyword("zeroinitializer") || Cursor.atKeyword("undef") ||
       Cursor.atKeyword("poison")) {
     Cursor.advance();
-    return Emitter->boxConstant(Value::integer(llvm::APInt(64, 0)));
+    return Emitter->boxConstant(Value::integer(APInt(64, 0)));
   }
   if (Cursor.atKeyword("blockaddress") &&
       Cursor.peek(1).Kind == TokenKind::LParen) {
@@ -410,11 +411,11 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     Probe.advance(2);
     if (!Probe.at(TokenKind::GlobalName))
       return std::nullopt;
-    llvm::StringRef Function = stripSigil(Probe.spelling());
+    StringRef Function = stripSigil(Probe.spelling());
     Probe.advance();
     if (!Probe.consume(TokenKind::Comma) || !Probe.at(TokenKind::LocalName))
       return std::nullopt;
-    llvm::StringRef Label = stripSigil(Probe.spelling());
+    StringRef Label = stripSigil(Probe.spelling());
     Probe.advance();
     if (!Probe.consume(TokenKind::RParen))
       return std::nullopt;
@@ -429,7 +430,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
       return std::nullopt;
     }
     Cursor = Probe;
-    return Emitter->boxConstant(Value::integer(llvm::APInt(64, Found->second)));
+    return Emitter->boxConstant(Value::integer(APInt(64, Found->second)));
   }
   if (Cursor.atKeyword("type")) {
     Cursor.advance();
@@ -438,19 +439,19 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     TokenIndex End = Cursor.previousIndex();
     if (Begin.getRawEncoding() > End.getRawEncoding())
       return std::nullopt;
-    llvm::SmallString<64> Text;
+    SmallString<64> Text;
     tokenText(Cursor.getTokens(), Begin, End, Text);
     return Emitter->emitType(Current, Text, Begin);
   }
   if (Cursor.atKeyword("symbol")) {
     Cursor.advance();
     if (Cursor.at(TokenKind::GlobalName) || Cursor.at(TokenKind::LocalName)) {
-      llvm::StringRef Text = stripSigil(Cursor.spelling());
+      StringRef Text = stripSigil(Cursor.spelling());
       Cursor.advance();
       return Emitter->boxConstant(Value::text(ValueKind::Symbol, Text.str()));
     }
     if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString)) {
-      llvm::StringRef Text = Cursor.spelling();
+      StringRef Text = Cursor.spelling();
       if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
         Text = Text.slice(1, Text.size() - 1);
       Cursor.advance();
@@ -459,12 +460,12 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     return std::nullopt;
   }
   if (Cursor.at(TokenKind::GlobalName)) {
-    llvm::StringRef Name = stripSigil(Cursor.spelling());
+    StringRef Name = stripSigil(Cursor.spelling());
     TokenIndex Location = Cursor.getIndex();
     Cursor.advance();
     if (Cursor.at(TokenKind::LParen)) {
       Cursor.advance();
-      llvm::SmallVector<builder::Handle, 4> Arguments;
+      SmallVector<builder::Handle, 4> Arguments;
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
         auto Argument = operand(Cursor);
         if (!Argument)
@@ -490,7 +491,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
         return operand(Cursor);
     }
     if (Cursor.consume(TokenKind::Less)) {
-      llvm::SmallVector<builder::Handle, 4> Elements;
+      SmallVector<builder::Handle, 4> Elements;
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::Greater)) {
         auto Element = operand(Cursor);
         if (!Element)
@@ -507,7 +508,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
   }
   if (Cursor.at(TokenKind::LBracket)) {
     Cursor.advance();
-    llvm::SmallVector<builder::Handle, 4> Elements;
+    SmallVector<builder::Handle, 4> Elements;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
       auto Element = operand(Cursor);
       if (!Element)
@@ -522,7 +523,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
   }
   if (Cursor.at(TokenKind::LBrace)) {
     Cursor.advance();
-    llvm::SmallVector<builder::Handle, 4> Elements;
+    SmallVector<builder::Handle, 4> Elements;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
       auto Element = operand(Cursor);
       if (!Element)
@@ -536,7 +537,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
     return Emitter->emitList(Current, Elements);
   }
   if (Cursor.at(TokenKind::Identifier)) {
-    llvm::StringRef Name = Cursor.spelling();
+    StringRef Name = Cursor.spelling();
     bool Predicate = Name == "cfg" || Name == "llvm_version" ||
                      Name == "target_arch" || Name == "target_os" ||
                      Name == "target_env" || Name == "target_pointer_width" ||
@@ -559,7 +560,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
         Cursor.advance();
       }
       TokenIndex End = Cursor.previousIndex();
-      llvm::SmallString<64> Text;
+      SmallString<64> Text;
       tokenText(Cursor.getTokens(), Begin, End, Text);
       auto Result = RuntimeRef.evaluatePredicate(Text, Begin);
       if (!Result)
@@ -577,7 +578,7 @@ std::optional<builder::Handle> Compiler::operand(TokenCursor &Cursor,
                     Next == TokenKind::RBracket || Next == TokenKind::RBrace ||
                     Cursor.atEnd();
     if (BareType) {
-      llvm::SmallString<64> Text;
+      SmallString<64> Text;
       tokenText(Cursor.getTokens(), TypeBegin, Cursor.previousIndex(), Text);
       return Emitter->emitType(Current, Text, TypeBegin);
     }

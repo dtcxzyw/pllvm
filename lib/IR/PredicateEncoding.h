@@ -5,31 +5,33 @@
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/Support/ErrorHandling.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Decodes the SemIR numeric encoding of an integer comparison predicate.
-inline llvm::CmpInst::Predicate decodeICmpPredicate(unsigned Predicate) {
+inline CmpInst::Predicate decodeICmpPredicate(unsigned Predicate) {
   switch (Predicate) {
   case 0:
-    return llvm::CmpInst::ICMP_EQ;
+    return CmpInst::ICMP_EQ;
   case 1:
-    return llvm::CmpInst::ICMP_NE;
+    return CmpInst::ICMP_NE;
   case 2:
-    return llvm::CmpInst::ICMP_UGT;
+    return CmpInst::ICMP_UGT;
   case 3:
-    return llvm::CmpInst::ICMP_UGE;
+    return CmpInst::ICMP_UGE;
   case 4:
-    return llvm::CmpInst::ICMP_ULT;
+    return CmpInst::ICMP_ULT;
   case 5:
-    return llvm::CmpInst::ICMP_ULE;
+    return CmpInst::ICMP_ULE;
   case 6:
-    return llvm::CmpInst::ICMP_SGT;
+    return CmpInst::ICMP_SGT;
   case 7:
-    return llvm::CmpInst::ICMP_SGE;
+    return CmpInst::ICMP_SGE;
   case 8:
-    return llvm::CmpInst::ICMP_SLT;
+    return CmpInst::ICMP_SLT;
   case 9:
-    return llvm::CmpInst::ICMP_SLE;
+    return CmpInst::ICMP_SLE;
   default:
     llvm_unreachable("invalid icmp predicate encoding");
   }
@@ -37,40 +39,40 @@ inline llvm::CmpInst::Predicate decodeICmpPredicate(unsigned Predicate) {
 
 /// Decodes the SemIR numeric encoding of a floating-point comparison
 /// predicate.
-inline llvm::CmpInst::Predicate decodeFCmpPredicate(unsigned Predicate) {
+inline CmpInst::Predicate decodeFCmpPredicate(unsigned Predicate) {
   switch (Predicate) {
   case 10:
-    return llvm::CmpInst::FCMP_FALSE;
+    return CmpInst::FCMP_FALSE;
   case 11:
-    return llvm::CmpInst::FCMP_OEQ;
+    return CmpInst::FCMP_OEQ;
   case 12:
-    return llvm::CmpInst::FCMP_OGT;
+    return CmpInst::FCMP_OGT;
   case 13:
-    return llvm::CmpInst::FCMP_OGE;
+    return CmpInst::FCMP_OGE;
   case 14:
-    return llvm::CmpInst::FCMP_OLT;
+    return CmpInst::FCMP_OLT;
   case 15:
-    return llvm::CmpInst::FCMP_OLE;
+    return CmpInst::FCMP_OLE;
   case 16:
-    return llvm::CmpInst::FCMP_ONE;
+    return CmpInst::FCMP_ONE;
   case 17:
-    return llvm::CmpInst::FCMP_ORD;
+    return CmpInst::FCMP_ORD;
   case 18:
-    return llvm::CmpInst::FCMP_UEQ;
+    return CmpInst::FCMP_UEQ;
   case 19:
-    return llvm::CmpInst::FCMP_UGT;
+    return CmpInst::FCMP_UGT;
   case 20:
-    return llvm::CmpInst::FCMP_UGE;
+    return CmpInst::FCMP_UGE;
   case 21:
-    return llvm::CmpInst::FCMP_ULT;
+    return CmpInst::FCMP_ULT;
   case 22:
-    return llvm::CmpInst::FCMP_ULE;
+    return CmpInst::FCMP_ULE;
   case 23:
-    return llvm::CmpInst::FCMP_UNE;
+    return CmpInst::FCMP_UNE;
   case 24:
-    return llvm::CmpInst::FCMP_UNO;
+    return CmpInst::FCMP_UNO;
   case 25:
-    return llvm::CmpInst::FCMP_TRUE;
+    return CmpInst::FCMP_TRUE;
   default:
     llvm_unreachable("invalid fcmp predicate encoding");
   }

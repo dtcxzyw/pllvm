@@ -9,6 +9,8 @@
 
 #include <cstdint>
 
+using namespace llvm;
+
 namespace pllvm {
 
 enum class NodeKind : uint16_t {
@@ -153,12 +155,10 @@ static_assert(sizeof(Node) <= 16, "parse-tree node header must stay compact");
 class ParseTree;
 
 struct ChildRange {
-  llvm::SmallVector<NodeId, 4> Children;
+  SmallVector<NodeId, 4> Children;
 
-  llvm::ArrayRef<NodeId>::const_iterator begin() const {
-    return Children.begin();
-  }
-  llvm::ArrayRef<NodeId>::const_iterator end() const { return Children.end(); }
+  ArrayRef<NodeId>::const_iterator begin() const { return Children.begin(); }
+  ArrayRef<NodeId>::const_iterator end() const { return Children.end(); }
   bool empty() const { return Children.empty(); }
   size_t size() const { return Children.size(); }
 };
@@ -173,7 +173,7 @@ public:
   NodeId addTokenNode(NodeKind Kind, TokenIndex Token);
   void reserve(size_t Count) { Nodes.reserve(Count); }
 
-  llvm::ArrayRef<Node> nodes() const { return Nodes; }
+  ArrayRef<Node> nodes() const { return Nodes; }
   size_t size() const { return Nodes.size(); }
   bool empty() const { return Nodes.empty(); }
 
@@ -205,13 +205,13 @@ public:
   /// Appends a subtree from another tree, remapping token indices through
   /// `mapToken`, and returns the new root. Existing nodes are unchanged.
   NodeId appendSubtree(const ParseTree &Source, NodeId Root,
-                       llvm::function_ref<TokenIndex(TokenIndex)> MapToken);
+                       function_ref<TokenIndex(TokenIndex)> MapToken);
 
 private:
-  llvm::SmallVector<Node, 0> Nodes;
+  SmallVector<Node, 0> Nodes;
 };
 
-llvm::StringRef getNodeKindName(NodeKind Kind);
+StringRef getNodeKindName(NodeKind Kind);
 
 } // namespace pllvm
 

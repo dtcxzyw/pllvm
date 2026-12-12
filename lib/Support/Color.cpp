@@ -4,50 +4,47 @@
 #include "llvm/Support/Process.h"
 #include "llvm/Support/WithColor.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 static ColorMode CurrentMode = ColorMode::Auto;
 
-static bool alwaysColor(const llvm::raw_ostream &) { return true; }
+static bool alwaysColor(const raw_ostream &) { return true; }
 
-static bool neverColor(const llvm::raw_ostream &) { return false; }
+static bool neverColor(const raw_ostream &) { return false; }
 
 void setColorMode(ColorMode Mode) {
   CurrentMode = Mode;
-  // llvm::raw_ostream only writes ANSI escape sequences on Windows when asked
+  // raw_ostream only writes ANSI escape sequences on Windows when asked
   // to; otherwise it falls back to console attributes, which cannot be
   // captured or forwarded to a redirected stream.
-  llvm::sys::Process::UseANSIEscapeCodes(Mode == ColorMode::Always);
-  llvm::errs().enable_colors(Mode != ColorMode::Never);
+  sys::Process::UseANSIEscapeCodes(Mode == ColorMode::Always);
+  errs().enable_colors(Mode != ColorMode::Never);
   switch (Mode) {
   case ColorMode::Auto:
-    llvm::WithColor::setAutoDetectFunction(
-        llvm::WithColor::defaultAutoDetectFunction());
+    WithColor::setAutoDetectFunction(WithColor::defaultAutoDetectFunction());
     break;
   case ColorMode::Always:
-    llvm::WithColor::setAutoDetectFunction(alwaysColor);
+    WithColor::setAutoDetectFunction(alwaysColor);
     break;
   case ColorMode::Never:
-    llvm::WithColor::setAutoDetectFunction(neverColor);
+    WithColor::setAutoDetectFunction(neverColor);
     break;
   }
 }
 
 ColorMode getColorMode() { return CurrentMode; }
 
-llvm::raw_ostream &reportError() {
-  return llvm::WithColor::error(llvm::errs(), "pllvm");
-}
+raw_ostream &reportError() { return WithColor::error(errs(), "pllvm"); }
 
-llvm::raw_ostream &reportWarning() {
-  return llvm::WithColor::warning(llvm::errs(), "pllvm");
-}
+raw_ostream &reportWarning() { return WithColor::warning(errs(), "pllvm"); }
 
-llvm::raw_ostream &reportVerbose() {
-  llvm::WithColor(llvm::errs(), llvm::raw_ostream::SAVEDCOLOR,
-                  /*Bold=*/true)
+raw_ostream &reportVerbose() {
+  WithColor(errs(), raw_ostream::SAVEDCOLOR,
+            /*Bold=*/true)
       << "pllvm: ";
-  return llvm::errs();
+  return errs();
 }
 
 } // namespace pllvm

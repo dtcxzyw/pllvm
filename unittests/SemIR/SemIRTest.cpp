@@ -4,6 +4,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm::semir;
 using pllvm::NodeId;
 
@@ -71,8 +73,7 @@ TEST(SemIR, InterleavedInstructionAttachmentsStayWithTheirInstruction) {
   M.Insts.addMetadataAttachment(B, {Metadata, Kind2});
   M.Insts.addMetadataAttachment(A, {Metadata, Kind2});
 
-  llvm::ArrayRef<MetadataAttachment> Attachments =
-      M.Insts.getMetadataAttachments(A);
+  ArrayRef<MetadataAttachment> Attachments = M.Insts.getMetadataAttachments(A);
   ASSERT_EQ(Attachments.size(), 2u);
   EXPECT_EQ(Attachments[0].Kind, Kind1);
   EXPECT_EQ(Attachments[1].Kind, Kind2);
@@ -86,7 +87,7 @@ TEST(SemIR, InterleavedInstructionAttachmentsStayWithTheirInstruction) {
   M.Insts.addOperandBundle(A, Tag1, {});
   M.Insts.addOperandBundle(B, Tag2, {});
   M.Insts.addOperandBundle(A, Tag3, {});
-  llvm::ArrayRef<OperandBundle> Bundles = M.Insts.getOperandBundles(A);
+  ArrayRef<OperandBundle> Bundles = M.Insts.getOperandBundles(A);
   ASSERT_EQ(Bundles.size(), 2u);
   EXPECT_EQ(Bundles[0].Tag, Tag1);
   EXPECT_EQ(Bundles[1].Tag, Tag3);
@@ -100,7 +101,7 @@ TEST(SemIR, InterleavedInstructionAttachmentsStayWithTheirInstruction) {
   M.Insts.addAttribute(A, Attribute1);
   M.Insts.addAttribute(B, Attribute2);
   M.Insts.addAttribute(A, Attribute3);
-  llvm::ArrayRef<AttributeId> Attributes = M.Insts.getAttributes(A);
+  ArrayRef<AttributeId> Attributes = M.Insts.getAttributes(A);
   ASSERT_EQ(Attributes.size(), 2u);
   EXPECT_EQ(Attributes[0], Attribute1);
   EXPECT_EQ(Attributes[1], Attribute3);
@@ -116,7 +117,7 @@ TEST(SemIR, TypesAndConstants) {
   EXPECT_EQ(Original.Types.get(Array).Kind, TypeKind::Array);
   EXPECT_EQ(Original.Types.get(Array).Data1, 4u);
 
-  llvm::APInt IntValue(32, 1234);
+  APInt IntValue(32, 1234);
   ConstantId C = Original.Constants.addInteger(I32, IntValue);
   EXPECT_EQ(Original.Constants.getInteger(C), IntValue);
 
@@ -180,7 +181,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   Original.Types.setStructBody(Pair, {I32, I64}, false);
   Original.ExportedTypes.push_back({PairName, Pair});
 
-  ConstantId Seven = Original.Constants.addInteger(I64, llvm::APInt(64, 7));
+  ConstantId Seven = Original.Constants.addInteger(I64, APInt(64, 7));
   Original.ExportedConstants.push_back({Original.Names.add("N"), I64, Seven});
 
   TypeId FunctionType = Original.Types.addFunction(I32, {I32}, false);
@@ -228,7 +229,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   Original.Configuration = "cfg";
 
   std::string Text;
-  llvm::raw_string_ostream Os(Text);
+  raw_string_ostream Os(Text);
   writeInterface(Original, "facts", "x86_64", "dl", "cfg", Os);
   Os.flush();
   EXPECT_NE(Text.find("type Pair {i32,i64,}"), std::string::npos);
@@ -240,7 +241,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
 
   auto ParsedOrErr = readInterface(Text);
   if (!ParsedOrErr) {
-    ADD_FAILURE() << llvm::toString(ParsedOrErr.takeError());
+    ADD_FAILURE() << toString(ParsedOrErr.takeError());
     return;
   }
   const Module &Parsed = **ParsedOrErr;
@@ -258,7 +259,7 @@ TEST(SemIR, InterfaceRoundTripsVisibleFacts) {
   ASSERT_EQ(Parsed.ExportedConstants.size(), 1u);
   EXPECT_EQ(Parsed.Names.get(Parsed.ExportedConstants[0].Name), "N");
   EXPECT_EQ(Parsed.Constants.getInteger(Parsed.ExportedConstants[0].Value),
-            llvm::APInt(64, 7));
+            APInt(64, 7));
   ASSERT_EQ(Parsed.Functions.size(), 2u);
   EXPECT_TRUE(Parsed.Functions[1].IsDeclaration);
   ASSERT_EQ(Parsed.Functions[0].Attributes.size(), 1u);

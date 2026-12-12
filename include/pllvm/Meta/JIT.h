@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <memory>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// ORC LLJIT instance used for compile-time meta functions and procedural
@@ -18,27 +20,24 @@ namespace pllvm::meta {
 /// their C names and their documented @pllvm.* spellings.
 class JIT {
 public:
-  static llvm::Expected<std::unique_ptr<JIT>> create();
+  static Expected<std::unique_ptr<JIT>> create();
   ~JIT();
 
   JIT(const JIT &) = delete;
   JIT &operator=(const JIT &) = delete;
 
-  llvm::LLVMContext &getContext();
+  LLVMContext &getContext();
   llvm::Error addModule(std::unique_ptr<llvm::Module> Module);
-  llvm::Expected<uint64_t> lookup(llvm::StringRef Name);
+  Expected<uint64_t> lookup(StringRef Name);
 
   /// Calls a JIT symbol returning an integer. Up to four integer arguments are
   /// passed; unused slots are zero. The ABI is the host C integer ABI.
-  llvm::Expected<int64_t> callInt(llvm::StringRef Name,
-                                  llvm::ArrayRef<int64_t> Arguments);
-  llvm::Expected<uint64_t> callUInt(llvm::StringRef Name,
-                                    llvm::ArrayRef<uint64_t> Arguments);
+  Expected<int64_t> callInt(StringRef Name, ArrayRef<int64_t> Arguments);
+  Expected<uint64_t> callUInt(StringRef Name, ArrayRef<uint64_t> Arguments);
   /// Calls an already-resolved symbol address with the callUInt ABI. The
   /// address must come from lookup on this JIT and stays valid while the JIT
   /// owns the module that defines it.
-  llvm::Expected<uint64_t> callUInt(uint64_t Address,
-                                    llvm::ArrayRef<uint64_t> Arguments);
+  Expected<uint64_t> callUInt(uint64_t Address, ArrayRef<uint64_t> Arguments);
 
   /// Number of successful integer calls made through JIT instances. This is
   /// exposed for tests that verify meta execution really uses the JIT.

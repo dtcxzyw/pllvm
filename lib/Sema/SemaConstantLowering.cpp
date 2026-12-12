@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 std::pair<semir::TypeId, semir::ConstantId>
@@ -44,7 +46,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       Packed = true;
       Opener = TokenKind::LBrace;
     }
-    llvm::SmallVector<semir::TypeId, 0> ElementTypes;
+    SmallVector<semir::TypeId, 0> ElementTypes;
     if (Module.Types.get(Type).Kind == semir::TypeKind::Array ||
         Module.Types.get(Type).Kind == semir::TypeKind::Vector) {
       semir::TypeId Element(Module.Types.get(Type).Data0);
@@ -53,11 +55,11 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
         ElementTypes.push_back(Element);
     } else if (Module.Types.get(Type).Kind == semir::TypeKind::Struct) {
       const semir::Type &Record = Module.Types.get(Type);
-      llvm::ArrayRef<semir::TypeId> Fields =
+      ArrayRef<semir::TypeId> Fields =
           Module.Types.getTypeList(Record.Data0, Record.Data1);
       ElementTypes.append(Fields.begin(), Fields.end());
     }
-    llvm::SmallVector<semir::ConstantId, 0> Elements;
+    SmallVector<semir::ConstantId, 0> Elements;
     semir::TypeId LastType;
     size_t Index = 0;
     auto DisplayType = [&](semir::TypeId Id) -> std::string {
@@ -73,8 +75,8 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
     bool Named = false;
     bool Positional = false;
     bool Mixed = false;
-    llvm::SmallVector<semir::ConstantId, 0> NamedElements;
-    llvm::SmallVector<bool, 0> SeenFields;
+    SmallVector<semir::ConstantId, 0> NamedElements;
+    SmallVector<bool, 0> SeenFields;
     if (Module.Types.get(Type).Kind == semir::TypeKind::Struct) {
       const semir::Type &Record = Module.Types.get(Type);
       NamedElements.resize(Record.Data1);
@@ -166,7 +168,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
         error(DiagnosticID::err_invalid_field, Tree.getTokenIndex(Node),
               {"", DisplayType(Type)});
       } else {
-        llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
+        ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
             Module.Types.get(Type).Data0, Module.Types.get(Type).Data1);
         for (unsigned I = 0; I != Fields.size(); ++I) {
           if (!SeenFields[I] && !Mixed)
@@ -195,7 +197,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
                                     : Module.Constants.get(Elements[0]).Type;
         ResultType = Module.Types.addArray(Element, Elements.size());
       } else if (Opener == TokenKind::LBrace) {
-        llvm::SmallVector<semir::TypeId, 0> Fields;
+        SmallVector<semir::TypeId, 0> Fields;
         for (semir::ConstantId Element : Elements)
           Fields.push_back(Module.Constants.get(Element).Type);
         ResultType = Module.Types.addStruct(Fields, Packed, semir::NameId());
@@ -228,10 +230,10 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       OpcodeText += " ";
       OpcodeText += Tokens.getSpelling(Index).str();
     }
-    llvm::StringRef OpcodeName = llvm::StringRef(OpcodeText).split(' ').first;
+    StringRef OpcodeName = StringRef(OpcodeText).split(' ').first;
     semir::Opcode Opcode = parseOpcode(OpcodeName);
     bool Supported =
-        llvm::StringSwitch<bool>(OpcodeName)
+        StringSwitch<bool>(OpcodeName)
             .Cases({"add", "sub", "xor"}, true)
             .Cases({"trunc"}, true)
             .Cases({"ptrtoint", "ptrtoaddr", "inttoptr", "bitcast",
@@ -247,7 +249,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
             {"constant expression '" + OpcodeName.str() + "'"});
       return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
     }
-    llvm::SmallVector<semir::ConstantId, 0> Operands;
+    SmallVector<semir::ConstantId, 0> Operands;
     semir::TypeId LastType;
     semir::TypeId SourceType;
     unsigned Predicate = 0;
@@ -280,10 +282,10 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       }
     }
     if (Opcode == semir::Opcode::GetElementPtr) {
-      llvm::StringRef Rest =
-          llvm::StringRef(OpcodeText).drop_front(OpcodeName.size()).trim();
+      StringRef Rest =
+          StringRef(OpcodeText).drop_front(OpcodeName.size()).trim();
       while (!Rest.empty()) {
-        llvm::StringRef Word = Rest.split(' ').first;
+        StringRef Word = Rest.split(' ').first;
         Rest = Rest.drop_front(Word.size()).trim();
         if (Word == "inbounds")
           Predicate |= 1;
@@ -293,10 +295,10 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
           Predicate |= 4;
       }
     } else if (Opcode == semir::Opcode::Add || Opcode == semir::Opcode::Sub) {
-      llvm::StringRef Rest =
-          llvm::StringRef(OpcodeText).drop_front(OpcodeName.size()).trim();
+      StringRef Rest =
+          StringRef(OpcodeText).drop_front(OpcodeName.size()).trim();
       while (!Rest.empty()) {
-        llvm::StringRef Word = Rest.split(' ').first;
+        StringRef Word = Rest.split(' ').first;
         Rest = Rest.drop_front(Word.size()).trim();
         if (Word == "nuw")
           Predicate |= 1;
@@ -304,42 +306,41 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
           Predicate |= 2;
       }
     } else if (Opcode == semir::Opcode::ICmp || Opcode == semir::Opcode::FCmp) {
-      llvm::StringRef Rest =
-          llvm::StringRef(OpcodeText).drop_front(OpcodeName.size()).trim();
+      StringRef Rest =
+          StringRef(OpcodeText).drop_front(OpcodeName.size()).trim();
       if (!Rest.empty()) {
-        llvm::StringRef Word = Rest.split(' ').first;
-        Predicate =
-            Opcode == semir::Opcode::ICmp
-                ? static_cast<unsigned>(llvm::StringSwitch<unsigned>(Word)
-                                            .Case("eq", 0)
-                                            .Case("ne", 1)
-                                            .Case("ugt", 2)
-                                            .Case("uge", 3)
-                                            .Case("ult", 4)
-                                            .Case("ule", 5)
-                                            .Case("sgt", 6)
-                                            .Case("sge", 7)
-                                            .Case("slt", 8)
-                                            .Case("sle", 9)
-                                            .Default(0))
-                : static_cast<unsigned>(llvm::StringSwitch<unsigned>(Word)
-                                            .Case("false", 0)
-                                            .Case("oeq", 1)
-                                            .Case("ogt", 2)
-                                            .Case("oge", 3)
-                                            .Case("olt", 4)
-                                            .Case("ole", 5)
-                                            .Case("one", 6)
-                                            .Case("ord", 7)
-                                            .Case("uno", 8)
-                                            .Case("ueq", 9)
-                                            .Case("ugt", 10)
-                                            .Case("uge", 11)
-                                            .Case("ult", 12)
-                                            .Case("ule", 13)
-                                            .Case("une", 14)
-                                            .Case("true", 15)
-                                            .Default(0));
+        StringRef Word = Rest.split(' ').first;
+        Predicate = Opcode == semir::Opcode::ICmp
+                        ? static_cast<unsigned>(StringSwitch<unsigned>(Word)
+                                                    .Case("eq", 0)
+                                                    .Case("ne", 1)
+                                                    .Case("ugt", 2)
+                                                    .Case("uge", 3)
+                                                    .Case("ult", 4)
+                                                    .Case("ule", 5)
+                                                    .Case("sgt", 6)
+                                                    .Case("sge", 7)
+                                                    .Case("slt", 8)
+                                                    .Case("sle", 9)
+                                                    .Default(0))
+                        : static_cast<unsigned>(StringSwitch<unsigned>(Word)
+                                                    .Case("false", 0)
+                                                    .Case("oeq", 1)
+                                                    .Case("ogt", 2)
+                                                    .Case("oge", 3)
+                                                    .Case("olt", 4)
+                                                    .Case("ole", 5)
+                                                    .Case("one", 6)
+                                                    .Case("ord", 7)
+                                                    .Case("uno", 8)
+                                                    .Case("ueq", 9)
+                                                    .Case("ugt", 10)
+                                                    .Case("uge", 11)
+                                                    .Case("ult", 12)
+                                                    .Case("ule", 13)
+                                                    .Case("une", 14)
+                                                    .Case("true", 15)
+                                                    .Default(0));
       }
     }
     auto IsFieldNode = [&](NodeId Child) {
@@ -379,7 +380,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       if (Opcode == semir::Opcode::GetElementPtr && IsFieldNode(Child)) {
         TokenIndex FieldStart = Tree.getTokenIndex(Child);
         TokenIndex FieldEnd = Tree.getEndTokenIndex(Child);
-        llvm::StringRef FieldName;
+        StringRef FieldName;
         if (FieldStart.getRawEncoding() + 1 <= FieldEnd.getRawEncoding())
           FieldName =
               Tokens.getSpelling(TokenIndex(FieldStart.getRawEncoding() + 1));
@@ -389,7 +390,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
           error(DiagnosticID::err_unknown_field, FieldStart,
                 {typeSpelling(FieldType), FieldName.str()});
           Operands.push_back(Module.Constants.addInteger(
-              Module.Types.addInteger(32), llvm::APInt(32, 0)));
+              Module.Types.addInteger(32), APInt(32, 0)));
         } else {
           unsigned Bits = 32;
           semir::TypeId IndexType = OperandType;
@@ -403,8 +404,8 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
           } else {
             IndexType = Module.Types.addInteger(32);
           }
-          Operands.push_back(Module.Constants.addInteger(
-              IndexType, llvm::APInt(Bits, *Field)));
+          Operands.push_back(
+              Module.Constants.addInteger(IndexType, APInt(Bits, *Field)));
           FieldType = IndexedType(FieldType, *Field);
         }
       } else {
@@ -472,12 +473,12 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
     for (uint32_t I = Start.getRawEncoding(); I <= End.getRawEncoding(); ++I)
       Spelling += Tokens.getSpelling(TokenIndex(I)).str();
     if (Module.Types.get(Type).Kind == semir::TypeKind::Float) {
-      llvm::StringRef Digits = Spelling;
+      StringRef Digits = Spelling;
       if (Digits.starts_with("-") || Digits.starts_with("+"))
         Digits = Digits.drop_front();
       if (Digits.starts_with("0x") || Digits.starts_with("0X"))
         return parseFloatConstant(Type, Spelling);
-      llvm::StringRef NamedType;
+      StringRef NamedType;
       for (const auto &Entry : NamedTypes) {
         if (Entry.second == Type) {
           NamedType = Entry.getKey();
@@ -570,7 +571,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       error(DiagnosticID::err_unknown_symbol, Start, {Name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
   }
-  llvm::StringRef Spelling = Tokens.getSpelling(Start);
+  StringRef Spelling = Tokens.getSpelling(Start);
   if (Spelling == "zeroinitializer")
     return Module.Constants.addSimple(semir::ConstantKind::Zero, Type);
   if (Spelling == "undef")
@@ -583,12 +584,11 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
   if (Spelling == "null")
     return Module.Constants.addSimple(semir::ConstantKind::Null, Type);
   if (Spelling == "true" || Spelling == "false") {
-    llvm::APInt Value(Module.Types.get(Type).Kind == semir::TypeKind::Integer ||
-                              Module.Types.get(Type).Kind ==
-                                  semir::TypeKind::Byte
-                          ? Module.Types.get(Type).Data0
-                          : 1,
-                      Spelling == "true" ? 1 : 0);
+    APInt Value(Module.Types.get(Type).Kind == semir::TypeKind::Integer ||
+                        Module.Types.get(Type).Kind == semir::TypeKind::Byte
+                    ? Module.Types.get(Type).Data0
+                    : 1,
+                Spelling == "true" ? 1 : 0);
     return Module.Constants.addInteger(Type, Value);
   }
   if (Spelling == "blockaddress") {
@@ -607,7 +607,7 @@ semir::ConstantId Sema::Impl::lowerConstant(NodeId Node, semir::TypeId Type,
       Cursor.advance();
     }
     semir::ConstantId Result =
-        Module.Constants.addExpr(Type, 0, llvm::ArrayRef<semir::ConstantId>());
+        Module.Constants.addExpr(Type, 0, ArrayRef<semir::ConstantId>());
     semir::Constant &Stored = Module.Constants.get(Result);
     Stored.Kind = semir::ConstantKind::BlockAddress;
     Stored.Data0 = Module.Names.add(FunctionName).getRawEncoding();

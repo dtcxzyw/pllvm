@@ -11,6 +11,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 uint32_t InstructionParserImpl::parseSyncScope() {
@@ -37,7 +39,7 @@ void InstructionParserImpl::parseAlignment(uint32_t &Alignment,
   Cursor.spelling().getAsInteger(10, Value);
   Cursor.advance();
   HasAlignment = true;
-  if (Value == 0 || !llvm::isPowerOf2_64(Value)) {
+  if (Value == 0 || !isPowerOf2_64(Value)) {
     Context.Host.reportError(DiagnosticID::err_invalid_instruction, Location,
                              {"alignment must be a positive power of two"});
     return;
@@ -100,21 +102,21 @@ std::string InstructionParserImpl::typeDisplay(semir::TypeId Type) {
   switch (Record.Kind) {
   case semir::TypeKind::Integer:
   case semir::TypeKind::Byte:
-    return llvm::formatv("i{0}", Record.Data0).str();
+    return formatv("i{0}", Record.Data0).str();
   case semir::TypeKind::Pointer:
     return "ptr";
   case semir::TypeKind::Array:
-    return llvm::formatv("[{0} x {1}]", Record.Data1,
-                         typeDisplay(semir::TypeId(Record.Data0)))
+    return formatv("[{0} x {1}]", Record.Data1,
+                   typeDisplay(semir::TypeId(Record.Data0)))
         .str();
   case semir::TypeKind::Vector:
-    return llvm::formatv("<{0} x {1}>", Record.Data1,
-                         typeDisplay(semir::TypeId(Record.Data0)))
+    return formatv("<{0} x {1}>", Record.Data1,
+                   typeDisplay(semir::TypeId(Record.Data0)))
         .str();
   case semir::TypeKind::Struct: {
     semir::NameId Name(Record.Data2);
     if (Name.isValid())
-      return llvm::formatv("%{0}", Context.Module.Names.get(Name)).str();
+      return formatv("%{0}", Context.Module.Names.get(Name)).str();
     return "<anonymous struct>";
   }
   default:
@@ -154,7 +156,7 @@ semir::ValueId InstructionParserImpl::makeIndexValue(semir::TypeId IndexType,
     IndexType = Context.Module.Types.addInteger(32);
   }
   semir::ConstantId Constant =
-      Context.Module.Constants.addInteger(IndexType, llvm::APInt(Bits, Index));
+      Context.Module.Constants.addInteger(IndexType, APInt(Bits, Index));
   return Context.Host.makeConstantValue(IndexType, Constant);
 }
 
@@ -200,7 +202,7 @@ bool InstructionParserImpl::isSizedType(semir::TypeId Id) {
 }
 
 std::optional<unsigned>
-InstructionParserImpl::resolveField(semir::TypeId Type, llvm::StringRef Name,
+InstructionParserImpl::resolveField(semir::TypeId Type, StringRef Name,
                                     TokenIndex Location) {
   if (!Type.isValid() ||
       Context.Module.Types.get(Type).Kind != semir::TypeKind::Struct) {
@@ -217,7 +219,7 @@ InstructionParserImpl::resolveField(semir::TypeId Type, llvm::StringRef Name,
 }
 
 void InstructionParserImpl::parseAggregateIndices(
-    semir::TypeId &Current, llvm::SmallVectorImpl<unsigned> &Indices) {
+    semir::TypeId &Current, SmallVectorImpl<unsigned> &Indices) {
   while (Cursor.consume(TokenKind::Comma)) {
     std::string FieldText;
     if (parseFieldName(FieldText)) {
@@ -245,8 +247,8 @@ bool InstructionParserImpl::isTypeKeyword() {
     return true;
   if (!Cursor.at(TokenKind::Identifier))
     return false;
-  llvm::StringRef Word = Cursor.spelling();
-  if (llvm::StringSwitch<bool>(Word)
+  StringRef Word = Cursor.spelling();
+  if (StringSwitch<bool>(Word)
           .Cases({"void", "ptr", "label", "token", "metadata", "half", "bfloat",
                   "float", "double", "x86_fp80", "fp128", "ppc_fp128", "str",
                   "list", "target"},
@@ -254,8 +256,7 @@ bool InstructionParserImpl::isTypeKeyword() {
           .Default(false))
     return true;
   if (Word.size() > 1 && (Word.front() == 'i' || Word.front() == 'b'))
-    return llvm::all_of(Word.drop_front(),
-                        [](char C) { return llvm::isDigit(C); });
+    return all_of(Word.drop_front(), [](char C) { return isDigit(C); });
   return false;
 }
 
@@ -270,8 +271,8 @@ void InstructionParserImpl::reportInvalidInstructionFlags(uint16_t Flags) {
            .str()});
 }
 
-bool InstructionParserImpl::isValueKeyword(llvm::StringRef Word) {
-  return llvm::StringSwitch<bool>(Word)
+bool InstructionParserImpl::isValueKeyword(StringRef Word) {
+  return StringSwitch<bool>(Word)
       .Cases({"null",
               "undef",
               "poison",
@@ -336,8 +337,8 @@ void InstructionParserImpl::skipBalancedParen() {
 }
 
 void InstructionParserImpl::parseCallAttributes(
-    llvm::SmallVectorImpl<semir::AttributeId> &Attributes,
-    llvm::SmallVectorImpl<std::pair<TokenIndex, TokenIndex>> *Ranges) {
+    SmallVectorImpl<semir::AttributeId> &Attributes,
+    SmallVectorImpl<std::pair<TokenIndex, TokenIndex>> *Ranges) {
   while (!Cursor.atEnd() && atCallAttribute()) {
     TokenIndex Begin = Cursor.getIndex();
     if (Cursor.at(TokenKind::String)) {
@@ -347,7 +348,7 @@ void InstructionParserImpl::parseCallAttributes(
     } else if (Cursor.at(TokenKind::AttrGroup)) {
       Cursor.advance();
     } else {
-      llvm::StringRef Name = Cursor.spelling();
+      StringRef Name = Cursor.spelling();
       Cursor.advance();
       if (Name == "align" && Cursor.at(TokenKind::Integer))
         Cursor.advance();
@@ -378,7 +379,7 @@ InstructionParserImpl::parseMetadataValue(TokenCursor &MetadataCursor) {
                !MetadataCursor.at(TokenKind::RParen)) {
           if (MetadataCursor.at(TokenKind::Identifier)) {
             unsigned Operation =
-                llvm::dwarf::getOperationEncoding(MetadataCursor.spelling());
+                dwarf::getOperationEncoding(MetadataCursor.spelling());
             if (Operation != 0) {
               Node.IntOperands.push_back(Operation);
             } else {
@@ -419,7 +420,7 @@ InstructionParserImpl::parseMetadataValue(TokenCursor &MetadataCursor) {
     MetadataCursor.advance();
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::String;
-    llvm::StringRef Text = MetadataCursor.spelling();
+    StringRef Text = MetadataCursor.spelling();
     if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
       Text = Text.drop_front().drop_back();
     Node.Name = Module.Names.add(Text);
@@ -429,7 +430,7 @@ InstructionParserImpl::parseMetadataValue(TokenCursor &MetadataCursor) {
   if (MetadataCursor.at(TokenKind::Exclaim) &&
       MetadataCursor.peek(1).Kind == TokenKind::LBrace) {
     MetadataCursor.advance(2);
-    llvm::SmallVector<semir::MetadataId, 4> Operands;
+    SmallVector<semir::MetadataId, 4> Operands;
     while (!MetadataCursor.atEnd() && !MetadataCursor.at(TokenKind::RBrace)) {
       Operands.push_back(parseMetadataValue(MetadataCursor));
       if (!MetadataCursor.consume(TokenKind::Comma))
@@ -444,7 +445,7 @@ InstructionParserImpl::parseMetadataValue(TokenCursor &MetadataCursor) {
   if (MetadataCursor.at(TokenKind::String)) {
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::String;
-    llvm::StringRef Text = MetadataCursor.spelling();
+    StringRef Text = MetadataCursor.spelling();
     if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"')
       Text = Text.drop_front().drop_back();
     Node.Name = Module.Names.add(Text);
@@ -454,7 +455,7 @@ InstructionParserImpl::parseMetadataValue(TokenCursor &MetadataCursor) {
   if (MetadataCursor.at(TokenKind::GlobalName)) {
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Global;
-    llvm::StringRef Name = MetadataCursor.spelling();
+    StringRef Name = MetadataCursor.spelling();
     if (Name.starts_with("@"))
       Name = Name.drop_front();
     Node.Name = Module.Names.add(Name);
@@ -484,7 +485,7 @@ InstructionParserImpl::parseMetadataValue(TokenCursor &MetadataCursor) {
     if (MetadataCursor.at(TokenKind::GlobalName)) {
       semir::Metadata Node;
       Node.Kind = semir::MetadataKind::Global;
-      llvm::StringRef Name = MetadataCursor.spelling();
+      StringRef Name = MetadataCursor.spelling();
       if (Name.starts_with("@"))
         Name = Name.drop_front();
       Node.Name = Module.Names.add(Name);
@@ -519,8 +520,8 @@ bool InstructionParserImpl::metadataHasLocalValue(semir::MetadataId Id,
 
 InstructionEmission &
 InstructionParserImpl::add(semir::Opcode Kind, semir::TypeId Type,
-                           llvm::ArrayRef<semir::ValueId> Operands,
-                           uint16_t Flags, uint16_t ExtraFlags,
+                           ArrayRef<semir::ValueId> Operands, uint16_t Flags,
+                           uint16_t ExtraFlags,
                            std::pair<TokenIndex, TokenIndex> TypeRange) {
   uint16_t EffectiveFastMath = FastMath;
   bool ExplicitFastMath = HasFastMath;
@@ -605,7 +606,7 @@ InstructionParserImpl::add(semir::Opcode Kind, semir::TypeId Type,
           !Context.Tokens.getToken(TokenIndex(I + 1))
                .is(TokenKind::MetadataName))
         continue;
-      llvm::StringRef KindName =
+      StringRef KindName =
           Context.Tokens.getSpelling(TokenIndex(I + 1)).drop_front();
       TokenIndex ValueStart(I + 2);
       if (ValueStart.getRawEncoding() > EndToken)

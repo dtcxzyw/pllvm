@@ -14,6 +14,8 @@
 
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 class ParserTokenCursor {
@@ -39,14 +41,14 @@ public:
     uint32_t Limit = static_cast<uint32_t>(Tokens->size() - 1);
     return TokenIndex(Index + Offset > Limit ? Limit : Index + Offset);
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     return Tokens->getSpelling(peekIndex(Offset));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
-  bool atKeyword(size_t Offset, llvm::StringRef Text) const {
+  bool atKeyword(size_t Offset, StringRef Text) const {
     return peek(Offset).Kind == TokenKind::Identifier &&
            spelling(Offset) == Text;
   }
@@ -78,7 +80,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -98,7 +100,7 @@ class ParserImpl {
 public:
   ParserImpl(SourceManager &SourceManager, TokenizedBuffer TokenBuffer,
              DiagnosticEngine &Diagnostics,
-             llvm::ArrayRef<MacroInsertion> MacroInsertions)
+             ArrayRef<MacroInsertion> MacroInsertions)
       : Tokens(std::move(TokenBuffer)), Diagnostics(Diagnostics),
         Cursor(Tokens), LineSource(Tokens) {
     (void)SourceManager;
@@ -107,19 +109,19 @@ public:
       Insertions[Insertion.TokenStart].push_back(&Insertion);
       SortedInsertions.push_back(&Insertion);
     }
-    llvm::sort(SortedInsertions,
-               [](const MacroInsertion *Lhs, const MacroInsertion *Rhs) {
-                 if (Lhs->TokenStart != Rhs->TokenStart)
-                   return Lhs->TokenStart < Rhs->TokenStart;
-                 return Lhs->TokenEnd > Rhs->TokenEnd;
-               });
+    sort(SortedInsertions,
+         [](const MacroInsertion *Lhs, const MacroInsertion *Rhs) {
+           if (Lhs->TokenStart != Rhs->TokenStart)
+             return Lhs->TokenStart < Rhs->TokenStart;
+           return Lhs->TokenEnd > Rhs->TokenEnd;
+         });
   }
 
   ParsedFile parse();
 
 private:
   uint32_t lineOf(TokenIndex Index) { return LineSource.lineOf(Index); }
-  bool isAttributeName(llvm::StringRef Name) {
+  bool isAttributeName(StringRef Name) {
     // An empty spelling is not an attribute and cannot key the cache because
     // DenseMap<StringRef> reserves empty strings for its sentinels.
     if (Name.empty())
@@ -143,7 +145,7 @@ private:
                           TokenIndex Start) const;
   TokenIndex findEndOfLine(TokenIndex Start, bool TrackAngles = true);
   TokenIndex findFirstOf(TokenKind Kind, TokenIndex Start) const;
-  void diagnoseExpected(llvm::StringRef Expected);
+  void diagnoseExpected(StringRef Expected);
   void diagnoseRejected(TokenIndex Index);
 
   void parseTypeDefinition();
@@ -167,7 +169,7 @@ private:
   bool isTerminator(TokenIndex Start, TokenIndex End) const;
   const MacroInsertion *
   insertionAt(TokenIndex Index, const MacroInsertion *Exclude = nullptr) const;
-  llvm::SmallVector<const MacroInsertion *, 2>
+  SmallVector<const MacroInsertion *, 2>
   nestedInsertions(const MacroInsertion &Outer, uint32_t Begin,
                    uint32_t End) const;
   TokenIndex mapInsertionToken(const MacroInsertion &Insertion,
@@ -193,19 +195,18 @@ private:
   ParserTokenCursor Cursor;
   TokenLineResolver LineSource;
   ParseTree Tree;
-  llvm::SmallVector<NodeId, 0> Items;
-  llvm::DenseMap<uint32_t, llvm::SmallVector<const MacroInsertion *, 2>>
-      Insertions;
+  SmallVector<NodeId, 0> Items;
+  DenseMap<uint32_t, SmallVector<const MacroInsertion *, 2>> Insertions;
   /// Insertions sorted by start token (and widest first), so a nested-splice
   /// query visits only the insertions inside the requested token range instead
   /// of every insertion in the module.
-  llvm::SmallVector<const MacroInsertion *, 0> SortedInsertions;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 8> LastTypeRanges;
-  llvm::StringSet<> TypeNames;
+  SmallVector<const MacroInsertion *, 0> SortedInsertions;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 8> LastTypeRanges;
+  StringSet<> TypeNames;
   /// Caches whether a spelling names a known attribute. Attribute lookups walk
   /// long name tables, and instruction scanning asks repeatedly for the same
   /// keywords. Keys point into the token buffer, which outlives the parser.
-  llvm::DenseMap<llvm::StringRef, bool> AttributeNames;
+  DenseMap<StringRef, bool> AttributeNames;
 };
 
 } // namespace pllvm::detail

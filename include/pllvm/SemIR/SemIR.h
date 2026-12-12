@@ -16,13 +16,15 @@
 #include <optional>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 namespace semir {
 
 /// Prefix of the ABI wrappers the C importer creates for declarations whose
 /// native ABI differs from their logical signature. Wrappers are internal to
 /// the importing module; unused ones are removed before lowering completes.
-inline constexpr llvm::StringLiteral CAbiWrapperPrefix = "__pllvm_c_abi_";
+inline constexpr StringLiteral CAbiWrapperPrefix = "__pllvm_c_abi_";
 
 template <typename Tag> class Id {
 public:
@@ -210,7 +212,7 @@ enum class Opcode : uint16_t {
 };
 
 bool isTerminator(Opcode Opcode);
-llvm::StringRef getOpcodeName(Opcode Opcode);
+StringRef getOpcodeName(Opcode Opcode);
 
 enum class ValueKind : uint8_t {
   Instruction,
@@ -360,8 +362,8 @@ struct DebugMetadata {
   bool IsDefinition = true;
   bool IsImplicitCode = false;
   bool FromSource = false;
-  llvm::SmallVector<DebugMetadataId, 0> Elements;
-  llvm::SmallVector<MetadataId, 0> MetadataElements;
+  SmallVector<DebugMetadataId, 0> Elements;
+  SmallVector<MetadataId, 0> MetadataElements;
   MetadataId ElementsMetadata;
 };
 
@@ -373,7 +375,7 @@ struct MetadataAttachment {
 struct Block {
   NameId Name;
   FunctionId Parent;
-  llvm::SmallVector<InstId, 0> Insts;
+  SmallVector<InstId, 0> Insts;
 };
 
 struct Function {
@@ -395,12 +397,12 @@ struct Function {
   bool IsExported = false;
   bool HasCExport = false;
   NameId CExportName;
-  llvm::SmallVector<ValueId, 0> Params;
-  llvm::SmallVector<NameId, 0> ParamNames;
-  llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0> ParamAttributes;
-  llvm::SmallVector<BlockId, 0> Blocks;
-  llvm::SmallVector<AttributeId, 0> Attributes;
-  llvm::SmallVector<AttributeId, 0> ReturnAttributes;
+  SmallVector<ValueId, 0> Params;
+  SmallVector<NameId, 0> ParamNames;
+  SmallVector<SmallVector<AttributeId, 0>, 0> ParamAttributes;
+  SmallVector<BlockId, 0> Blocks;
+  SmallVector<AttributeId, 0> Attributes;
+  SmallVector<AttributeId, 0> ReturnAttributes;
   uint32_t AddressSpace = 0;
   /// Explicit minimum function alignment in bytes, zero when unspecified.
   uint64_t Alignment = 0;
@@ -432,7 +434,7 @@ struct Function {
   uint32_t OriginLine = 0;
   bool DsoLocal = false;
   uint8_t UnnamedAddr = 0; // 0 none, 1 unnamed_addr, 2 local_unnamed_addr
-  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+  SmallVector<MetadataAttachment, 0> MetadataAttachments;
 };
 
 enum class TLSModel : uint8_t {
@@ -469,10 +471,10 @@ struct Global {
   /// Sanitizer metadata bits: 1 no_sanitize_address, 2 no_sanitize_hwaddress,
   /// 4 sanitize_memtag, 8 sanitize_address_dyninit.
   uint8_t SanitizerMetadata = 0;
-  /// llvm::CodeModel::Model, or -1 when the global does not set one.
+  /// CodeModel::Model, or -1 when the global does not set one.
   int8_t CodeModel = -1;
-  llvm::SmallVector<AttributeId, 0> Attributes;
-  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+  SmallVector<AttributeId, 0> Attributes;
+  SmallVector<MetadataAttachment, 0> MetadataAttachments;
 };
 
 struct Alias {
@@ -489,7 +491,7 @@ struct Alias {
   bool DsoLocal = false;
   uint8_t UnnamedAddr = 0;
   NameId Partition;
-  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
+  SmallVector<MetadataAttachment, 0> MetadataAttachments;
 };
 
 struct Comdat {
@@ -601,10 +603,10 @@ struct Attribute {
   TypeId Type;
   /// Additional integer payload for multi-argument attributes. Value stays the
   /// first argument so simple attributes keep their single-word encoding.
-  llvm::SmallVector<uint64_t, 1> Values;
+  SmallVector<uint64_t, 1> Values;
   /// Additional type payload for attributes such as target extension
   /// attributes that take more than one type.
-  llvm::SmallVector<TypeId, 1> Types;
+  SmallVector<TypeId, 1> Types;
   /// Encoded semantic payload, such as memory effect bits or capture
   /// components.
   uint32_t Data0 = 0;
@@ -635,21 +637,21 @@ struct Metadata {
   uint32_t Data1 = 0;
   /// Exact value of an integer metadata constant, or the exact bit pattern of
   /// a floating-point metadata constant. The width may exceed 64 bits.
-  llvm::APInt IntValue;
-  llvm::SmallVector<MetadataId, 0> Operands;
-  llvm::SmallVector<uint64_t, 0> IntOperands;
+  APInt IntValue;
+  SmallVector<MetadataId, 0> Operands;
+  SmallVector<uint64_t, 0> IntOperands;
 };
 
 class NameStore {
 public:
-  NameId add(llvm::StringRef Name);
-  llvm::StringRef get(NameId Id) const;
+  NameId add(StringRef Name);
+  StringRef get(NameId Id) const;
   bool empty() const { return Names.empty(); }
   size_t size() const { return Names.size(); }
 
 private:
-  llvm::SmallVector<std::string, 0> Names;
-  llvm::StringMap<uint32_t> Lookup;
+  SmallVector<std::string, 0> Names;
+  StringMap<uint32_t> Lookup;
 };
 
 class TypeStore {
@@ -664,22 +666,22 @@ public:
   TypeId addPointer(unsigned AddressSpace);
   TypeId addArray(TypeId Element, uint64_t Count);
   TypeId addVector(TypeId Element, uint64_t Count, bool Scalable);
-  TypeId addStruct(llvm::ArrayRef<TypeId> Fields, bool Packed, NameId Name);
+  TypeId addStruct(ArrayRef<TypeId> Fields, bool Packed, NameId Name);
   TypeId addNamedStruct(NameId Name);
-  void setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields, bool Packed,
-                     llvm::ArrayRef<NameId> FieldNames = {});
-  void setStructFieldNames(TypeId Id, llvm::ArrayRef<NameId> Names);
+  void setStructBody(TypeId Id, ArrayRef<TypeId> Fields, bool Packed,
+                     ArrayRef<NameId> FieldNames = {});
+  void setStructFieldNames(TypeId Id, ArrayRef<NameId> Names);
   void copyStructFieldNames(TypeId From, TypeId To);
-  llvm::ArrayRef<NameId> getStructFieldNames(TypeId Id) const;
+  ArrayRef<NameId> getStructFieldNames(TypeId Id) const;
   void setStructOpaque(TypeId Id, bool Opaque);
   void setStructModule(TypeId Id, NameId Module);
   NameId getStructModule(TypeId Id) const { return NameId(get(Id).Data3); }
-  TypeId addFunction(TypeId Result, llvm::ArrayRef<TypeId> Params, bool VarArg);
-  TypeId addTargetExt(NameId Name, llvm::ArrayRef<TypeId> Types,
-                      llvm::ArrayRef<uint32_t> Integers);
-  llvm::ArrayRef<uint32_t> getTargetExtIntegers(TypeId Id) const {
+  TypeId addFunction(TypeId Result, ArrayRef<TypeId> Params, bool VarArg);
+  TypeId addTargetExt(NameId Name, ArrayRef<TypeId> Types,
+                      ArrayRef<uint32_t> Integers);
+  ArrayRef<uint32_t> getTargetExtIntegers(TypeId Id) const {
     const Type &Type = get(Id);
-    return llvm::ArrayRef<uint32_t>(TargetExtIntegers)
+    return ArrayRef<uint32_t>(TargetExtIntegers)
         .slice(Type.Data3, Type.Reserved);
   }
 
@@ -688,8 +690,8 @@ public:
   size_t size() const { return Types.size(); }
   size_t typeListSize() const { return TypeList.size(); }
   size_t targetExtIntegerCount() const { return TargetExtIntegers.size(); }
-  llvm::ArrayRef<TypeId> getTypeList(uint32_t Start, uint32_t Count) const {
-    return llvm::ArrayRef<TypeId>(TypeList).slice(Start, Count);
+  ArrayRef<TypeId> getTypeList(uint32_t Start, uint32_t Count) const {
+    return ArrayRef<TypeId>(TypeList).slice(Start, Count);
   }
 
   /// Changes whenever an existing type record is rewritten in a way that
@@ -699,49 +701,49 @@ public:
 private:
   TypeId internScalar(TypeKind Kind, uint32_t Data0, uint32_t Data1);
 
-  llvm::SmallVector<Type, 0> Types;
-  llvm::SmallVector<TypeId, 0> TypeList;
-  llvm::SmallVector<uint32_t, 0> TargetExtIntegers;
-  llvm::DenseMap<uint64_t, TypeId> ScalarTypes;
-  llvm::DenseMap<uint32_t, llvm::SmallVector<NameId, 0>> StructFieldNames;
+  SmallVector<Type, 0> Types;
+  SmallVector<TypeId, 0> TypeList;
+  SmallVector<uint32_t, 0> TargetExtIntegers;
+  DenseMap<uint64_t, TypeId> ScalarTypes;
+  DenseMap<uint32_t, SmallVector<NameId, 0>> StructFieldNames;
   uint64_t ShapeVersion = 0;
 };
 
 class ConstantStore {
 public:
-  ConstantId addInteger(TypeId Type, const llvm::APInt &Value);
-  ConstantId addFloat(TypeId Type, const llvm::APFloat &Value);
+  ConstantId addInteger(TypeId Type, const APInt &Value);
+  ConstantId addFloat(TypeId Type, const APFloat &Value);
   ConstantId addSimple(ConstantKind Kind, TypeId Type);
-  ConstantId addString(TypeId Type, llvm::StringRef Value);
+  ConstantId addString(TypeId Type, StringRef Value);
   ConstantId addAggregate(ConstantKind Kind, TypeId Type,
-                          llvm::ArrayRef<ConstantId> Elements);
+                          ArrayRef<ConstantId> Elements);
   ConstantId addGlobal(TypeId Type, GlobalId Global);
   ConstantId addFunction(TypeId Type, FunctionId Function);
   /// `Flags` uses bit 0 for side effects, bit 1 for alignstack, bit 2 for the
   /// Intel dialect, and bit 3 for can-throw.
-  ConstantId addInlineAsm(TypeId Type, llvm::StringRef AsmString,
-                          llvm::StringRef Constraints, unsigned Flags);
+  ConstantId addInlineAsm(TypeId Type, StringRef AsmString,
+                          StringRef Constraints, unsigned Flags);
   ConstantId addExpr(TypeId Type, unsigned Opcode,
-                     llvm::ArrayRef<ConstantId> Operands);
+                     ArrayRef<ConstantId> Operands);
 
   const Constant &get(ConstantId Id) const {
     return Constants[Id.getRawEncoding()];
   }
   Constant &get(ConstantId Id) { return Constants[Id.getRawEncoding()]; }
-  const llvm::APInt &getInteger(ConstantId Id) const;
-  const llvm::APFloat &getFloat(ConstantId Id) const;
-  llvm::StringRef getString(ConstantId Id) const;
-  llvm::StringRef getInlineAsmConstraints(ConstantId Id) const;
-  llvm::ArrayRef<ConstantId> getElements(ConstantId Id) const;
-  void remapFunctions(llvm::ArrayRef<uint32_t> Remap);
+  const APInt &getInteger(ConstantId Id) const;
+  const APFloat &getFloat(ConstantId Id) const;
+  StringRef getString(ConstantId Id) const;
+  StringRef getInlineAsmConstraints(ConstantId Id) const;
+  ArrayRef<ConstantId> getElements(ConstantId Id) const;
+  void remapFunctions(ArrayRef<uint32_t> Remap);
   size_t size() const { return Constants.size(); }
 
 private:
-  llvm::SmallVector<Constant, 0> Constants;
-  llvm::SmallVector<llvm::APInt, 0> Integers;
-  llvm::SmallVector<llvm::APFloat, 0> Floats;
-  llvm::SmallVector<std::string, 0> Strings;
-  llvm::SmallVector<ConstantId, 0> Elements;
+  SmallVector<Constant, 0> Constants;
+  SmallVector<APInt, 0> Integers;
+  SmallVector<APFloat, 0> Floats;
+  SmallVector<std::string, 0> Strings;
+  SmallVector<ConstantId, 0> Elements;
 };
 
 class ValueStore {
@@ -752,69 +754,67 @@ public:
   size_t size() const { return Values.size(); }
 
 private:
-  llvm::SmallVector<Value, 0> Values;
+  SmallVector<Value, 0> Values;
 };
 
 class InstStore {
 public:
-  InstId add(Opcode Kind, TypeId Type, llvm::ArrayRef<ValueId> Operands,
+  InstId add(Opcode Kind, TypeId Type, ArrayRef<ValueId> Operands,
              NodeId ParseNode, uint16_t Flags = 0);
   const Inst &get(InstId Id) const { return Insts[Id.getRawEncoding()]; }
   Inst &get(InstId Id) { return Insts[Id.getRawEncoding()]; }
-  llvm::ArrayRef<ValueId> getOperands(InstId Id) const;
-  void setOperands(InstId Id, llvm::ArrayRef<ValueId> Operands);
+  ArrayRef<ValueId> getOperands(InstId Id) const;
+  void setOperands(InstId Id, ArrayRef<ValueId> Operands);
   uint32_t getOperandCount(InstId Id) const;
   NodeId getParseNode(InstId Id) const { return get(Id).ParseNode; }
   InstExtra &getExtra(InstId Id) { return Extras[Id.getRawEncoding()]; }
   const InstExtra &getExtra(InstId Id) const {
     return Extras[Id.getRawEncoding()];
   }
-  llvm::MutableArrayRef<MetadataAttachment> getMetadataAttachments(InstId Id) {
+  MutableArrayRef<MetadataAttachment> getMetadataAttachments(InstId Id) {
     const InstExtra &Extra = getExtra(Id);
-    return llvm::MutableArrayRef(MetadataAttachments)
+    return MutableArrayRef(MetadataAttachments)
         .slice(Extra.MetadataStart, Extra.MetadataCount);
   }
-  llvm::ArrayRef<MetadataAttachment> getMetadataAttachments(InstId Id) const {
+  ArrayRef<MetadataAttachment> getMetadataAttachments(InstId Id) const {
     const InstExtra &Extra = getExtra(Id);
-    return llvm::ArrayRef(MetadataAttachments)
+    return ArrayRef(MetadataAttachments)
         .slice(Extra.MetadataStart, Extra.MetadataCount);
   }
   void addMetadataAttachment(InstId Id, MetadataAttachment Attachment);
-  void addOperandBundle(InstId Id, NameId Tag, llvm::ArrayRef<ValueId> Inputs);
-  llvm::ArrayRef<OperandBundle> getOperandBundles(InstId Id) const;
+  void addOperandBundle(InstId Id, NameId Tag, ArrayRef<ValueId> Inputs);
+  ArrayRef<OperandBundle> getOperandBundles(InstId Id) const;
   void addAttribute(InstId Id, AttributeId Attribute);
-  llvm::ArrayRef<AttributeId> getAttributes(InstId Id) const;
-  void setReturnAttributes(InstId Id, llvm::ArrayRef<AttributeId> Attributes);
-  llvm::ArrayRef<AttributeId> getReturnAttributes(InstId Id) const;
+  ArrayRef<AttributeId> getAttributes(InstId Id) const;
+  void setReturnAttributes(InstId Id, ArrayRef<AttributeId> Attributes);
+  ArrayRef<AttributeId> getReturnAttributes(InstId Id) const;
   void setArgumentAttributes(InstId Id, size_t Argument,
-                             llvm::ArrayRef<AttributeId> Attributes);
-  llvm::ArrayRef<AttributeId> getArgumentAttributes(InstId Id,
-                                                    size_t Argument) const;
-  llvm::ArrayRef<ValueId> getBundleInputs(const OperandBundle &Bundle) const {
-    return llvm::ArrayRef<ValueId>(BundleInputs)
+                             ArrayRef<AttributeId> Attributes);
+  ArrayRef<AttributeId> getArgumentAttributes(InstId Id, size_t Argument) const;
+  ArrayRef<ValueId> getBundleInputs(const OperandBundle &Bundle) const {
+    return ArrayRef<ValueId>(BundleInputs)
         .slice(Bundle.InputStart, Bundle.InputCount);
   }
-  void setIndices(InstId Id, llvm::ArrayRef<unsigned> Indices);
-  llvm::ArrayRef<unsigned> getIndices(InstId Id) const;
+  void setIndices(InstId Id, ArrayRef<unsigned> Indices);
+  ArrayRef<unsigned> getIndices(InstId Id) const;
   size_t size() const { return Insts.size(); }
 
 private:
-  llvm::SmallVector<Inst, 0> Insts;
-  llvm::SmallVector<OperandRange, 0> OperandRanges;
-  llvm::SmallVector<ValueId, 0> Operands;
-  llvm::SmallVector<InstExtra, 0> Extras;
-  llvm::SmallVector<MetadataAttachment, 0> MetadataAttachments;
-  llvm::SmallVector<OperandBundle, 0> OperandBundles;
-  llvm::SmallVector<ValueId, 0> BundleInputs;
-  llvm::SmallVector<AttributeId, 0> InstructionAttributes;
+  SmallVector<Inst, 0> Insts;
+  SmallVector<OperandRange, 0> OperandRanges;
+  SmallVector<ValueId, 0> Operands;
+  SmallVector<InstExtra, 0> Extras;
+  SmallVector<MetadataAttachment, 0> MetadataAttachments;
+  SmallVector<OperandBundle, 0> OperandBundles;
+  SmallVector<ValueId, 0> BundleInputs;
+  SmallVector<AttributeId, 0> InstructionAttributes;
   /// Return and argument attribute lists only exist for call sites that carry
   /// them, so keep them in side tables instead of reserving an empty list for
   /// every instruction.
-  llvm::DenseMap<uint32_t, llvm::SmallVector<AttributeId, 0>> ReturnAttributes;
-  llvm::DenseMap<uint32_t,
-                 llvm::SmallVector<llvm::SmallVector<AttributeId, 0>, 0>>
+  DenseMap<uint32_t, SmallVector<AttributeId, 0>> ReturnAttributes;
+  DenseMap<uint32_t, SmallVector<SmallVector<AttributeId, 0>, 0>>
       ArgumentAttributes;
-  llvm::SmallVector<unsigned, 0> Indices;
+  SmallVector<unsigned, 0> Indices;
 };
 
 class BlockStore {
@@ -832,7 +832,7 @@ public:
   size_t size() const { return Blocks.size(); }
 
 private:
-  llvm::SmallVector<Block, 0> Blocks;
+  SmallVector<Block, 0> Blocks;
 };
 
 class AttributeStore {
@@ -845,9 +845,9 @@ public:
   size_t size() const { return Attributes.size(); }
 
 private:
-  llvm::SmallVector<Attribute, 0> Attributes;
+  SmallVector<Attribute, 0> Attributes;
   /// Hash to the first id holding a structurally equal attribute.
-  llvm::DenseMap<uint64_t, llvm::SmallVector<AttributeId, 1>> Lookup;
+  DenseMap<uint64_t, SmallVector<AttributeId, 1>> Lookup;
 };
 
 class MetadataStore {
@@ -860,7 +860,7 @@ public:
   size_t size() const { return MetadataNodes.size(); }
 
 private:
-  llvm::SmallVector<Metadata, 0> MetadataNodes;
+  SmallVector<Metadata, 0> MetadataNodes;
 };
 
 class DebugMetadataStore {
@@ -878,7 +878,7 @@ public:
   bool empty() const { return Nodes.empty(); }
 
 private:
-  llvm::SmallVector<DebugMetadata, 0> Nodes;
+  SmallVector<DebugMetadata, 0> Nodes;
 };
 
 struct Module {
@@ -891,22 +891,22 @@ struct Module {
   AttributeStore Attributes;
   MetadataStore Metadata;
   DebugMetadataStore DebugMetadata;
-  llvm::SmallVector<Function, 0> Functions;
-  llvm::SmallVector<Global, 0> Globals;
-  llvm::SmallVector<Alias, 0> Aliases;
-  llvm::SmallVector<Comdat, 0> Comdats;
-  llvm::SmallVector<ExportedType, 0> ExportedTypes;
-  llvm::SmallVector<ExportedConstant, 0> ExportedConstants;
-  llvm::SmallVector<MetaItem, 0> MetaItems;
+  SmallVector<Function, 0> Functions;
+  SmallVector<Global, 0> Globals;
+  SmallVector<Alias, 0> Aliases;
+  SmallVector<Comdat, 0> Comdats;
+  SmallVector<ExportedType, 0> ExportedTypes;
+  SmallVector<ExportedConstant, 0> ExportedConstants;
+  SmallVector<MetaItem, 0> MetaItems;
   /// Source text of `alwaysinline` definitions, so importing modules can emit
   /// and inline a local copy.
   struct InlineFunction {
     NameId Name;
     std::string Text;
   };
-  llvm::SmallVector<InlineFunction, 0> InlineFunctions;
-  llvm::SmallVector<NameId, 0> ModuleAsm;
-  llvm::SmallVector<std::string, 0> ImportPaths;
+  SmallVector<InlineFunction, 0> InlineFunctions;
+  SmallVector<NameId, 0> ModuleAsm;
+  SmallVector<std::string, 0> ImportPaths;
   TypeId VoidType;
   TypeId LabelType;
   TypeId TokenType;
@@ -923,19 +923,19 @@ struct Module {
   uint64_t CacheHash = 0;
   std::string CHeaderName;
   bool HasCExports = false;
-  llvm::SmallVector<NameId, 0> CIncludes;
+  SmallVector<NameId, 0> CIncludes;
   struct ModuleFlag {
     NameId Name;
     uint32_t Behavior = 0;
     MetadataId Metadata;
   };
-  llvm::SmallVector<ModuleFlag, 0> ModuleFlags;
-  llvm::SmallVector<std::string, 0> CDeclarations;
-  llvm::StringMap<std::string> CTypeNames;
-  llvm::DenseMap<uint32_t, std::string> CTypeNamesByType;
-  llvm::SmallVector<DebugLocation, 0> InstDebugLocs;
-  llvm::SmallVector<NameId, 0> InstNames;
-  llvm::SmallVector<DebugLocation, 0> BlockDebugLocs;
+  SmallVector<ModuleFlag, 0> ModuleFlags;
+  SmallVector<std::string, 0> CDeclarations;
+  StringMap<std::string> CTypeNames;
+  DenseMap<uint32_t, std::string> CTypeNamesByType;
+  SmallVector<DebugLocation, 0> InstDebugLocs;
+  SmallVector<NameId, 0> InstNames;
+  SmallVector<DebugLocation, 0> BlockDebugLocs;
   /// Identity used to validate the cached layout query state. Assigned on the
   /// first getTypeSize/getTypeAlign call; not part of the module contents.
   mutable uint64_t LayoutIdentity = 0;
@@ -954,7 +954,7 @@ std::optional<uint64_t> getStructFieldOffset(const Module &Module, TypeId Type,
 /// Looks up a named struct field. Field names are compile-time only and are
 /// erased before code generation.
 std::optional<unsigned> findStructFieldIndex(const Module &Module, TypeId Type,
-                                             llvm::StringRef Name);
+                                             StringRef Name);
 
 /// Computes the ABI alignment in bytes of a SemIR type for the given pointer
 /// width.

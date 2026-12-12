@@ -2,6 +2,8 @@
 
 #include "SemaProcMacroContext.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 static bool isValidCallingConvValue(uint64_t Value) {
@@ -26,8 +28,7 @@ static bool isValidCallingConvValue(uint64_t Value) {
 }
 
 std::optional<Sema::Impl::ProcValue>
-Sema::Impl::evalProcDebugCall(ProcMacroContext &Context,
-                              llvm::StringRef Callee) {
+Sema::Impl::evalProcDebugCall(ProcMacroContext &Context, StringRef Callee) {
   auto &Args = Context.Args;
   ProcValue Result;
   auto DebugArg = [&](size_t Index) -> semir::DebugMetadataId {
@@ -36,9 +37,8 @@ Sema::Impl::evalProcDebugCall(ProcMacroContext &Context,
       return {};
     return semir::DebugMetadataId(Args[Index].ID);
   };
-  auto DebugString = [&](size_t Index) -> llvm::StringRef {
-    return Args.size() > Index ? llvm::StringRef(Args[Index].Text)
-                               : llvm::StringRef();
+  auto DebugString = [&](size_t Index) -> StringRef {
+    return Args.size() > Index ? StringRef(Args[Index].Text) : StringRef();
   };
   auto DebugInteger = [&](size_t Index) -> uint32_t {
     return Args.size() > Index ? static_cast<uint32_t>(procInt(Args[Index]))
@@ -233,8 +233,7 @@ Sema::Impl::evalProcDebugCall(ProcMacroContext &Context,
 }
 
 std::optional<Sema::Impl::ProcValue>
-Sema::Impl::evalProcAliasCall(ProcMacroContext &Context,
-                              llvm::StringRef Callee) {
+Sema::Impl::evalProcAliasCall(ProcMacroContext &Context, StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -297,7 +296,7 @@ Sema::Impl::evalProcAliasCall(ProcMacroContext &Context,
       Node.Kind = semir::MetadataKind::Integer;
       Node.Data0 = 32;
       uint64_t Value = Args.empty() ? 0 : procInt(Args[0]);
-      Node.IntValue = llvm::APInt(64, Value).zextOrTrunc(32);
+      Node.IntValue = APInt(64, Value).zextOrTrunc(32);
     } else {
       Node.Kind = semir::MetadataKind::Node;
       if (!Args.empty() &&
@@ -366,8 +365,7 @@ Sema::Impl::evalProcAliasCall(ProcMacroContext &Context,
 }
 
 std::optional<Sema::Impl::ProcValue>
-Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
-                                 llvm::StringRef Callee) {
+Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context, StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -687,8 +685,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       return Result;
     }
     semir::Alias &Alias = Module.Aliases[Args[0].ID];
-    auto InvalidEnum = [&](uint64_t Value, uint64_t Limit,
-                           llvm::StringRef What) {
+    auto InvalidEnum = [&](uint64_t Value, uint64_t Limit, StringRef What) {
       if (Value <= Limit)
         return false;
       reportBuilderError(Location, {(What + " is out of range").str()});
@@ -745,7 +742,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     } else if (Callee == "@pllvm.attribute_int") {
       Attribute.Name = Module.Names.add(Context.symbolText(0));
       uint64_t Number = Args.size() > 1 ? procInt(Args[1]) : 0;
-      llvm::StringRef Name = Context.symbolText(0);
+      StringRef Name = Context.symbolText(0);
       if (Name == "align" || Name == "stackalign") {
         if (!isValidAlignment(Number)) {
           error(DiagnosticID::err_invalid_attribute, Location,
@@ -791,7 +788,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
         }
         Attribute.Type = Context.typeArg(1);
       }
-      llvm::StringRef Name = Context.symbolText(0);
+      StringRef Name = Context.symbolText(0);
       if (Name == "byval")
         Attribute.Kind = semir::AttributeKind::ByVal;
       else if (Name == "byref")
@@ -938,7 +935,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
     {
       const semir::Value &Value = Module.Values.get(semir::ValueId(Args[0].ID));
       if (Value.Kind == semir::ValueKind::Instruction) {
-        llvm::SmallVector<semir::ValueId, 4> Inputs;
+        SmallVector<semir::ValueId, 4> Inputs;
         for (uint64_t Id : Args[2].Elements)
           Inputs.push_back(semir::ValueId(static_cast<uint32_t>(Id)));
         Module.Insts.addOperandBundle(semir::InstId(Value.Data),
@@ -960,7 +957,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
                          {"attribute count expects a matching entity handle"});
       return Result;
     }
-    llvm::ArrayRef<semir::AttributeId> Attributes;
+    ArrayRef<semir::AttributeId> Attributes;
     if (Callee == "@pllvm.global_attr_count") {
       Attributes = Module.Globals[Args[0].ID].Attributes;
     } else {
@@ -976,7 +973,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
       }
     }
     Result.ValueKind = ProcValue::Kind::Integer;
-    Result.Integer = llvm::APInt(64, Attributes.size());
+    Result.Integer = APInt(64, Attributes.size());
     return Result;
   }
   if (Callee == "@pllvm.function_attr" || Callee == "@pllvm.return_attr" ||
@@ -989,7 +986,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
                          {"attribute query expects a matching entity handle"});
       return Result;
     }
-    llvm::ArrayRef<semir::AttributeId> Attributes;
+    ArrayRef<semir::AttributeId> Attributes;
     if (Callee == "@pllvm.global_attr") {
       Attributes = Module.Globals[Args[0].ID].Attributes;
     } else {
@@ -1022,8 +1019,7 @@ Sema::Impl::evalProcPropertyCall(ProcMacroContext &Context,
 }
 
 std::optional<Sema::Impl::ProcValue>
-Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
-                                 llvm::StringRef Callee) {
+Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context, StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -1049,10 +1045,10 @@ Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
         semir::MetadataId(static_cast<uint32_t>(Args[0].ID)));
     if (Callee == "@pllvm.metadata_kind") {
       Result.ValueKind = ProcValue::Kind::Integer;
-      Result.Integer = llvm::APInt(64, static_cast<uint32_t>(Node.Kind));
+      Result.Integer = APInt(64, static_cast<uint32_t>(Node.Kind));
     } else if (Callee == "@pllvm.metadata_operand_count") {
       Result.ValueKind = ProcValue::Kind::Integer;
-      Result.Integer = llvm::APInt(64, Node.Operands.size());
+      Result.Integer = APInt(64, Node.Operands.size());
     } else if (Callee == "@pllvm.metadata_operand") {
       if (Context.require(2) && procInt(Args[1]) < Node.Operands.size()) {
         Result.ValueKind = ProcValue::Kind::Metadata;
@@ -1078,7 +1074,7 @@ Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
     }
     Node.Data0 = Width;
     uint64_t Value = Args.size() > 1 ? procInt(Args[1]) : 0;
-    Node.IntValue = llvm::APInt(64, Value).zextOrTrunc(Width);
+    Node.IntValue = APInt(64, Value).zextOrTrunc(Width);
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
     return Result;
@@ -1113,7 +1109,7 @@ Sema::Impl::evalProcMetadataCall(ProcMacroContext &Context,
     if (!Args.empty() && Args[0].ValueKind == ProcValue::Kind::Float)
       Node.IntValue = Args[0].Float.bitcastToAPInt();
     else
-      Node.IntValue = llvm::APInt(64, 0);
+      Node.IntValue = APInt(64, 0);
     Result.ValueKind = ProcValue::Kind::Metadata;
     Result.ID = Module.Metadata.add(std::move(Node)).getRawEncoding();
     return Result;

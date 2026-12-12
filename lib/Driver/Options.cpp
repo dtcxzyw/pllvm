@@ -16,6 +16,8 @@
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
@@ -37,7 +39,7 @@ enum OptionID : unsigned {
 #include "Options.inc"
 #undef OPTTABLE_CODE
 
-class PlLvmOptTable : public llvm::opt::OptTable {
+class PlLvmOptTable : public opt::OptTable {
 public:
   explicit PlLvmOptTable(const Tables &Tables) : OptTable(Tables) {}
 };
@@ -63,7 +65,7 @@ public:
    HELPTEXTSFORVARIANTS,                                                       \
    METAVAR,                                                                    \
    OPT_##ID,                                                                   \
-   llvm::opt::Option::KIND##Class,                                             \
+   opt::Option::KIND##Class,                                                   \
    PARAM,                                                                      \
    FLAGS,                                                                      \
    VIS,                                                                        \
@@ -72,7 +74,7 @@ public:
    ALIASARGS,                                                                  \
    VALUES,                                                                     \
    SUBCOMMANDS},
-static constexpr llvm::opt::OptTable::Info OptionInfoTable[] = {
+static constexpr opt::OptTable::Info OptionInfoTable[] = {
 #include "Options.inc"
 };
 #undef OPTION
@@ -82,13 +84,13 @@ static constexpr llvm::opt::OptTable::Info OptionInfoTable[] = {
 constexpr size_t NumOptionSubCommands =
     sizeof(OptionSubCommands) / sizeof(OptionSubCommands[0]);
 
-class PlLvmOptTable : public llvm::opt::GenericOptTable {
+class PlLvmOptTable : public opt::GenericOptTable {
 public:
   PlLvmOptTable()
       : GenericOptTable(
             OptionStrTable, OptionPrefixesTable, OptionInfoTable,
             /*IgnoreCase=*/false,
-            llvm::ArrayRef<llvm::opt::OptTable::SubCommand>(
+            ArrayRef<opt::OptTable::SubCommand>(
                 OptionSubCommands, static_cast<size_t>(NumOptionSubCommands)),
             OptionSubCommandIDsTable) {
     buildPrefixChars();
@@ -98,7 +100,7 @@ public:
 
 } // namespace
 
-static const llvm::opt::OptTable &getOptionTable() {
+static const opt::OptTable &getOptionTable() {
 #if LLVM_VERSION_MAJOR >= 24
   static PlLvmOptTable Table(optionTables());
 #else
@@ -107,34 +109,32 @@ static const llvm::opt::OptTable &getOptionTable() {
   return Table;
 }
 
-static llvm::StringRef getValue(const llvm::opt::InputArgList &Args,
-                                llvm::opt::OptSpecifier Id) {
-  if (const llvm::opt::Arg *Arg = Args.getLastArg(Id))
+static StringRef getValue(const opt::InputArgList &Args, opt::OptSpecifier Id) {
+  if (const opt::Arg *Arg = Args.getLastArg(Id))
     return Arg->getValue();
   return {};
 }
 
-static std::string getFlagValue(const llvm::opt::InputArgList &Args,
-                                llvm::opt::OptSpecifier Id) {
+static std::string getFlagValue(const opt::InputArgList &Args,
+                                opt::OptSpecifier Id) {
   std::string Value = getValue(Args, Id).str();
   if (!Value.empty() && Value.front() == '=')
     Value.erase(0, 1);
   return Value;
 }
 
-static bool hasArg(const llvm::opt::InputArgList &Args,
-                   llvm::opt::OptSpecifier Id) {
+static bool hasArg(const opt::InputArgList &Args, opt::OptSpecifier Id) {
   return Args.hasArg(Id);
 }
 
-llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
-  const llvm::opt::OptTable &Table = getOptionTable();
-  llvm::SmallVector<const char *, 32> Normalized;
+Expected<Options> Options::parse(ArrayRef<const char *> Args) {
+  const opt::OptTable &Table = getOptionTable();
+  SmallVector<const char *, 32> Normalized;
   Normalized.reserve(Args.size());
   bool InProgramArgs = false;
   for (size_t I = 0; I != Args.size(); ++I) {
     // Everything after `--` is a program argument, not a compiler option.
-    llvm::StringRef Arg = Args[I];
+    StringRef Arg = Args[I];
     if (Arg == "--") {
       InProgramArgs = true;
       continue;
@@ -145,9 +145,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
     // the next argument is a compression kind so `-gz zlib` does not leave the
     // value behind as an input file.
     if (Arg == "-gz") {
-      llvm::StringRef Next = I + 1 == Args.size()
-                                 ? llvm::StringRef()
-                                 : llvm::StringRef(Args[I + 1]);
+      StringRef Next =
+          I + 1 == Args.size() ? StringRef() : StringRef(Args[I + 1]);
       if (Next == "zlib" || Next == "zstd" || Next == "none")
         Normalized.push_back(Args[I]);
       else
@@ -158,19 +157,19 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   }
   unsigned MissingIndex = 0;
   unsigned MissingCount = 0;
-  llvm::opt::InputArgList Parsed =
+  opt::InputArgList Parsed =
       Table.ParseArgs(Normalized, MissingIndex, MissingCount);
   if (MissingCount) {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "missing argument for option '%s'",
-                                   Normalized[MissingIndex]);
+    return createStringError(inconvertibleErrorCode(),
+                             "missing argument for option '%s'",
+                             Normalized[MissingIndex]);
   }
 
-  for (const llvm::opt::Arg *Arg : Parsed) {
+  for (const opt::Arg *Arg : Parsed) {
     if (Arg->getOption().getID() == OPT_UNKNOWN) {
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "unknown argument '%s'",
-                                     Arg->getSpelling().str().c_str());
+      return createStringError(inconvertibleErrorCode(),
+                               "unknown argument '%s'",
+                               Arg->getSpelling().str().c_str());
     }
   }
 
@@ -194,23 +193,23 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.Test = hasArg(Parsed, OPT_test);
   Options.Ubi = hasArg(Parsed, OPT_ubi);
   Options.UbiDeterministic = hasArg(Parsed, OPT_ubi_deterministic);
-  if (llvm::StringRef Value = getValue(Parsed, OPT_ubi_max_mem);
+  if (StringRef Value = getValue(Parsed, OPT_ubi_max_mem);
       !Value.empty() && Value.getAsInteger(10, Options.UbiMaxMem)) {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "invalid --ubi-max-mem value '%s'",
-                                   Value.str().c_str());
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid --ubi-max-mem value '%s'",
+                             Value.str().c_str());
   }
-  if (llvm::StringRef Value = getValue(Parsed, OPT_ubi_max_steps);
+  if (StringRef Value = getValue(Parsed, OPT_ubi_max_steps);
       !Value.empty() && Value.getAsInteger(10, Options.UbiMaxSteps)) {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "invalid --ubi-max-steps value '%s'",
-                                   Value.str().c_str());
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid --ubi-max-steps value '%s'",
+                             Value.str().c_str());
   }
-  if (llvm::StringRef Value = getValue(Parsed, OPT_ubi_seed);
+  if (StringRef Value = getValue(Parsed, OPT_ubi_seed);
       !Value.empty() && Value.getAsInteger(10, Options.UbiSeed)) {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "invalid --ubi-seed value '%s'",
-                                   Value.str().c_str());
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid --ubi-seed value '%s'",
+                             Value.str().c_str());
   }
   Options.UbiArgv0 = getValue(Parsed, OPT_ubi_argv0).str();
   Options.UbiEntry = getValue(Parsed, OPT_ubi_entry).str();
@@ -226,9 +225,9 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.SplitDwarfKind = getFlagValue(Parsed, OPT_split_dwarf_kind);
   if (!Options.SplitDwarfKind.empty() && Options.SplitDwarfKind != "packed" &&
       Options.SplitDwarfKind != "unpacked") {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unknown split debug info kind '%s'",
-                                   Options.SplitDwarfKind.c_str());
+    return createStringError(inconvertibleErrorCode(),
+                             "unknown split debug info kind '%s'",
+                             Options.SplitDwarfKind.c_str());
   }
   Options.SplitDwarf = hasArg(Parsed, OPT_split_dwarf) ||
                        hasArg(Parsed, OPT_gsplit_dwarf) ||
@@ -244,12 +243,12 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
       getFlagValue(Parsed, OPT_fdebug_compilation_dir);
   Options.DefaultNounwind = hasArg(Parsed, OPT_default_nounwind);
   Options.DefaultNoundef = hasArg(Parsed, OPT_default_noundef);
-  llvm::StringRef TemplateDepth = getValue(Parsed, OPT_template_depth);
+  StringRef TemplateDepth = getValue(Parsed, OPT_template_depth);
   if (!TemplateDepth.empty() &&
       (TemplateDepth.getAsInteger(10, Options.TemplateDepth) ||
        Options.TemplateDepth == 0)) {
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "invalid template depth '%s'; expected a positive integer",
         TemplateDepth.str().c_str());
   }
@@ -257,11 +256,10 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.PgoContextSensitive =
       hasArg(Parsed, OPT_pgo_context_sensitive) || hasArg(Parsed, OPT_pgo_cs);
   Options.Verbose = hasArg(Parsed, OPT_v);
-  if (const llvm::opt::Arg *WarnArg =
-          Parsed.getLastArg(OPT_Wextra, OPT_Wno_extra))
+  if (const opt::Arg *WarnArg = Parsed.getLastArg(OPT_Wextra, OPT_Wno_extra))
     Options.WarnExtra = WarnArg->getOption().matches(OPT_Wextra);
-  if (const llvm::opt::Arg *ColorArg = Parsed.getLastArg(OPT_color)) {
-    llvm::StringRef Value = ColorArg->getValue();
+  if (const opt::Arg *ColorArg = Parsed.getLastArg(OPT_color)) {
+    StringRef Value = ColorArg->getValue();
     if (!Value.empty() && Value.front() == '=')
       Value = Value.drop_front();
     if (Value == "auto")
@@ -271,8 +269,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
     else if (Value == "never")
       Options.Color = ColorMode::Never;
     else
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
+      return createStringError(
+          inconvertibleErrorCode(),
           "invalid color mode '%s'; expected auto, always, or never",
           Value.str().c_str());
   }
@@ -280,8 +278,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   if (Options.ErrorFormat.empty())
     Options.ErrorFormat = "human";
   else if (Options.ErrorFormat != "human" && Options.ErrorFormat != "json")
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "invalid error format '%s'; expected human or json",
         Options.ErrorFormat.c_str());
 
@@ -310,8 +308,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.DeploymentTarget = getValue(Parsed, OPT_deployment_target).str();
   if (!Options.Subsystem.empty() && Options.Subsystem != "console" &&
       Options.Subsystem != "windows")
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "invalid subsystem '%s'; expected console or windows",
         Options.Subsystem.c_str());
   if (!Options.PgoKind.empty()) {
@@ -326,13 +324,12 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
         Options.PgoGenerate = true;
     } else if (Options.PgoKind == "sample") {
       if (Options.PgoSample.empty())
-        return llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
-            "--pgo-kind=sample requires --pgo-sample-use");
+        return createStringError(inconvertibleErrorCode(),
+                                 "--pgo-kind=sample requires --pgo-sample-use");
     } else {
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "unknown PGO kind '%s'",
-                                     Options.PgoKind.c_str());
+      return createStringError(inconvertibleErrorCode(),
+                               "unknown PGO kind '%s'",
+                               Options.PgoKind.c_str());
     }
   }
   Options.Iface = getValue(Parsed, OPT_iface).str();
@@ -347,62 +344,61 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   Options.EmitHeaderFlag =
       !Options.EmitHeaderPath.empty() || !Options.EmitHeaderDir.empty();
 
-  for (const llvm::opt::Arg *Arg : Parsed) {
+  for (const opt::Arg *Arg : Parsed) {
     switch (Arg->getOption().getID()) {
     case OPT_INPUT:
-      Options.Inputs.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.Inputs.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_I:
-      Options.SearchPaths.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.SearchPaths.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_isystem:
-      Options.SystemSearchPaths.push_back(
-          llvm::StringRef(Arg->getValue()).str());
+      Options.SystemSearchPaths.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_cfg:
-      Options.CFG.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.CFG.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_sanitize:
-      Options.Sanitizers.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.Sanitizers.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_dialect:
-      Options.Dialect = llvm::StringRef(Arg->getValue()).str();
+      Options.Dialect = StringRef(Arg->getValue()).str();
       break;
     case OPT_package:
-      Options.Packages.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.Packages.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_module_root:
-      Options.ModuleRoots.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.ModuleRoots.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_D:
     case OPT_c_define:
-      Options.CDefines.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.CDefines.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_c_include:
-      Options.CIncludePaths.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.CIncludePaths.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_l:
-      Options.LinkLibraries.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.LinkLibraries.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_link_object:
-      Options.LinkObjects.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.LinkObjects.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_L:
-      Options.LinkSearchPaths.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.LinkSearchPaths.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_link_arg:
-      Options.LinkArgs.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.LinkArgs.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_rpath:
-      Options.RPaths.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.RPaths.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_path_remap:
     case OPT_ffile_prefix_map:
     case OPT_fdebug_prefix_map:
-      Options.PathRemaps.push_back(llvm::StringRef(Arg->getValue()).str());
+      Options.PathRemaps.push_back(StringRef(Arg->getValue()).str());
       break;
     case OPT_O:
-      Options.OptLevel = llvm::StringRef(Arg->getValue()).str();
+      Options.OptLevel = StringRef(Arg->getValue()).str();
       break;
     case OPT_R:
       Options.RemarkGroups.push_back(Arg->getValue());
@@ -423,8 +419,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
       break;
     case OPT_foptimization_record_file:
       Options.OptimizationRecordFile = Arg->getValue();
-      Options.SaveOptimizationRecord =
-          !llvm::StringRef(Arg->getValue()).empty();
+      Options.SaveOptimizationRecord = !StringRef(Arg->getValue()).empty();
       break;
     case OPT_foptimization_record_passes:
       Options.OptimizationRecordPasses = Arg->getValue();
@@ -458,105 +453,99 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   OutputModes += !Options.EmitAsm ? 0 : 1;
   OutputModes += !Options.EmitObj ? 0 : 1;
   if (OutputModes > 1)
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "conflicting output modes: choose one of --emit-llvm, "
         "--emit-llvm-text, --emit-asm, or --emit-obj");
   if (Options.Shared && Options.StaticLib)
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "--shared and --static-lib are mutually exclusive");
   if ((Options.Shared || Options.StaticLib) &&
       (OutputModes != 0 || Options.Check || Options.Compile))
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "cannot combine --shared or --static-lib with an output mode, "
         "--check, or --compile");
   if (!Options.Subsystem.empty() &&
       (Options.Shared || Options.StaticLib || OutputModes != 0 ||
        Options.Check || Options.Compile))
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "--subsystem requires linking an executable");
+    return createStringError(inconvertibleErrorCode(),
+                             "--subsystem requires linking an executable");
   if (!Options.DeploymentTarget.empty()) {
-    if (!llvm::all_of(Options.DeploymentTarget, [](char Character) {
-          return llvm::isDigit(Character) || Character == '.';
+    if (!all_of(Options.DeploymentTarget, [](char Character) {
+          return isDigit(Character) || Character == '.';
         }))
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
+      return createStringError(
+          inconvertibleErrorCode(),
           "invalid deployment target '%s'; expected a numeric version",
           Options.DeploymentTarget.c_str());
-    llvm::Triple Target(Options.Target.empty()
-                            ? llvm::sys::getDefaultTargetTriple()
-                            : Options.Target);
+    llvm::Triple Target(Options.Target.empty() ? sys::getDefaultTargetTriple()
+                                               : Options.Target);
     if (!Target.isOSDarwin())
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
+      return createStringError(
+          inconvertibleErrorCode(),
           "--deployment-target is only supported for macOS targets");
   }
   if (!Options.RPaths.empty()) {
-    llvm::Triple Target(Options.Target.empty()
-                            ? llvm::sys::getDefaultTargetTriple()
-                            : Options.Target);
+    llvm::Triple Target(Options.Target.empty() ? sys::getDefaultTargetTriple()
+                                               : Options.Target);
     if (Target.isOSWindows())
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "--rpath is not supported for Windows targets");
+      return createStringError(inconvertibleErrorCode(),
+                               "--rpath is not supported for Windows targets");
   }
   if (Options.PgoGenerate &&
       (!Options.PgoUse.empty() || !Options.PgoSample.empty()))
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "--pgo-generate cannot be combined with --pgo-use or --pgo-sample");
   if (!Options.PgoUse.empty() && !Options.PgoSample.empty())
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "--pgo-use and --pgo-sample are mutually exclusive");
   if (!Options.Pgo.empty() && Options.Pgo != "merge" && Options.Pgo != "show") {
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "invalid pgo command '%s'; expected merge or show",
-        Options.Pgo.c_str());
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid pgo command '%s'; expected merge or show",
+                             Options.Pgo.c_str());
   }
   if (!Options.OptLevel.empty() && Options.OptLevel != "0" &&
       Options.OptLevel != "1" && Options.OptLevel != "2" &&
       Options.OptLevel != "3" && Options.OptLevel != "s" &&
       Options.OptLevel != "z") {
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "invalid optimization level '%s'; expected 0, 1, 2, 3, s, or z",
         Options.OptLevel.c_str());
   }
   if (!Options.LTO.empty() && Options.LTO != "full" && Options.LTO != "thin" &&
       Options.LTO != "false" && Options.LTO != "none") {
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "invalid LTO mode '%s'; expected full, thin, false, or none",
         Options.LTO.c_str());
   }
   if (!Options.Strip.empty() && Options.Strip != "debug" &&
       Options.Strip != "all" && Options.Strip != "true" &&
       Options.Strip != "false" && Options.Strip != "none") {
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "invalid strip mode '%s'; expected debug, all, true, false, or none",
         Options.Strip.c_str());
   }
   if (!Options.CodegenUnits.empty()) {
     unsigned Count = 0;
-    if (llvm::StringRef(Options.CodegenUnits).getAsInteger(10, Count) ||
-        Count == 0)
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
+    if (StringRef(Options.CodegenUnits).getAsInteger(10, Count) || Count == 0)
+      return createStringError(
+          inconvertibleErrorCode(),
           "invalid codegen unit count '%s'; expected a positive integer",
           Options.CodegenUnits.c_str());
   }
   if (!Options.DwarfVersion.empty()) {
     unsigned Version = 0;
-    if (llvm::StringRef(Options.DwarfVersion).getAsInteger(10, Version) ||
+    if (StringRef(Options.DwarfVersion).getAsInteger(10, Version) ||
         Version < 2 || Version > 5)
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
+      return createStringError(
+          inconvertibleErrorCode(),
           "invalid DWARF version '%s'; expected 2, 3, 4, or 5",
           Options.DwarfVersion.c_str());
   }
@@ -564,7 +553,7 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   // `--` forwards arguments to a program run by the package tool.
   bool AfterDashDash = false;
   for (size_t I = 0; I != Args.size(); ++I) {
-    if (llvm::StringRef(Args[I]) == "--") {
+    if (StringRef(Args[I]) == "--") {
       AfterDashDash = true;
       continue;
     }
@@ -572,12 +561,12 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
       Options.RunArgs.push_back(Args[I]);
   }
 
-  llvm::StringMap<llvm::StringRef> CfgValues;
+  StringMap<StringRef> CfgValues;
   for (const std::string &Definition : Options.CFG) {
-    llvm::StringRef Name(Definition);
-    llvm::StringRef Value = "1";
+    StringRef Name(Definition);
+    StringRef Value = "1";
     size_t Equals = Name.find('=');
-    if (Equals != llvm::StringRef::npos) {
+    if (Equals != StringRef::npos) {
       Value = Name.drop_front(Equals + 1);
       Name = Name.take_front(Equals);
     }
@@ -585,23 +574,22 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
       continue;
     auto Inserted = CfgValues.try_emplace(Name, Value);
     if (!Inserted.second && Inserted.first->second != Value)
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "duplicate --cfg '%s'",
-                                     Name.str().c_str());
+      return createStringError(inconvertibleErrorCode(), "duplicate --cfg '%s'",
+                               Name.str().c_str());
   }
   // Testing is a configuration predicate, so `--test` behaves as if
   // `--cfg test` had been passed for both conditional compilation and the
   // configuration recorded in module caches.
-  if (Options.Test && !llvm::is_contained(Options.CFG, "test"))
+  if (Options.Test && !is_contained(Options.CFG, "test"))
     Options.CFG.push_back("test");
-  auto ValidatePattern = [](llvm::StringRef Pattern,
-                            llvm::StringRef Option) -> llvm::Error {
+  auto ValidatePattern = [](StringRef Pattern,
+                            StringRef Option) -> llvm::Error {
     llvm::Regex Regex(Pattern);
     std::string Error;
     if (!Regex.isValid(Error))
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "invalid regular expression for %s: %s",
-                                     Option.str().c_str(), Error.c_str());
+      return createStringError(inconvertibleErrorCode(),
+                               "invalid regular expression for %s: %s",
+                               Option.str().c_str(), Error.c_str());
     return llvm::Error::success();
   };
   for (const std::string &Pattern : Options.RpassRemarks)
@@ -620,8 +608,8 @@ llvm::Expected<Options> Options::parse(llvm::ArrayRef<const char *> Args) {
   return Options;
 }
 
-void printOptionsHelp(llvm::raw_ostream &Os, bool ShowHidden) {
-  const llvm::opt::OptTable &Table = getOptionTable();
+void printOptionsHelp(raw_ostream &Os, bool ShowHidden) {
+  const opt::OptTable &Table = getOptionTable();
   const char *Usage = "pllvm [options] <input>";
   Table.printHelp(Os, Usage, "pllvm", ShowHidden);
 }

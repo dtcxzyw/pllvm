@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/SemIR/SemIRDump.h"
 
+using namespace llvm;
+
 namespace pllvm {
 namespace semir {
 
-void dumpSemIR(const Module &Module, llvm::raw_ostream &Os) {
+void dumpSemIR(const Module &Module, raw_ostream &Os) {
   Os << "types " << Module.Types.size() << "\n";
   Os << "functions " << Module.Functions.size() << "\n";
   for (size_t I = 0; I != Module.Functions.size(); ++I) {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "JITExecutorInternal.h"
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
@@ -43,7 +45,7 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
       return builder::InvalidHandle;
     }
     if (Tokens.getToken(Token).Kind == TokenKind::MetaName) {
-      llvm::StringRef Name = stripSigil(Tokens.getSpelling(Token));
+      StringRef Name = stripSigil(Tokens.getSpelling(Token));
       auto Found = Values.find(Name);
       if (Found == Values.end()) {
         CompileError = ("unknown macro parameter '$" + Name + "'").str();
@@ -55,7 +57,7 @@ builder::Handle Compiler::evaluateQuote(TokenCursor &Cursor,
                             {I64, I64, I64}, {Quote, Found->second, Line});
       continue;
     }
-    llvm::StringRef Spelling = Tokens.getSpelling(Token);
+    StringRef Spelling = Tokens.getSpelling(Token);
     builder::Handle Text = Emitter->makeString(Spelling);
     builder::Handle Kind = Builder.constantInteger(
         I64, static_cast<uint64_t>(Tokens.getToken(Token).Kind));

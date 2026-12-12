@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// Cursor over a token range with the lookahead and skip operations the meta
@@ -46,14 +48,14 @@ public:
       return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance(size_t Count = 1) {
@@ -66,7 +68,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -85,18 +87,17 @@ private:
 std::string takePendingMetaJitError();
 
 /// Drops the sigil that prefixes a global, local, or meta name.
-llvm::StringRef stripSigil(llvm::StringRef Spelling);
+StringRef stripSigil(StringRef Spelling);
 
 /// Parses an LLVM integer literal spelling at the declared bit width. The
 /// width comes from the type token that precedes the value in IR syntax.
-bool parseIntegerLiteral(llvm::StringRef Text, unsigned Width,
-                         llvm::APInt &Value);
+bool parseIntegerLiteral(StringRef Text, unsigned Width, APInt &Value);
 
 /// Maps a floating-point type spelling to the shared runtime encoding.
-bool floatKindForName(llvm::StringRef Name, unsigned &Kind);
+bool floatKindForName(StringRef Name, unsigned &Kind);
 
 /// Parses the declared integer width from an `iN` type spelling.
-bool integerTypeBits(llvm::StringRef Name, unsigned &Bits);
+bool integerTypeBits(StringRef Name, unsigned &Bits);
 
 void skipBalanced(TokenCursor &Cursor, TokenKind Open, TokenKind Close);
 void skipType(TokenCursor &Cursor);
@@ -116,7 +117,7 @@ bool readConstantIndex(TokenCursor &Cursor, uint64_t &Value);
 /// Serializes everything that determines the module a definition lowers to.
 /// The runtime is fixed for a cache, and the definition name never reaches the
 /// generated code, so neither participates in the key.
-void appendDefinitionKey(llvm::SmallVectorImpl<char> &Key,
+void appendDefinitionKey(SmallVectorImpl<char> &Key,
                          const FunctionDefinition &Definition);
 
 /// Lowers meta operations to the runtime ABI through the builder. It owns the
@@ -126,16 +127,16 @@ class BuilderEmitter {
 public:
   BuilderEmitter(Runtime &Runtime, builder::Builder &Builder,
                  builder::Handle I64, builder::Handle Ptr, builder::Handle I8,
-                 builder::Handle I1, llvm::StringRef FunctionName);
+                 builder::Handle I1, StringRef FunctionName);
 
-  builder::Handle makeString(llvm::StringRef Text);
+  builder::Handle makeString(StringRef Text);
   builder::Handle boxConstant(Value MetaValue);
-  builder::Handle declareHost(llvm::StringRef Name, builder::Handle Result,
-                              llvm::ArrayRef<builder::Handle> Params);
-  builder::Handle emitHostCall(builder::Handle Block, llvm::StringRef Name,
+  builder::Handle declareHost(StringRef Name, builder::Handle Result,
+                              ArrayRef<builder::Handle> Params);
+  builder::Handle emitHostCall(builder::Handle Block, StringRef Name,
                                builder::Handle Result,
-                               llvm::ArrayRef<builder::Handle> Params,
-                               llvm::ArrayRef<builder::Handle> Args);
+                               ArrayRef<builder::Handle> Params,
+                               ArrayRef<builder::Handle> Args);
   builder::Handle emitTruthy(builder::Handle Block, builder::Handle Value);
   builder::Handle emitIntegerData(builder::Handle Block, builder::Handle Value);
   builder::Handle emitFloatData(builder::Handle Block, builder::Handle Value);
@@ -172,7 +173,7 @@ public:
                            builder::Handle Value, unsigned Kind, unsigned Bits,
                            unsigned SourceFloat, unsigned TargetFloat);
   builder::Handle emitList(builder::Handle Block,
-                           llvm::ArrayRef<builder::Handle> Elements);
+                           ArrayRef<builder::Handle> Elements);
   builder::Handle emitInsert(builder::Handle Block, builder::Handle Aggregate,
                              builder::Handle Value, unsigned Index);
   builder::Handle emitExtract(builder::Handle Block, builder::Handle Aggregate,
@@ -180,14 +181,13 @@ public:
   builder::Handle emitShuffle(builder::Handle Block, builder::Handle First,
                               builder::Handle Second, builder::Handle Mask);
   builder::Handle emitGep(builder::Handle Block, builder::Handle Base,
-                          llvm::ArrayRef<builder::Handle> Indices,
-                          llvm::ArrayRef<uint64_t> Scales,
-                          uint64_t ConstantOffset);
+                          ArrayRef<builder::Handle> Indices,
+                          ArrayRef<uint64_t> Scales, uint64_t ConstantOffset);
   builder::Handle zeroVector(uint64_t Count, bool IsFloat, unsigned Bits);
-  builder::Handle emitRuntimeCall(builder::Handle Block, llvm::StringRef Callee,
-                                  llvm::ArrayRef<builder::Handle> Arguments,
+  builder::Handle emitRuntimeCall(builder::Handle Block, StringRef Callee,
+                                  ArrayRef<builder::Handle> Arguments,
                                   TokenIndex Location);
-  builder::Handle emitType(builder::Handle Block, llvm::StringRef Text,
+  builder::Handle emitType(builder::Handle Block, StringRef Text,
                            TokenIndex Location);
 
 private:
@@ -197,11 +197,11 @@ private:
   builder::Handle Ptr;
   builder::Handle I8;
   builder::Handle I1;
-  llvm::StringRef FunctionName;
+  StringRef FunctionName;
   unsigned StringCounter = 0;
-  llvm::StringMap<builder::Handle> Declarations;
+  StringMap<builder::Handle> Declarations;
   /// String literals emitted for this module, keyed by their contents.
-  llvm::StringMap<builder::Handle> StringGlobals;
+  StringMap<builder::Handle> StringGlobals;
 };
 
 /// Lowers one meta function body to a builder module.
@@ -211,9 +211,8 @@ public:
       : RuntimeRef(Runtime), Layout(Runtime.dataLayout()), Builder(Builder) {}
 
   llvm::Error compile(const FunctionDefinition &Definition,
-                      llvm::ArrayRef<Value> Arguments,
-                      llvm::StringRef FunctionName, unsigned &ParameterCount,
-                      bool &VarArg);
+                      ArrayRef<Value> Arguments, StringRef FunctionName,
+                      unsigned &ParameterCount, bool &VarArg);
 
 private:
   bool parseVectorType(TokenCursor &Cursor, uint64_t &Count, bool &IsFloat,
@@ -225,19 +224,18 @@ private:
   builder::Handle zeroMetaValue(const MetaType &Type);
   builder::Handle builderType(const MetaType &Type);
   std::optional<builder::Handle> typeHandle(TokenCursor &Cursor);
-  llvm::Expected<builder::Handle> unboxValue(builder::Handle Value,
-                                             const MetaType &Type);
-  llvm::Expected<builder::Handle> boxRawValue(builder::Handle Value,
-                                              const MetaType &Type);
+  Expected<builder::Handle> unboxValue(builder::Handle Value,
+                                       const MetaType &Type);
+  Expected<builder::Handle> boxRawValue(builder::Handle Value,
+                                        const MetaType &Type);
   llvm::Error emitIntrinsicCall(TokenCursor &Cursor, const MetaType &ResultType,
                                 builder::Handle ResultTypeHandle,
-                                llvm::StringRef Callee, bool ResultIsVoid,
+                                StringRef Callee, bool ResultIsVoid,
                                 builder::Handle &Value);
-  llvm::Expected<bool> compileBody(const FunctionDefinition &Definition,
-                                   builder::Handle Function,
-                                   builder::Handle Entry,
-                                   llvm::ArrayRef<Value> Arguments,
-                                   unsigned &ParameterCount, bool &VarArg);
+  Expected<bool> compileBody(const FunctionDefinition &Definition,
+                             builder::Handle Function, builder::Handle Entry,
+                             ArrayRef<Value> Arguments,
+                             unsigned &ParameterCount, bool &VarArg);
   builder::Handle evaluateQuote(TokenCursor &Cursor,
                                 builder::Handle &ImplicitQuote,
                                 bool &HasImplicitQuote, bool Accumulate);
@@ -250,11 +248,11 @@ private:
   builder::Handle I8 = builder::InvalidHandle;
   builder::Handle I1 = builder::InvalidHandle;
   std::unique_ptr<BuilderEmitter> Emitter;
-  llvm::StringMap<builder::Handle> Values;
-  llvm::StringMap<builder::Handle> Blocks;
+  StringMap<builder::Handle> Values;
+  StringMap<builder::Handle> Blocks;
   /// Source-order index of every block, used to lower blockaddress constants
   /// and indirectbr in meta functions.
-  llvm::StringMap<unsigned> BlockIndices;
+  StringMap<unsigned> BlockIndices;
   /// Slot holding the boxed list of variadic arguments, when the definition is
   /// variadic.
   builder::Handle VarArgsSlot = builder::InvalidHandle;
@@ -262,12 +260,12 @@ private:
   struct DeferredPhiIncoming {
     builder::Handle Phi;
     unsigned Index;
-    llvm::StringRef Name;
+    StringRef Name;
   };
-  llvm::SmallVector<DeferredPhiIncoming, 0> DeferredPhiIncomings;
+  SmallVector<DeferredPhiIncoming, 0> DeferredPhiIncomings;
   /// Values that are real LLVM pointers (currently alloca results) rather than
   /// boxed meta value handles.
-  llvm::DenseSet<builder::Handle> RawPointers;
+  DenseSet<builder::Handle> RawPointers;
   builder::Handle Current = builder::InvalidHandle;
   const FunctionDefinition *CurrentDefinition = nullptr;
   std::string CompileError;

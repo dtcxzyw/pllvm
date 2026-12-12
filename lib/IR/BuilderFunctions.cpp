@@ -16,6 +16,8 @@
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/ModRef.h"
 
+using namespace llvm;
+
 namespace pllvm::builder {
 
 static bool validLinkage(unsigned Linkage) {
@@ -32,9 +34,9 @@ static bool validDLLStorage(unsigned Storage) {
 
 static bool validUnnamedAddr(unsigned Kind) { return Kind <= 2; }
 
-Handle Builder::function(Handle Type, llvm::StringRef Name, unsigned Linkage) {
+Handle Builder::function(Handle Type, StringRef Name, unsigned Linkage) {
   auto *FunctionType =
-      llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(Type));
+      dyn_cast_or_null<llvm::FunctionType>(P->Store.type(Type));
   if (!FunctionType) {
     P->setError("function handle requires a function type");
     return InvalidHandle;
@@ -49,11 +51,11 @@ Handle Builder::function(Handle Type, llvm::StringRef Name, unsigned Linkage) {
   return P->Store.addFunction(Function);
 }
 
-Handle Builder::functionInAddressSpace(Handle Type, llvm::StringRef Name,
+Handle Builder::functionInAddressSpace(Handle Type, StringRef Name,
                                        unsigned Linkage,
                                        unsigned AddressSpace) {
   auto *FunctionType =
-      llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(Type));
+      dyn_cast_or_null<llvm::FunctionType>(P->Store.type(Type));
   if (!FunctionType) {
     P->setError("function handle requires a function type");
     return InvalidHandle;
@@ -64,56 +66,56 @@ Handle Builder::functionInAddressSpace(Handle Type, llvm::StringRef Name,
   return P->Store.addFunction(Function);
 }
 
-Handle Builder::global(Handle Type, llvm::StringRef Name, bool IsConstant) {
+Handle Builder::global(Handle Type, StringRef Name, bool IsConstant) {
   llvm::Type *ValueType = P->Store.type(Type);
   if (!ValueType) {
     P->setError("invalid global type handle");
     return InvalidHandle;
   }
-  auto *Global = new llvm::GlobalVariable(*Module, ValueType, IsConstant,
-                                          llvm::GlobalValue::ExternalLinkage,
-                                          nullptr, Name);
+  auto *Global =
+      new GlobalVariable(*Module, ValueType, IsConstant,
+                         llvm::GlobalValue::ExternalLinkage, nullptr, Name);
   return P->Store.addGlobal(Global);
 }
 
-Handle Builder::globalInAddressSpace(Handle Type, llvm::StringRef Name,
+Handle Builder::globalInAddressSpace(Handle Type, StringRef Name,
                                      bool IsConstant, unsigned AddressSpace) {
   llvm::Type *ValueType = P->Store.type(Type);
   if (!ValueType) {
     P->setError("invalid global type handle");
     return InvalidHandle;
   }
-  auto *Global = new llvm::GlobalVariable(
+  auto *Global = new GlobalVariable(
       *Module, ValueType, IsConstant, llvm::GlobalValue::ExternalLinkage,
       nullptr, Name, nullptr, llvm::GlobalValue::NotThreadLocal, AddressSpace);
   return P->Store.addGlobal(Global);
 }
 
-Handle Builder::alias(Handle Type, llvm::StringRef Name, Handle Aliasee,
+Handle Builder::alias(Handle Type, StringRef Name, Handle Aliasee,
                       unsigned Linkage) {
   llvm::Type *AliasType = P->Store.type(Type);
   llvm::Constant *Target =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->Store.value(Aliasee));
+      dyn_cast_or_null<llvm::Constant>(P->Store.value(Aliasee));
   if (!AliasType || !Target) {
     P->setError("alias requires a type and a constant aliasee");
     return InvalidHandle;
   }
-  llvm::GlobalAlias *Alias = llvm::GlobalAlias::create(
+  GlobalAlias *Alias = GlobalAlias::create(
       AliasType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
       Target, Module.get());
   return P->Store.addValue(Alias);
 }
 
-Handle Builder::ifunc(Handle Type, llvm::StringRef Name, Handle Resolver,
+Handle Builder::ifunc(Handle Type, StringRef Name, Handle Resolver,
                       unsigned Linkage) {
   llvm::Type *IfuncType = P->Store.type(Type);
   llvm::Constant *Target =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->Store.value(Resolver));
+      dyn_cast_or_null<llvm::Constant>(P->Store.value(Resolver));
   if (!IfuncType || !Target) {
     P->setError("ifunc requires a type and a constant resolver");
     return InvalidHandle;
   }
-  llvm::GlobalIFunc *Ifunc = llvm::GlobalIFunc::create(
+  GlobalIFunc *Ifunc = GlobalIFunc::create(
       IfuncType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
       Target, Module.get());
   return P->Store.addValue(Ifunc);
@@ -184,8 +186,7 @@ bool Builder::setFunctionUnnamedAddr(Handle FunctionHandle, unsigned Kind) {
   return true;
 }
 
-bool Builder::setFunctionSection(Handle FunctionHandle,
-                                 llvm::StringRef Section) {
+bool Builder::setFunctionSection(Handle FunctionHandle, StringRef Section) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -195,7 +196,7 @@ bool Builder::setFunctionSection(Handle FunctionHandle,
   return true;
 }
 
-bool Builder::setFunctionComdat(Handle FunctionHandle, llvm::StringRef Name) {
+bool Builder::setFunctionComdat(Handle FunctionHandle, StringRef Name) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -209,8 +210,7 @@ bool Builder::setFunctionComdat(Handle FunctionHandle, llvm::StringRef Name) {
   return true;
 }
 
-bool Builder::setFunctionPartition(Handle FunctionHandle,
-                                   llvm::StringRef Partition) {
+bool Builder::setFunctionPartition(Handle FunctionHandle, StringRef Partition) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -238,8 +238,7 @@ bool Builder::setFunctionDLLStorage(Handle FunctionHandle, unsigned Storage) {
 bool Builder::setFunctionPersonality(Handle FunctionHandle,
                                      Handle Personality) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
-  auto *Value =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->Store.value(Personality));
+  auto *Value = dyn_cast_or_null<llvm::Constant>(P->Store.value(Personality));
   if (!Function || !Value) {
     P->setError("personality requires a function and a constant");
     return false;
@@ -248,7 +247,7 @@ bool Builder::setFunctionPersonality(Handle FunctionHandle,
   return true;
 }
 
-bool Builder::setFunctionGC(Handle FunctionHandle, llvm::StringRef Gc) {
+bool Builder::setFunctionGC(Handle FunctionHandle, StringRef Gc) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -260,7 +259,7 @@ bool Builder::setFunctionGC(Handle FunctionHandle, llvm::StringRef Gc) {
 
 bool Builder::setFunctionPrefixData(Handle FunctionHandle, Handle Data) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
-  auto *Value = llvm::dyn_cast_or_null<llvm::Constant>(P->Store.value(Data));
+  auto *Value = dyn_cast_or_null<llvm::Constant>(P->Store.value(Data));
   if (!Function || !Value) {
     P->setError("prefix data requires a function and a constant");
     return false;
@@ -271,7 +270,7 @@ bool Builder::setFunctionPrefixData(Handle FunctionHandle, Handle Data) {
 
 bool Builder::setFunctionPrologueData(Handle FunctionHandle, Handle Data) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
-  auto *Value = llvm::dyn_cast_or_null<llvm::Constant>(P->Store.value(Data));
+  auto *Value = dyn_cast_or_null<llvm::Constant>(P->Store.value(Data));
   if (!Function || !Value) {
     P->setError("prologue data requires a function and a constant");
     return false;
@@ -297,11 +296,11 @@ bool Builder::setFunctionPreferredAlignment(Handle FunctionHandle,
     P->setError("invalid function handle");
     return false;
   }
-  Function->setPreferredAlignment(llvm::MaybeAlign(Alignment));
+  Function->setPreferredAlignment(MaybeAlign(Alignment));
   return true;
 }
 
-bool Builder::setFunctionTargetCPU(Handle FunctionHandle, llvm::StringRef Cpu) {
+bool Builder::setFunctionTargetCPU(Handle FunctionHandle, StringRef Cpu) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -312,7 +311,7 @@ bool Builder::setFunctionTargetCPU(Handle FunctionHandle, llvm::StringRef Cpu) {
 }
 
 bool Builder::setFunctionTargetFeatures(Handle FunctionHandle,
-                                        llvm::StringRef Features) {
+                                        StringRef Features) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -322,7 +321,7 @@ bool Builder::setFunctionTargetFeatures(Handle FunctionHandle,
   return true;
 }
 
-bool Builder::setFunctionTuneCPU(Handle FunctionHandle, llvm::StringRef Cpu) {
+bool Builder::setFunctionTuneCPU(Handle FunctionHandle, StringRef Cpu) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
@@ -332,9 +331,8 @@ bool Builder::setFunctionTuneCPU(Handle FunctionHandle, llvm::StringRef Cpu) {
   return true;
 }
 
-bool Builder::setGlobalPartition(Handle GlobalHandle,
-                                 llvm::StringRef Partition) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+bool Builder::setGlobalPartition(Handle GlobalHandle, StringRef Partition) {
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -344,7 +342,7 @@ bool Builder::setGlobalPartition(Handle GlobalHandle,
 }
 
 bool Builder::setGlobalDLLStorage(Handle GlobalHandle, unsigned Storage) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -359,8 +357,8 @@ bool Builder::setGlobalDLLStorage(Handle GlobalHandle, unsigned Storage) {
 }
 
 static llvm::GlobalValue *aliasValue(llvm::Value *Value) {
-  if (llvm::isa_and_nonnull<llvm::GlobalAlias>(Value) ||
-      llvm::isa_and_nonnull<llvm::GlobalIFunc>(Value))
+  if (isa_and_nonnull<GlobalAlias>(Value) ||
+      isa_and_nonnull<GlobalIFunc>(Value))
     return llvm::cast<llvm::GlobalValue>(Value);
   return nullptr;
 }
@@ -410,7 +408,7 @@ bool Builder::setAliasUnnamedAddr(Handle AliasHandle, unsigned Kind) {
   return true;
 }
 
-bool Builder::setAliasPartition(Handle AliasHandle, llvm::StringRef Partition) {
+bool Builder::setAliasPartition(Handle AliasHandle, StringRef Partition) {
   llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
@@ -435,7 +433,7 @@ bool Builder::setAliasThreadLocal(Handle AliasHandle, bool ThreadLocal,
 }
 
 bool Builder::setGlobalLinkage(Handle GlobalHandle, unsigned Linkage) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -449,7 +447,7 @@ bool Builder::setGlobalLinkage(Handle GlobalHandle, unsigned Linkage) {
 }
 
 bool Builder::setGlobalVisibility(Handle GlobalHandle, unsigned Visibility) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -465,7 +463,7 @@ bool Builder::setGlobalVisibility(Handle GlobalHandle, unsigned Visibility) {
 
 bool Builder::setGlobalThreadLocal(Handle GlobalHandle, bool ThreadLocal,
                                    unsigned Model) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -477,7 +475,7 @@ bool Builder::setGlobalThreadLocal(Handle GlobalHandle, bool ThreadLocal,
 }
 
 bool Builder::setGlobalDSOLocal(Handle GlobalHandle, bool DsoLocal) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -487,7 +485,7 @@ bool Builder::setGlobalDSOLocal(Handle GlobalHandle, bool DsoLocal) {
 }
 
 bool Builder::setGlobalUnnamedAddr(Handle GlobalHandle, unsigned Kind) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -500,8 +498,8 @@ bool Builder::setGlobalUnnamedAddr(Handle GlobalHandle, unsigned Kind) {
   return true;
 }
 
-bool Builder::setGlobalSection(Handle GlobalHandle, llvm::StringRef Section) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+bool Builder::setGlobalSection(Handle GlobalHandle, StringRef Section) {
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -510,8 +508,8 @@ bool Builder::setGlobalSection(Handle GlobalHandle, llvm::StringRef Section) {
   return true;
 }
 
-bool Builder::setGlobalComdat(Handle GlobalHandle, llvm::StringRef Name) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+bool Builder::setGlobalComdat(Handle GlobalHandle, StringRef Name) {
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -525,12 +523,12 @@ bool Builder::setGlobalComdat(Handle GlobalHandle, llvm::StringRef Name) {
 }
 
 bool Builder::setGlobalAlignment(Handle GlobalHandle, uint64_t Alignment) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
   }
-  if (Alignment != 0 && !llvm::isPowerOf2_64(Alignment)) {
+  if (Alignment != 0 && !isPowerOf2_64(Alignment)) {
     P->setError("global alignment must be a power of two");
     return false;
   }
@@ -539,7 +537,7 @@ bool Builder::setGlobalAlignment(Handle GlobalHandle, uint64_t Alignment) {
 }
 
 bool Builder::setGlobalExternallyInitialized(Handle GlobalHandle, bool Value) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -549,9 +547,9 @@ bool Builder::setGlobalExternallyInitialized(Handle GlobalHandle, bool Value) {
 }
 
 bool Builder::setGlobalInitializer(Handle GlobalHandle, Handle ValueHandle) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   llvm::Constant *Value =
-      llvm::dyn_cast_or_null<llvm::Constant>(P->Store.value(ValueHandle));
+      dyn_cast_or_null<llvm::Constant>(P->Store.value(ValueHandle));
   if (!Global || !Value) {
     P->setError("setGlobalInitializer requires a constant value");
     return false;
@@ -564,20 +562,18 @@ bool Builder::setGlobalInitializer(Handle GlobalHandle, Handle ValueHandle) {
   return true;
 }
 
-Handle Builder::block(Handle FunctionHandle, llvm::StringRef Name) {
+Handle Builder::block(Handle FunctionHandle, StringRef Name) {
   llvm::Function *Function = P->Store.function(FunctionHandle);
   if (!Function) {
     P->setError("invalid function handle");
     return InvalidHandle;
   }
-  llvm::BasicBlock *Block =
-      llvm::BasicBlock::Create(Module->getContext(), Name, Function);
+  BasicBlock *Block = BasicBlock::Create(Module->getContext(), Name, Function);
   return P->Store.addBlock(Block);
 }
 
-Handle Builder::parameter(Handle BlockHandle, Handle Type,
-                          llvm::StringRef Name) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+Handle Builder::parameter(Handle BlockHandle, Handle Type, StringRef Name) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   if (!Block) {
     P->setError("invalid block handle");
     return InvalidHandle;
@@ -598,7 +594,7 @@ Handle Builder::parameter(Handle BlockHandle, Handle Type,
   return P->Store.addValue(Argument);
 }
 
-Handle Builder::attributeEnum(llvm::StringRef Name) {
+Handle Builder::attributeEnum(StringRef Name) {
   llvm::Attribute Attribute = llvm::Attribute::get(Module->getContext(), Name);
   return P->Store.addAttribute(Attribute);
 }
@@ -636,20 +632,19 @@ bool Builder::addParameterAttribute(Handle FunctionHandle, unsigned Index,
 }
 
 bool Builder::addGlobalAttribute(Handle GlobalHandle, Handle Attribute) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global || !P->Store.hasAttribute(Attribute)) {
     P->setError("invalid global attribute handle");
     return false;
   }
-  llvm::AttrBuilder Builder(Module->getContext());
+  AttrBuilder Builder(Module->getContext());
   Builder.addAttribute(P->Store.attribute(Attribute));
   Global->addAttributes(Builder);
   return true;
 }
 
 bool Builder::addCallSiteAttribute(Handle CallHandle, Handle AttributeHandle) {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(CallHandle));
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(CallHandle));
   if (!Call || !P->Store.hasAttribute(AttributeHandle)) {
     P->setError("call-site attribute requires a call and an attribute");
     return false;
@@ -664,11 +659,11 @@ bool Builder::eraseFunction(Handle FunctionHandle) {
     P->setError("invalid function handle");
     return false;
   }
-  for (llvm::BasicBlock &Block : *Function)
+  for (BasicBlock &Block : *Function)
     for (size_t I = 0; I != P->Store.blocks().size(); ++I)
       if (P->Store.blocks()[I] == &Block)
         P->Store.blocks()[I] = nullptr;
-  for (llvm::BasicBlock &Block : *Function)
+  for (BasicBlock &Block : *Function)
     for (llvm::Instruction &Instruction : Block)
       for (size_t I = 0; I != P->Store.values().size(); ++I)
         if (P->Store.values()[I] == &Instruction)
@@ -683,8 +678,8 @@ bool Builder::eraseFunction(Handle FunctionHandle) {
 }
 
 bool Builder::eraseInstruction(Handle InstructionHandle) {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   if (!Instruction) {
     P->setError("invalid instruction handle");
     return false;
@@ -696,7 +691,7 @@ bool Builder::eraseInstruction(Handle InstructionHandle) {
 }
 
 bool Builder::eraseBlock(Handle BlockHandle) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   if (!Block) {
     P->setError("invalid block handle");
     return false;
@@ -711,7 +706,7 @@ bool Builder::eraseBlock(Handle BlockHandle) {
 }
 
 bool Builder::eraseGlobal(Handle GlobalHandle) {
-  llvm::GlobalVariable *Global = P->Store.global(GlobalHandle);
+  GlobalVariable *Global = P->Store.global(GlobalHandle);
   if (!Global) {
     P->setError("invalid global handle");
     return false;
@@ -737,8 +732,7 @@ bool Builder::replaceAllUsesWith(Handle ValueHandle, Handle ReplacementHandle) {
 }
 
 bool Builder::addCallFunctionAttribute(Handle CallHandle, Handle Attribute) {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(CallHandle));
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(CallHandle));
   if (!Call || !P->Store.hasAttribute(Attribute)) {
     P->setError("call-site function attribute requires a call and attribute");
     return false;
@@ -748,8 +742,7 @@ bool Builder::addCallFunctionAttribute(Handle CallHandle, Handle Attribute) {
 }
 
 bool Builder::addCallReturnAttribute(Handle CallHandle, Handle Attribute) {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(CallHandle));
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(CallHandle));
   if (!Call || !P->Store.hasAttribute(Attribute)) {
     P->setError("call-site return attribute requires a call and attribute");
     return false;
@@ -760,8 +753,7 @@ bool Builder::addCallReturnAttribute(Handle CallHandle, Handle Attribute) {
 
 bool Builder::addCallParameterAttribute(Handle CallHandle, unsigned Index,
                                         Handle Attribute) {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(CallHandle));
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(CallHandle));
   if (!Call || !P->Store.hasAttribute(Attribute) || Index >= Call->arg_size()) {
     P->setError("call-site parameter attribute requires a valid call, index, "
                 "and attribute");
@@ -792,7 +784,7 @@ Handle Builder::functionBlock(Handle FunctionHandle, unsigned Index) const {
   auto *Function = P->Store.function(FunctionHandle);
   if (!Function || Index >= Function->size())
     return InvalidHandle;
-  llvm::BasicBlock *Block = &*std::next(Function->begin(), Index);
+  BasicBlock *Block = &*std::next(Function->begin(), Index);
   return P->Store.addBlock(Block);
 }
 
@@ -821,7 +813,7 @@ Handle Builder::valueUse(Handle ValueHandle, unsigned Index) const {
     return InvalidHandle;
   auto It = Value->user_begin();
   std::advance(It, Index);
-  llvm::User *User = *It;
+  User *User = *It;
   return P->Store.addValue(User);
 }
 
@@ -870,8 +862,7 @@ Handle Builder::parameterAttribute(Handle FunctionHandle, unsigned Parameter,
   auto *Function = P->Store.function(FunctionHandle);
   if (!Function || Parameter >= Function->arg_size())
     return InvalidHandle;
-  llvm::AttributeSet Attributes =
-      Function->getAttributes().getParamAttrs(Parameter);
+  AttributeSet Attributes = Function->getAttributes().getParamAttrs(Parameter);
   if (Index >= Attributes.getNumAttributes())
     return InvalidHandle;
   return P->Store.addAttribute(Attributes.begin()[Index]);
@@ -884,27 +875,25 @@ Handle Builder::globalAttribute(Handle, unsigned) const {
 }
 
 unsigned Builder::instructionAttributeCount(Handle InstructionHandle) const {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(InstructionHandle));
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(InstructionHandle));
   return Call ? Call->getAttributes().getFnAttrs().getNumAttributes() : 0;
 }
 
 Handle Builder::instructionAttribute(Handle InstructionHandle,
                                      unsigned Index) const {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(InstructionHandle));
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(InstructionHandle));
   if (!Call || Index >= Call->getAttributes().getFnAttrs().getNumAttributes())
     return InvalidHandle;
   return P->Store.addAttribute(
       Call->getAttributes().getFnAttrs().begin()[Index]);
 }
 
-llvm::StringRef Builder::functionName(Handle FunctionHandle) const {
+StringRef Builder::functionName(Handle FunctionHandle) const {
   auto *Function = P->Store.function(FunctionHandle);
-  return Function ? Function->getName() : llvm::StringRef();
+  return Function ? Function->getName() : StringRef();
 }
 
-Handle Builder::lookupFunction(llvm::StringRef Name) const {
+Handle Builder::lookupFunction(StringRef Name) const {
   llvm::Function *Function = Module->getFunction(Name);
   if (!Function)
     return InvalidHandle;
@@ -914,8 +903,8 @@ Handle Builder::lookupFunction(llvm::StringRef Name) const {
   return P->Store.addValue(Function);
 }
 
-Handle Builder::lookupGlobal(llvm::StringRef Name) const {
-  llvm::GlobalVariable *Global = Module->getNamedGlobal(Name);
+Handle Builder::lookupGlobal(StringRef Name) const {
+  GlobalVariable *Global = Module->getNamedGlobal(Name);
   if (!Global)
     return InvalidHandle;
   for (size_t I = 0; I != P->Store.globals().size(); ++I)
@@ -924,12 +913,12 @@ Handle Builder::lookupGlobal(llvm::StringRef Name) const {
   return P->Store.addValue(Global);
 }
 
-Handle Builder::attributeString(llvm::StringRef Name, llvm::StringRef Value) {
+Handle Builder::attributeString(StringRef Name, StringRef Value) {
   return P->Store.addAttribute(
       llvm::Attribute::get(Module->getContext(), Name, Value));
 }
 
-Handle Builder::attributeInteger(llvm::StringRef Name, uint64_t Value) {
+Handle Builder::attributeInteger(StringRef Name, uint64_t Value) {
   llvm::Attribute Attribute;
   if (Name == "align")
     Attribute = llvm::Attribute::getWithAlignment(
@@ -948,17 +937,17 @@ Handle Builder::attributeInteger(llvm::StringRef Name, uint64_t Value) {
         Module->getContext(), static_cast<unsigned>(Value), std::nullopt);
   else if (Name == "nofpclass")
     Attribute = llvm::Attribute::getWithNoFPClass(
-        Module->getContext(), static_cast<llvm::FPClassTest>(Value));
+        Module->getContext(), static_cast<FPClassTest>(Value));
   else if (Name == "uwtable")
     Attribute = llvm::Attribute::getWithUWTableKind(
-        Module->getContext(), static_cast<llvm::UWTableKind>(Value));
+        Module->getContext(), static_cast<UWTableKind>(Value));
   else if (Name == "allockind")
     Attribute = llvm::Attribute::getWithAllocKind(
-        Module->getContext(), static_cast<llvm::AllocFnKind>(Value));
+        Module->getContext(), static_cast<AllocFnKind>(Value));
   else if (Name == "memory")
     Attribute = llvm::Attribute::getWithMemoryEffects(
         Module->getContext(),
-        llvm::MemoryEffects::createFromIntValue(static_cast<uint32_t>(Value)));
+        MemoryEffects::createFromIntValue(static_cast<uint32_t>(Value)));
   else {
     llvm::Attribute::AttrKind Kind = llvm::Attribute::getAttrKindFromName(Name);
     if (Kind != llvm::Attribute::None)
@@ -969,7 +958,7 @@ Handle Builder::attributeInteger(llvm::StringRef Name, uint64_t Value) {
   return P->Store.addAttribute(Attribute);
 }
 
-Handle Builder::attributeType(llvm::StringRef Name, Handle Type) {
+Handle Builder::attributeType(StringRef Name, Handle Type) {
   llvm::Type *ValueType = P->Store.type(Type);
   if (!ValueType) {
     P->setError("invalid attribute type handle");
@@ -999,25 +988,25 @@ Handle Builder::attributeAlignment(uint64_t Alignment) {
 }
 
 Handle Builder::attributeMemory(unsigned Kind) {
-  llvm::MemoryEffects Effects = llvm::MemoryEffects::none();
+  MemoryEffects Effects = MemoryEffects::none();
   switch (Kind) {
   case 1:
-    Effects = llvm::MemoryEffects::readOnly();
+    Effects = MemoryEffects::readOnly();
     break;
   case 2:
-    Effects = llvm::MemoryEffects::writeOnly();
+    Effects = MemoryEffects::writeOnly();
     break;
   case 3:
-    Effects = llvm::MemoryEffects::argMemOnly();
+    Effects = MemoryEffects::argMemOnly();
     break;
   case 4:
-    Effects = llvm::MemoryEffects::inaccessibleMemOnly();
+    Effects = MemoryEffects::inaccessibleMemOnly();
     break;
   case 5:
-    Effects = llvm::MemoryEffects::otherMemOnly();
+    Effects = MemoryEffects::otherMemOnly();
     break;
   default:
-    Effects = llvm::MemoryEffects::none();
+    Effects = MemoryEffects::none();
     break;
   }
   return P->Store.addAttribute(
@@ -1025,13 +1014,12 @@ Handle Builder::attributeMemory(unsigned Kind) {
 }
 
 Handle Builder::attributeCaptures(unsigned Captures) {
-  llvm::CaptureInfo Info =
-      Captures ? llvm::CaptureInfo::all() : llvm::CaptureInfo::none();
+  CaptureInfo Info = Captures ? CaptureInfo::all() : CaptureInfo::none();
   return P->Store.addAttribute(
       llvm::Attribute::getWithCaptureInfo(Module->getContext(), Info));
 }
 
-Handle Builder::attributeAllocSize(llvm::ArrayRef<uint32_t> Sizes) {
+Handle Builder::attributeAllocSize(ArrayRef<uint32_t> Sizes) {
   if (Sizes.empty() || Sizes.size() > 2) {
     P->setError("allocsize expects one or two indices");
     return InvalidHandle;
@@ -1041,12 +1029,12 @@ Handle Builder::attributeAllocSize(llvm::ArrayRef<uint32_t> Sizes) {
       Sizes.size() == 2 ? std::optional<unsigned>(Sizes[1]) : std::nullopt));
 }
 
-Handle Builder::attributeAllocFamily(llvm::StringRef Family) {
+Handle Builder::attributeAllocFamily(StringRef Family) {
   return attributeString("alloc-family", Family);
 }
 
 Handle Builder::attributeRange(uint64_t Start, uint64_t End) {
-  llvm::ConstantRange Range(llvm::APInt(64, Start), llvm::APInt(64, End));
+  ConstantRange Range(APInt(64, Start), APInt(64, End));
   return P->Store.addAttribute(llvm::Attribute::get(
       Module->getContext(), llvm::Attribute::Range, Range));
 }
@@ -1058,21 +1046,21 @@ Handle Builder::attributeVScaleRange(uint32_t Min, uint32_t Max) {
 
 Handle Builder::attributeUWTable(unsigned Kind) {
   return P->Store.addAttribute(llvm::Attribute::getWithUWTableKind(
-      Module->getContext(), static_cast<llvm::UWTableKind>(Kind)));
+      Module->getContext(), static_cast<UWTableKind>(Kind)));
 }
 
 Handle Builder::attributeNoFPClass(uint64_t Mask) {
   return P->Store.addAttribute(llvm::Attribute::getWithNoFPClass(
-      Module->getContext(), static_cast<llvm::FPClassTest>(Mask)));
+      Module->getContext(), static_cast<FPClassTest>(Mask)));
 }
 
-Handle Builder::attributeDenormal(llvm::StringRef Mode) {
+Handle Builder::attributeDenormal(StringRef Mode) {
   return attributeString("denormal-fp-math", Mode);
 }
 
 Handle Builder::attributeAllocKind(uint64_t Mask) {
   return P->Store.addAttribute(llvm::Attribute::getWithAllocKind(
-      Module->getContext(), static_cast<llvm::AllocFnKind>(Mask)));
+      Module->getContext(), static_cast<AllocFnKind>(Mask)));
 }
 
 } // namespace pllvm::builder

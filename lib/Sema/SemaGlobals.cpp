@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::prepareGlobalNames() {
@@ -95,11 +97,11 @@ void Sema::Impl::parseGlobal(NodeId Node) {
   bool IsPublic = Cursor.consumeKeyword("pub");
   std::string Name = stripSigil(Cursor.spelling());
   TokenIndex NameIndex = Cursor.getIndex();
-  if (llvm::StringRef(Name).starts_with("_pllvm_"))
+  if (StringRef(Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, NameIndex, {Name});
-  if (llvm::StringRef(Name).starts_with("llvm.")) {
-    llvm::Intrinsic::ID Intrinsic = llvm::Intrinsic::lookupIntrinsicID(Name);
-    if (Intrinsic == llvm::Intrinsic::not_intrinsic) {
+  if (StringRef(Name).starts_with("llvm.")) {
+    Intrinsic::ID Intrinsic = Intrinsic::lookupIntrinsicID(Name);
+    if (Intrinsic == Intrinsic::not_intrinsic) {
       // clang emits these as special globals, not as functions.
       bool SpecialGlobal =
           Name == "llvm.used" || Name == "llvm.compiler.used" ||
@@ -109,10 +111,9 @@ void Sema::Impl::parseGlobal(NodeId Node) {
       if (!SpecialGlobal)
         error(DiagnosticID::err_invalid_intrinsic, NameIndex, {Name});
     } else {
-      llvm::StringRef Triple = Options.TargetTriple;
-      auto CheckTarget = [&](llvm::StringRef Prefix, llvm::StringRef Arch) {
-        if (llvm::StringRef(Name).starts_with(Prefix) &&
-            !Triple.starts_with(Arch))
+      StringRef Triple = Options.TargetTriple;
+      auto CheckTarget = [&](StringRef Prefix, StringRef Arch) {
+        if (StringRef(Name).starts_with(Prefix) && !Triple.starts_with(Arch))
           error(DiagnosticID::err_invalid_intrinsic, NameIndex,
                 {Name + " is not available for target " + Triple.str()});
       };
@@ -325,7 +326,7 @@ void Sema::Impl::parseGlobal(NodeId Node) {
     if (Cursor.at(TokenKind::AttrGroup) || Cursor.at(TokenKind::String) ||
         (Cursor.at(TokenKind::Identifier) &&
          isAttributeKeyword(Cursor.spelling()))) {
-      llvm::SmallVector<semir::AttributeId, 0> Attributes;
+      SmallVector<semir::AttributeId, 0> Attributes;
       parseAttributes(Cursor, Attributes, false);
       Global.Attributes.append(Attributes.begin(), Attributes.end());
       continue;
@@ -369,7 +370,7 @@ void Sema::Impl::parseGlobal(NodeId Node) {
                  Cursor.atKeyword("code_model") ||
                  Cursor.atKeyword("toc-data")) {
         // These are global properties in LLVM 24, not attribute-set entries.
-        llvm::StringRef Property = Cursor.spelling();
+        StringRef Property = Cursor.spelling();
         TokenIndex PropertyLocation = Cursor.getIndex();
         Cursor.advance();
         if (Property == "no_sanitize_address")
@@ -381,20 +382,19 @@ void Sema::Impl::parseGlobal(NodeId Node) {
         else if (Property == "sanitize_address_dyninit")
           Global.SanitizerMetadata |= 8;
         else if (Property == "code_model") {
-          llvm::StringRef Model;
+          StringRef Model;
           if (Cursor.at(TokenKind::String) || Cursor.at(TokenKind::CString))
             Model = Cursor.spelling();
           if (Model.size() >= 2 && Model.front() == '"' && Model.back() == '"')
             Model = Model.slice(1, Model.size() - 1);
-          // llvm::CodeModel::Model order.
-          std::optional<int> CodeModel =
-              llvm::StringSwitch<std::optional<int>>(Model)
-                  .Case("tiny", 0)
-                  .Case("small", 1)
-                  .Case("kernel", 2)
-                  .Case("medium", 3)
-                  .Case("large", 4)
-                  .Default(std::nullopt);
+          // CodeModel::Model order.
+          std::optional<int> CodeModel = StringSwitch<std::optional<int>>(Model)
+                                             .Case("tiny", 0)
+                                             .Case("small", 1)
+                                             .Case("kernel", 2)
+                                             .Case("medium", 3)
+                                             .Case("large", 4)
+                                             .Default(std::nullopt);
           if (!CodeModel) {
             error(DiagnosticID::err_invalid_attribute, PropertyLocation,
                   {"unknown code model '" + Model.str() + "'"});
@@ -443,8 +443,7 @@ void Sema::Impl::parseGlobal(NodeId Node) {
       error(DiagnosticID::err_c_abi, Node,
             {"C name '" + Cname + "' is already used by " + Clash->second});
     } else if (llvm::Error TypeError = validateCGlobalType(Global.Type, Node)) {
-      error(DiagnosticID::err_c_abi, Node,
-            {llvm::toString(std::move(TypeError))});
+      error(DiagnosticID::err_c_abi, Node, {toString(std::move(TypeError))});
     } else {
       auto Self = GlobalNames.find(Name);
       auto Occupying = GlobalNames.find(Cname);
@@ -515,7 +514,7 @@ void Sema::Impl::prepareBuiltinGlobals() {
   GlobalNames["__FILE__"] = Id;
 }
 
-semir::ValueId Sema::Impl::lookupGlobal(llvm::StringRef Name, TokenIndex Index,
+semir::ValueId Sema::Impl::lookupGlobal(StringRef Name, TokenIndex Index,
                                         semir::TypeId Expected) {
   auto MarkUsed = [&] {
     if (ImportedSymbols.contains(Name))

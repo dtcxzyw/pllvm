@@ -6,21 +6,23 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::library {
 
 /// Whether a module path belongs to the toolchain library package. The
 /// `pllvm` package is reserved for the library that ships with the compiler.
 /// `pllvm.meta` is the compiler intrinsic namespace and is not a source module.
-bool isLibraryModule(llvm::StringRef ModulePath);
+bool isLibraryModule(StringRef ModulePath);
 
 /// Selects the root of the installed `library` tree. An empty path disables
 /// library lookup.
-void setLibraryDirectory(llvm::StringRef Directory);
+void setLibraryDirectory(StringRef Directory);
 
 /// Looks up a library module. On success, \p Source refers to the module text
 /// and \p DisplayPath receives a path suitable for diagnostics. The module path
 /// must satisfy isLibraryModule.
-bool lookupLibrarySource(llvm::StringRef ModulePath, llvm::StringRef &Source,
+bool lookupLibrarySource(StringRef ModulePath, StringRef &Source,
                          std::string &DisplayPath);
 
 } // namespace pllvm::library

@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 bool InstructionParserImpl::parseControlFlow() {
   if (OpcodeName == "#") {
@@ -15,7 +17,7 @@ bool InstructionParserImpl::parseControlFlow() {
                                {"expected a debug record kind after '#'"});
       return true;
     }
-    llvm::StringRef Kind = Cursor.spelling();
+    StringRef Kind = Cursor.spelling();
     Cursor.advance();
     if (!Cursor.consume(TokenKind::LParen)) {
       Context.Host.reportError(DiagnosticID::err_invalid_instruction, KindToken,
@@ -35,7 +37,7 @@ bool InstructionParserImpl::parseControlFlow() {
                                {"debug record '#" + Kind.str() + "'"});
       return true;
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     if (RecordKind == semir::Opcode::DbgLabel) {
       Operands.push_back(parseInstructionValue(Context.Module.MetadataType));
     } else {
@@ -81,7 +83,7 @@ bool InstructionParserImpl::parseControlFlow() {
   }
 
   if (OpcodeName == "ret") {
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     if (!Cursor.atKeyword("void")) {
       Operands.push_back(parseInstructionTypedValue().second);
     } else {
@@ -91,7 +93,7 @@ bool InstructionParserImpl::parseControlFlow() {
     return true;
   }
   if (OpcodeName == "br") {
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     bool Conditional = false;
     if (Cursor.atKeyword("label")) {
       Cursor.advance();
@@ -113,7 +115,7 @@ bool InstructionParserImpl::parseControlFlow() {
     return true;
   }
   if (OpcodeName == "switch") {
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     semir::TypeId ConditionType = parseInstructionType();
     Operands.push_back(parseInstructionValue(ConditionType));
     Cursor.consume(TokenKind::Comma);
@@ -142,7 +144,7 @@ bool InstructionParserImpl::parseControlFlow() {
   }
   if (OpcodeName == "indirectbr") {
     semir::TypeId PointerType = parseInstructionType();
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     Operands.push_back(parseInstructionValue(PointerType));
     if (Cursor.consume(TokenKind::Comma) &&
         Cursor.consume(TokenKind::LBracket)) {
@@ -174,7 +176,7 @@ bool InstructionParserImpl::parseControlFlow() {
       Parent = parseInstructionValue(Context.Module.TokenType);
     else
       Cursor.advance();
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     if (HasParent)
       Operands.push_back(Parent);
     unsigned Handlers = 0;
@@ -212,7 +214,7 @@ bool InstructionParserImpl::parseControlFlow() {
       Parent = parseInstructionValue(Context.Module.TokenType);
     else
       Cursor.advance();
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     if (HasParent)
       Operands.push_back(Parent);
     if (Cursor.consume(TokenKind::LBracket)) {
@@ -250,7 +252,7 @@ bool InstructionParserImpl::parseControlFlow() {
       if (Cursor.consumeKeyword("to"))
         Cursor.consumeKeyword("caller");
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands = {Pad};
+    SmallVector<semir::ValueId, 4> Operands = {Pad};
     if (HasUnwind)
       Operands.push_back(parseInstructionValue(Context.Module.LabelType));
     InstructionEmission &Added =
@@ -260,7 +262,7 @@ bool InstructionParserImpl::parseControlFlow() {
   }
 
   if (OpcodeName == "resume") {
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     Operands.push_back(parseInstructionTypedValue().second);
     add(semir::Opcode::Resume, Context.Module.VoidType, Operands);
     return true;
@@ -272,8 +274,8 @@ bool InstructionParserImpl::parseControlFlow() {
       Cleanup = true;
       Cursor.advance();
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands;
-    llvm::SmallVector<unsigned, 4> ClauseKinds;
+    SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<unsigned, 4> ClauseKinds;
     while (Cursor.atKeyword("catch") || Cursor.atKeyword("filter")) {
       bool Filter = Cursor.atKeyword("filter");
       Cursor.advance();
@@ -294,7 +296,7 @@ bool InstructionParserImpl::parseControlFlow() {
       HasFastMath = true;
     }
     TokenIndex PredicateToken = Cursor.getIndex();
-    llvm::StringRef PredicateName = Cursor.spelling();
+    StringRef PredicateName = Cursor.spelling();
     Cursor.advance();
     semir::TypeId OperandType = parseInstructionType();
     semir::ValueId Lhs = parseInstructionValue(OperandType);

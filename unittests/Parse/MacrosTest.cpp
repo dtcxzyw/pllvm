@@ -7,6 +7,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 TEST(Macros, ExpandsAndRenamesLocalBindings) {
@@ -87,7 +89,7 @@ TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
   EXPECT_EQ(Insertion.Parsed->Tree.getNodeKind(Function),
             NodeKind::FunctionDefinition);
   ChildRange Blocks = Insertion.Parsed->Tree.children(Function);
-  llvm::SmallVector<NodeId, 0> BodyBlocks;
+  SmallVector<NodeId, 0> BodyBlocks;
   for (NodeId Block : Blocks)
     if (Insertion.Parsed->Tree.getNodeKind(Block) == NodeKind::BasicBlock)
       BodyBlocks.push_back(Block);
@@ -95,8 +97,7 @@ TEST(Macros, UsesFunctionBodyParseTreeFragmentsWithMultipleBlocks) {
   EXPECT_GT(Insertion.Parsed->Tree.children(BodyBlocks[1]).size(), 0u);
 }
 
-static bool hasParsedInstruction(const ParsedFile &Parsed,
-                                 llvm::StringRef Spelling) {
+static bool hasParsedInstruction(const ParsedFile &Parsed, StringRef Spelling) {
   for (NodeId Item : Parsed.Items) {
     if (Parsed.Tree.getNodeKind(Item) != NodeKind::FunctionDefinition)
       continue;
@@ -218,7 +219,7 @@ TEST(Macros, ConcatenatesMultipleQuoteTemplates) {
 }
 
 static unsigned countParsedInstructions(const ParsedFile &Parsed,
-                                        llvm::StringRef Spelling) {
+                                        StringRef Spelling) {
   unsigned Count = 0;
   for (NodeId Item : Parsed.Items) {
     if (Parsed.Tree.getNodeKind(Item) != NodeKind::FunctionDefinition)
@@ -286,7 +287,7 @@ TEST(Macros, InstantiatesModuleFunctionBodyCodeSplice) {
   TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
   ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
   if (Diagnostics.hasErrors())
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   ASSERT_FALSE(Diagnostics.hasErrors());
   ASSERT_EQ(Expanded.Insertions.size(), 1u);
   const MacroInsertion &Insertion = Expanded.Insertions[0];
@@ -313,7 +314,7 @@ TEST(Macros, InstantiatesSymbolBlockLabelSplice) {
   TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
   ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
   if (Diagnostics.hasErrors())
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   ASSERT_FALSE(Diagnostics.hasErrors());
   ASSERT_EQ(Expanded.Insertions.size(), 1u);
   const MacroInsertion &Insertion = Expanded.Insertions[0];
@@ -333,7 +334,7 @@ TEST(Macros, InstantiatesMultiTokenTypeSplice) {
   TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
   ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
   if (Diagnostics.hasErrors())
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   ASSERT_FALSE(Diagnostics.hasErrors());
   ASSERT_EQ(Expanded.Insertions.size(), 1u);
   const MacroInsertion &Insertion = Expanded.Insertions[0];
@@ -361,7 +362,7 @@ TEST(Macros, ParsesDirectSourceCodeArgumentAsFragment) {
   TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
   ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
   if (Diagnostics.hasErrors())
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   ASSERT_FALSE(Diagnostics.hasErrors());
   ASSERT_EQ(Expanded.Insertions.size(), 1u);
   const MacroInsertion &Insertion = Expanded.Insertions[0];
@@ -389,7 +390,7 @@ TEST(Macros, PreservesOuterInsertionAcrossNestedExpansion) {
   TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
   ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
   if (Diagnostics.hasErrors())
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   ASSERT_FALSE(Diagnostics.hasErrors());
   ASSERT_EQ(Expanded.Insertions.size(), 2u);
   const MacroInsertion *Outer = nullptr;
@@ -431,7 +432,7 @@ TEST(Macros, ExpandsNestedInvocationInsideModuleFunction) {
   TokenizedBuffer Lexed = Lexer::tokenize(Source, File, Diagnostics);
   ExpandedTokens Expanded = expandHygienicMacros(Lexed, Diagnostics);
   if (Diagnostics.hasErrors())
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   ASSERT_FALSE(Diagnostics.hasErrors());
   ASSERT_EQ(Expanded.Insertions.size(), 2u);
   bool SawModuleFunction = false;

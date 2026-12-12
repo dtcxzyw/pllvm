@@ -2,11 +2,13 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
-semir::AttributeId Sema::Impl::importAttribute(
-    const semir::Module &Source, semir::AttributeId Id,
-    llvm::DenseMap<uint32_t, semir::TypeId> &TypeCache) {
+semir::AttributeId
+Sema::Impl::importAttribute(const semir::Module &Source, semir::AttributeId Id,
+                            DenseMap<uint32_t, semir::TypeId> &TypeCache) {
   const semir::Attribute &Attribute = Source.Attributes.get(Id);
   semir::Attribute Copy;
   Copy.Kind = Attribute.Kind;
@@ -24,9 +26,9 @@ semir::AttributeId Sema::Impl::importAttribute(
   return Module.Attributes.add(Copy);
 }
 
-semir::TypeId
-Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
-                       llvm::DenseMap<uint32_t, semir::TypeId> &Cache) {
+semir::TypeId Sema::Impl::importType(const semir::Module &Source,
+                                     semir::TypeId Type,
+                                     DenseMap<uint32_t, semir::TypeId> &Cache) {
   auto Cached = Cache.find(Type.getRawEncoding());
   if (Cached != Cache.end())
     return Cached->second;
@@ -61,7 +63,7 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
         (Record.Flags & 1) != 0);
     break;
   case semir::TypeKind::Struct: {
-    llvm::StringRef Name = Source.Names.get(semir::NameId(Record.Data2));
+    StringRef Name = Source.Names.get(semir::NameId(Record.Data2));
     if (!Name.empty()) {
       auto Existing = NamedTypes.find(Name);
       if (Existing != NamedTypes.end()) {
@@ -70,17 +72,17 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
       }
       Result = Module.Types.addNamedStruct(Module.Names.add(Name));
       semir::NameId SourceModule = Source.Types.getStructModule(Type);
-      llvm::StringRef ModuleName = SourceModule.isValid()
-                                       ? Source.Names.get(SourceModule)
-                                       : llvm::StringRef(Source.ModulePath);
+      StringRef ModuleName = SourceModule.isValid()
+                                 ? Source.Names.get(SourceModule)
+                                 : StringRef(Source.ModulePath);
       if (!ModuleName.empty())
         Module.Types.setStructModule(Result, Module.Names.add(ModuleName));
       Cache[Type.getRawEncoding()] = Result;
-      llvm::SmallVector<semir::TypeId, 0> Fields;
+      SmallVector<semir::TypeId, 0> Fields;
       for (semir::TypeId Field :
            Source.Types.getTypeList(Record.Data0, Record.Data1))
         Fields.push_back(importType(Source, Field, Cache));
-      llvm::SmallVector<semir::NameId, 0> FieldNames;
+      SmallVector<semir::NameId, 0> FieldNames;
       for (semir::NameId Field : Source.Types.getStructFieldNames(Type))
         FieldNames.push_back(Field.isValid()
                                  ? Module.Names.add(Source.Names.get(Field))
@@ -90,7 +92,7 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
       Module.Types.setStructOpaque(Result, (Record.Flags & 2) != 0);
       return Result;
     }
-    llvm::SmallVector<semir::TypeId, 0> Fields;
+    SmallVector<semir::TypeId, 0> Fields;
     for (semir::TypeId Field :
          Source.Types.getTypeList(Record.Data0, Record.Data1))
       Fields.push_back(importType(Source, Field, Cache));
@@ -99,7 +101,7 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
     break;
   }
   case semir::TypeKind::Function: {
-    llvm::SmallVector<semir::TypeId, 0> Params;
+    SmallVector<semir::TypeId, 0> Params;
     for (semir::TypeId Param :
          Source.Types.getTypeList(Record.Data1, Record.Data2))
       Params.push_back(importType(Source, Param, Cache));
@@ -118,11 +120,11 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
     Result = Module.MetadataType;
     break;
   case semir::TypeKind::TargetExt: {
-    llvm::SmallVector<semir::TypeId, 0> Parameters;
+    SmallVector<semir::TypeId, 0> Parameters;
     for (semir::TypeId Parameter :
          Source.Types.getTypeList(Record.Data1, Record.Data2))
       Parameters.push_back(importType(Source, Parameter, Cache));
-    llvm::SmallVector<uint32_t, 0> Integers;
+    SmallVector<uint32_t, 0> Integers;
     for (uint32_t Value : Source.Types.getTargetExtIntegers(Type))
       Integers.push_back(Value);
     Result = Module.Types.addTargetExt(
@@ -138,8 +140,8 @@ Sema::Impl::importType(const semir::Module &Source, semir::TypeId Type,
 semir::ConstantId
 Sema::Impl::importConstant(const semir::Module &Source,
                            semir::ConstantId Constant,
-                           llvm::DenseMap<uint32_t, semir::ConstantId> &Cache,
-                           llvm::DenseMap<uint32_t, semir::TypeId> &TypeCache) {
+                           DenseMap<uint32_t, semir::ConstantId> &Cache,
+                           DenseMap<uint32_t, semir::TypeId> &TypeCache) {
   if (!Constant.isValid())
     return {};
   auto Cached = Cache.find(Constant.getRawEncoding());
@@ -173,7 +175,7 @@ Sema::Impl::importConstant(const semir::Module &Source,
   case semir::ConstantKind::Array:
   case semir::ConstantKind::Struct:
   case semir::ConstantKind::Vector: {
-    llvm::SmallVector<semir::ConstantId, 0> Elements;
+    SmallVector<semir::ConstantId, 0> Elements;
     for (semir::ConstantId Element : Source.Constants.getElements(Constant))
       Elements.push_back(importConstant(Source, Element, Cache, TypeCache));
     Result = Module.Constants.addAggregate(Record.Kind, Type, Elements);
@@ -209,7 +211,7 @@ Sema::Impl::importConstant(const semir::Module &Source,
         Source.Constants.getInlineAsmConstraints(Constant), Record.Data2);
     break;
   case semir::ConstantKind::Expr: {
-    llvm::SmallVector<semir::ConstantId, 0> Operands;
+    SmallVector<semir::ConstantId, 0> Operands;
     for (semir::ConstantId Operand : Source.Constants.getElements(Constant))
       Operands.push_back(importConstant(Source, Operand, Cache, TypeCache));
     Result = Module.Constants.addExpr(Type, Record.Data0, Operands);
@@ -226,33 +228,33 @@ Sema::Impl::importConstant(const semir::Module &Source,
 }
 
 void Sema::Impl::importDeclarations() {
-  llvm::StringMap<std::pair<semir::FunctionId, std::string>> ImportedFunctions;
-  llvm::StringMap<std::pair<semir::GlobalId, std::string>> ImportedGlobals;
+  StringMap<std::pair<semir::FunctionId, std::string>> ImportedFunctions;
+  StringMap<std::pair<semir::GlobalId, std::string>> ImportedGlobals;
   for (ImportedModule &Import : Options.ImportedModules) {
     if (!Import.Module)
       continue;
-    llvm::DenseMap<uint32_t, semir::TypeId> TypeCache;
-    llvm::DenseMap<uint32_t, semir::ConstantId> ConstantCache;
+    DenseMap<uint32_t, semir::TypeId> TypeCache;
+    DenseMap<uint32_t, semir::ConstantId> ConstantCache;
     const semir::Module &Source = *Import.Module;
-    llvm::StringSet<> InlineNames;
+    StringSet<> InlineNames;
     for (const semir::Module::InlineFunction &Inline : Source.InlineFunctions)
       InlineNames.insert(Source.Names.get(Inline.Name));
     auto ImportAttribute = [&](semir::AttributeId Id) {
       return importAttribute(Source, Id, TypeCache);
     };
-    llvm::StringSet<> SelectedNames;
-    auto ReportCollision = [&](llvm::StringRef Name) {
+    StringSet<> SelectedNames;
+    auto ReportCollision = [&](StringRef Name) {
       Diagnostics.report(DiagnosticID::err_import_collision, Import.Location,
                          {Name.str()});
     };
 
-    auto ExposeName = [&](llvm::StringRef SourceName) -> std::string {
+    auto ExposeName = [&](StringRef SourceName) -> std::string {
       for (const auto &Selected : Import.Selected)
         if (Selected.first == SourceName)
           return Selected.second.empty() ? Selected.first : Selected.second;
       return Import.Selected.empty() ? SourceName.str() : std::string();
     };
-    auto RegisterType = [&](llvm::StringRef Key, semir::TypeId Type) {
+    auto RegisterType = [&](StringRef Key, semir::TypeId Type) {
       if (Key.empty())
         return;
       if (NamedTypes.count(Key)) {
@@ -262,7 +264,7 @@ void Sema::Impl::importDeclarations() {
       }
       NamedTypes.try_emplace(Key, Type);
     };
-    auto RegisterConstant = [&](llvm::StringRef Key, ConstValue Value) {
+    auto RegisterConstant = [&](StringRef Key, ConstValue Value) {
       if (Key.empty())
         return;
       auto Existing = ConstValues.find(Key);
@@ -274,7 +276,7 @@ void Sema::Impl::importDeclarations() {
       ConstValues.try_emplace(Key, Value);
     };
     for (const semir::ExportedType &Exported : Source.ExportedTypes) {
-      llvm::StringRef SourceName = Source.Names.get(Exported.Name);
+      StringRef SourceName = Source.Names.get(Exported.Name);
       std::string Name = ExposeName(SourceName);
       if (Name.empty())
         continue;
@@ -292,7 +294,7 @@ void Sema::Impl::importDeclarations() {
         RegisterType(Import.Alias + "." + SourceName.str(), Imported);
     }
     for (const semir::ExportedConstant &Exported : Source.ExportedConstants) {
-      llvm::StringRef SourceName = Source.Names.get(Exported.Name);
+      StringRef SourceName = Source.Names.get(Exported.Name);
       std::string Name = ExposeName(SourceName);
       if (Name.empty())
         continue;
@@ -312,10 +314,9 @@ void Sema::Impl::importDeclarations() {
         RegisterConstant(Import.Alias + "." + SourceName.str(), Value);
     }
 
-    auto RegisterFunction = [&](llvm::StringRef SourceName,
-                                llvm::StringRef LocalName,
+    auto RegisterFunction = [&](StringRef SourceName, StringRef LocalName,
                                 semir::FunctionId Id) {
-      auto Add = [&](llvm::StringRef Key) {
+      auto Add = [&](StringRef Key) {
         if (Key.empty())
           return;
         auto Existing = FunctionNames.find(Key);
@@ -335,9 +336,9 @@ void Sema::Impl::importDeclarations() {
       if (!Import.Alias.empty())
         Add(Import.Alias + "." + SourceName.str());
     };
-    auto RegisterGlobal = [&](llvm::StringRef SourceName,
-                              llvm::StringRef LocalName, semir::GlobalId Id) {
-      auto Add = [&](llvm::StringRef Key) {
+    auto RegisterGlobal = [&](StringRef SourceName, StringRef LocalName,
+                              semir::GlobalId Id) {
+      auto Add = [&](StringRef Key) {
         if (Key.empty())
           return;
         auto Existing = GlobalNames.find(Key);
@@ -364,7 +365,7 @@ void Sema::Impl::importDeclarations() {
       if (Function.IsDeclaration && !Function.IsExported &&
           !Import.FromInterface)
         continue;
-      llvm::StringRef Name = Source.Names.get(Function.Name);
+      StringRef Name = Source.Names.get(Function.Name);
       if (Name.empty())
         continue;
       if (InlineNames.contains(Name)) {
@@ -373,7 +374,7 @@ void Sema::Impl::importDeclarations() {
             SelectedNames.insert(Name);
         continue;
       }
-      llvm::StringRef LocalName = Name;
+      StringRef LocalName = Name;
       if (!Import.Selected.empty()) {
         LocalName = {};
         for (const auto &Selected : Import.Selected)
@@ -397,7 +398,7 @@ void Sema::Impl::importDeclarations() {
         Declaration.Name = Module.Names.add(Name);
         Declaration.Type = importType(Source, Function.Type, TypeCache);
         const semir::Type &ImportedType = Module.Types.get(Declaration.Type);
-        llvm::ArrayRef<semir::TypeId> ImportedParams =
+        ArrayRef<semir::TypeId> ImportedParams =
             Module.Types.getTypeList(ImportedType.Data1, ImportedType.Data2);
         for (size_t Param = 0; Param != ImportedParams.size(); ++Param) {
           semir::ValueId Value = Module.Values.add(
@@ -407,7 +408,7 @@ void Sema::Impl::importDeclarations() {
           Declaration.ParamNames.push_back(Module.Names.add(
               Param < Function.ParamNames.size()
                   ? Source.Names.get(Function.ParamNames[Param])
-                  : llvm::StringRef()));
+                  : StringRef()));
         }
         // A definition carried in an interface stays in the defining object.
         // The importing module only needs an external declaration for it.
@@ -462,10 +463,10 @@ void Sema::Impl::importDeclarations() {
         continue;
       if (Global.IsDeclaration && !Global.IsExported && !Import.FromInterface)
         continue;
-      llvm::StringRef Name = Source.Names.get(Global.Name);
+      StringRef Name = Source.Names.get(Global.Name);
       if (Name.empty())
         continue;
-      llvm::StringRef LocalName = Name;
+      StringRef LocalName = Name;
       if (!Import.Selected.empty()) {
         LocalName = {};
         for (const auto &Selected : Import.Selected)
@@ -516,7 +517,7 @@ void Sema::Impl::importDeclarations() {
       RegisterGlobal(Name, LocalName, Id);
     }
     for (const semir::Comdat &Comdat : Source.Comdats) {
-      llvm::StringRef Name = Source.Names.get(Comdat.Name);
+      StringRef Name = Source.Names.get(Comdat.Name);
       bool Exists = false;
       for (const semir::Comdat &Existing : Module.Comdats)
         if (Module.Names.get(Existing.Name) == Name) {
@@ -533,7 +534,7 @@ void Sema::Impl::importDeclarations() {
       if (Alias.IsImported || Alias.Link == semir::Linkage::Internal ||
           Alias.Link == semir::Linkage::Private)
         continue;
-      llvm::StringRef Name = Source.Names.get(Alias.Name);
+      StringRef Name = Source.Names.get(Alias.Name);
       if (Name.empty())
         continue;
       std::string LocalName = ExposeName(Name);
@@ -640,7 +641,7 @@ void Sema::Impl::importInlineDefinitions() {
       continue;
     const semir::Module &Source = *Import.Module;
     for (const semir::Module::InlineFunction &Inline : Source.InlineFunctions) {
-      llvm::StringRef Name = Source.Names.get(Inline.Name);
+      StringRef Name = Source.Names.get(Inline.Name);
       if (Name.empty() || Inline.Text.empty())
         continue;
       std::string LocalName;
@@ -676,7 +677,7 @@ void Sema::Impl::importInlineDefinitions() {
 
       ParsedFile *SavedFile = ActiveFile;
       const semir::Module *SavedModule = ActiveTemplateModule;
-      llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+      StringMap<semir::MetadataId> SavedMetadataDefs;
 
       ActiveFile = ParsedInline.get();
       SavedMetadataDefs.swap(MetadataDefs);
@@ -706,7 +707,7 @@ void Sema::Impl::importInlineDefinitions() {
       Function.IsImported = true;
       ImportedSymbols.insert(Name);
 
-      auto RegisterName = [&](llvm::StringRef Key) {
+      auto RegisterName = [&](StringRef Key) {
         if (Key.empty())
           return;
         auto Existing = FunctionNames.find(Key);

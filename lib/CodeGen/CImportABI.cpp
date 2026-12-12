@@ -18,14 +18,16 @@
 #include <optional>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
 static uint64_t scalarSignatureKey(semir::TypeId ReturnType,
-                                   llvm::ArrayRef<semir::TypeId> Params) {
+                                   ArrayRef<semir::TypeId> Params) {
   uint64_t Key = ReturnType.getRawEncoding();
-  Key = llvm::hash_combine(Key, Params.size());
+  Key = hash_combine(Key, Params.size());
   for (semir::TypeId Param : Params)
-    Key = llvm::hash_combine(Key, Param.getRawEncoding());
+    Key = hash_combine(Key, Param.getRawEncoding());
   return Key;
 }
 
@@ -35,8 +37,7 @@ bool CImporter::Impl::isCAbiAggregate(semir::TypeId Type) const {
          Kind == semir::TypeKind::Vector;
 }
 
-void CImporter::Impl::warnFallback(llvm::StringRef Name,
-                                   llvm::StringRef Reason) {
+void CImporter::Impl::warnFallback(StringRef Name, StringRef Reason) {
   Diagnostics.report(DiagnosticID::warn_c_abi_fallback, SourceLocation(),
                      {Name.str(), Reason.str()});
 }
@@ -88,7 +89,7 @@ bool CImporter::Impl::classifyValue(const clang::CodeGen::ABIArgInfo &Info,
       return false;
     const clang::ASTRecordLayout &Layout =
         AST->getASTRecordLayout(Record->getDecl()->getDefinition());
-    llvm::SmallVectorImpl<CAbiPart> &Parts =
+    SmallVectorImpl<CAbiPart> &Parts =
         IsReturn ? Result.ReturnParts : Result.ParamParts;
     Parts.reserve(Parts.size() + Record->getDecl()->getNumFields());
     for (clang::FieldDecl *Field : Record->getDecl()->fields()) {
@@ -106,7 +107,7 @@ bool CImporter::Impl::classifyValue(const clang::CodeGen::ABIArgInfo &Info,
     llvm::Type *Coerced = Info.getCoerceToType();
     if (!Coerced) {
       if (Result.Aggregate) {
-        llvm::SmallVectorImpl<CAbiPart> &Parts =
+        SmallVectorImpl<CAbiPart> &Parts =
             IsReturn ? Result.ReturnParts : Result.ParamParts;
         Parts.push_back(CAbiPart{Logical, 0});
         Result.AbiReturn = Logical;
@@ -269,16 +270,16 @@ bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
     return false;
   if (IsReturn)
     Result.AbiReturn = CoercedType;
-  llvm::SmallVectorImpl<CAbiPart> &Parts =
+  SmallVectorImpl<CAbiPart> &Parts =
       IsReturn ? Result.ReturnParts : Result.ParamParts;
-  const llvm::DataLayout &DataLayout = dataLayout();
-  if (auto *Struct = llvm::dyn_cast<llvm::StructType>(Coerced)) {
+  const DataLayout &DataLayout = dataLayout();
+  if (auto *Struct = dyn_cast<llvm::StructType>(Coerced)) {
     Parts.reserve(Parts.size() + Struct->getNumElements());
     unsigned HFAMembers = 0;
     if (TargetTriple.isRISCV() &&
         Module.Types.get(Logical).Kind == semir::TypeKind::Struct &&
         isHFA(Logical, HFAMembers)) {
-      llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
+      ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
           Module.Types.get(Logical).Data0, Module.Types.get(Logical).Data1);
       if (Fields.size() == 1) {
         if (IsReturn)
@@ -322,8 +323,8 @@ bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
 
 bool CImporter::Impl::classifyFunctionAbi(
     clang::FunctionDecl *Function, semir::TypeId LogicalReturn,
-    llvm::ArrayRef<semir::TypeId> LogicalParams, CAbiInfo &ReturnAbi,
-    llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
+    ArrayRef<semir::TypeId> LogicalParams, CAbiInfo &ReturnAbi,
+    SmallVectorImpl<CAbiInfo> &ParameterAbi) {
   if (!Parsed || !Parsed->CGM || !AST)
     return false;
   auto *Proto = Function->getType()->getAs<clang::FunctionProtoType>();
@@ -364,12 +365,11 @@ bool CImporter::Impl::classifyFunctionAbi(
 
 semir::FunctionId CImporter::Impl::createCAbiWrapper(
     semir::FunctionId RealFunction, semir::TypeId RealType,
-    llvm::ArrayRef<semir::TypeId> LogicalParams,
-    llvm::ArrayRef<CAbiInfo> ParameterAbi, CAbiInfo ReturnAbi,
-    llvm::StringRef SourceName) {
+    ArrayRef<semir::TypeId> LogicalParams, ArrayRef<CAbiInfo> ParameterAbi,
+    CAbiInfo ReturnAbi, StringRef SourceName) {
   static unsigned WrapperCounter = 0;
-  std::string WrapperName = (llvm::Twine(semir::CAbiWrapperPrefix) +
-                             llvm::Twine(WrapperCounter++) + "_" + SourceName)
+  std::string WrapperName = (Twine(semir::CAbiWrapperPrefix) +
+                             Twine(WrapperCounter++) + "_" + SourceName)
                                 .str();
   semir::Function Wrapper;
   Wrapper.Name = Module.Names.add(WrapperName);
@@ -387,8 +387,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
     semir::ValueId Value = Module.Values.add(
         semir::ValueKind::Argument, LogicalParams[I], static_cast<uint32_t>(I));
     Stored.Params.push_back(Value);
-    Stored.ParamNames.push_back(
-        Module.Names.add(("arg" + llvm::Twine(I)).str()));
+    Stored.ParamNames.push_back(Module.Names.add(("arg" + Twine(I)).str()));
     Stored.ParamAttributes.emplace_back();
   }
   semir::BlockId BlockId =
@@ -396,7 +395,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   Stored.Blocks.push_back(BlockId);
 
   auto AddInstruction = [&](semir::Opcode Opcode, semir::TypeId Type,
-                            llvm::ArrayRef<semir::ValueId> Operands,
+                            ArrayRef<semir::ValueId> Operands,
                             uint32_t Extra0 = 0) {
     semir::InstId Inst = Module.Insts.add(Opcode, Type, Operands, NodeId());
     Module.Insts.getExtra(Inst).Extra0 = Extra0;
@@ -411,7 +410,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   };
   auto IntegerConstant = [&](semir::TypeId Type, uint64_t Value) {
     semir::ConstantId Constant = Module.Constants.addInteger(
-        Type, llvm::APInt(Module.Types.get(Type).Data0, Value));
+        Type, APInt(Module.Types.get(Type).Data0, Value));
     return Module.Values.add(semir::ValueKind::Constant, Type,
                              Constant.getRawEncoding());
   };
@@ -446,7 +445,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
         .second;
   };
 
-  llvm::SmallVector<semir::ValueId, 8> CallArguments;
+  SmallVector<semir::ValueId, 8> CallArguments;
   CallArguments.reserve(LogicalParams.size() + 1);
   if (ReturnAbi.SRet)
     CallArguments.push_back(MakeAggregateAlloca(
@@ -477,7 +476,7 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
   semir::ValueId CalleeValue = Module.Values.add(
       semir::ValueKind::Constant, Real.Type,
       Module.Constants.addFunction(Real.Type, RealFunction).getRawEncoding());
-  llvm::SmallVector<semir::ValueId, 8> CallOperands;
+  SmallVector<semir::ValueId, 8> CallOperands;
   CallOperands.reserve(CallArguments.size() + 1);
   CallOperands.push_back(CalleeValue);
   CallOperands.append(CallArguments.begin(), CallArguments.end());
@@ -545,9 +544,8 @@ semir::FunctionId CImporter::Impl::createCAbiWrapper(
 
 void CImporter::Impl::addABIAttributes(semir::Function &Function,
                                        const CAbiInfo &ReturnAbi,
-                                       llvm::ArrayRef<CAbiInfo> ParameterAbi) {
-  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
-                 llvm::StringRef Name) {
+                                       ArrayRef<CAbiInfo> ParameterAbi) {
+  auto Add = [&](SmallVectorImpl<semir::AttributeId> &Attrs, StringRef Name) {
     semir::Attribute Attribute;
     Attribute.Kind = semir::AttributeKind::Enum;
     Attribute.Name = Module.Names.add(Name);
@@ -650,7 +648,7 @@ std::pair<bool, bool> CImporter::Impl::targetExtension(semir::TypeId Type,
   if (Cached != ExtensionCache.end())
     return Cached->second;
   codegen::CAbiInfo ReturnAbi;
-  llvm::SmallVector<codegen::CAbiInfo, 1> ParameterAbi;
+  SmallVector<codegen::CAbiInfo, 1> ParameterAbi;
   bool Classified = false;
   if (IsReturn) {
     Classified = classifyCAbiSignature(Type, {}, ReturnAbi, ParameterAbi);
@@ -672,14 +670,14 @@ void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
   const semir::Type &FunctionType = Module.Types.get(Function.Type);
   if (FunctionType.Kind != semir::TypeKind::Function)
     return;
-  auto Add = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
+  auto Add = [&](SmallVectorImpl<semir::AttributeId> &Attrs,
                  std::pair<bool, bool> Extension) {
     for (semir::AttributeId Id : Attrs) {
-      llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
+      StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
       if (Name == "signext" || Name == "zeroext")
         return;
     }
-    llvm::StringRef Name;
+    StringRef Name;
     if (Extension.first)
       Name = "signext";
     else if (Extension.second)
@@ -693,7 +691,7 @@ void CImporter::Impl::addTargetExtensionAttributes(semir::Function &Function) {
   };
   Add(Function.ReturnAttributes,
       targetExtension(semir::TypeId(FunctionType.Data0), true));
-  llvm::ArrayRef<semir::TypeId> Params =
+  ArrayRef<semir::TypeId> Params =
       Module.Types.getTypeList(FunctionType.Data1, FunctionType.Data2);
   if (Function.ParamAttributes.size() < Params.size())
     Function.ParamAttributes.resize(Params.size());
@@ -722,8 +720,8 @@ static bool containsX86FP80(const semir::Module &Module, semir::TypeId Type) {
 }
 
 bool CImporter::Impl::classifyCAbiSignature(
-    semir::TypeId ReturnType, llvm::ArrayRef<semir::TypeId> Params,
-    CAbiInfo &ReturnAbi, llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi) {
+    semir::TypeId ReturnType, ArrayRef<semir::TypeId> Params,
+    CAbiInfo &ReturnAbi, SmallVectorImpl<CAbiInfo> &ParameterAbi) {
   bool Cacheable = !isCAbiAggregate(ReturnType);
   for (semir::TypeId Param : Params)
     Cacheable &= !isCAbiAggregate(Param);
@@ -733,8 +731,7 @@ bool CImporter::Impl::classifyCAbiSignature(
     auto Cached = ScalarSignatures.find(CacheKey);
     if (Cached != ScalarSignatures.end())
       for (const ScalarSignature &Entry : Cached->second)
-        if (Entry.ReturnType == ReturnType &&
-            llvm::equal(Entry.Params, Params)) {
+        if (Entry.ReturnType == ReturnType && equal(Entry.Params, Params)) {
           ReturnAbi = Entry.ReturnAbi;
           ParameterAbi.assign(Entry.ParameterAbi.begin(),
                               Entry.ParameterAbi.end());
@@ -744,8 +741,7 @@ bool CImporter::Impl::classifyCAbiSignature(
   size_t TypesBefore = Module.Types.size();
   // Classification can append to the module type list, so keep a stable copy
   // when Params views that list.
-  llvm::SmallVector<semir::TypeId, 8> LogicalParams(Params.begin(),
-                                                    Params.end());
+  SmallVector<semir::TypeId, 8> LogicalParams(Params.begin(), Params.end());
   std::string Source;
   std::string Error;
   if (!buildCAbiSource(ReturnType, Params, Source, Error)) {
@@ -767,7 +763,7 @@ bool CImporter::Impl::classifyCAbiSignature(
   for (semir::TypeId Param : Params)
     HasX86FP80 |= containsX86FP80(Module, Param);
   if (HasX86FP80 && &AST->getTargetInfo().getLongDoubleFormat() !=
-                        &llvm::APFloat::x87DoubleExtended()) {
+                        &APFloat::x87DoubleExtended()) {
     Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
                        {"C export does not support x86_fp80 on a target whose "
                         "long double is not x87 extended"});
@@ -777,7 +773,7 @@ bool CImporter::Impl::classifyCAbiSignature(
   }
   clang::FunctionDecl *Function = nullptr;
   for (clang::Decl *Decl : AST->getTranslationUnitDecl()->decls()) {
-    auto *Candidate = llvm::dyn_cast<clang::FunctionDecl>(Decl);
+    auto *Candidate = dyn_cast<clang::FunctionDecl>(Decl);
     if (Candidate && Candidate->getName() == "__pllvm_export_abi") {
       Function = Candidate;
       break;

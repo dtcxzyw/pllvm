@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 namespace {
@@ -36,14 +38,14 @@ struct Instruction {
 
 struct Block {
   std::string Label;
-  llvm::SmallVector<Instruction, 0> Instructions;
+  SmallVector<Instruction, 0> Instructions;
 };
 
 struct ParsedFunction {
-  llvm::SmallVector<Block, 0> Blocks;
-  llvm::StringMap<unsigned> BlockIndex;
-  llvm::SmallVector<std::string, 0> ParameterNames;
-  llvm::SmallVector<unsigned, 0> ParameterTypes;
+  SmallVector<Block, 0> Blocks;
+  StringMap<unsigned> BlockIndex;
+  SmallVector<std::string, 0> ParameterNames;
+  SmallVector<unsigned, 0> ParameterTypes;
   /// Number of instructions that define a named value.
   unsigned ValueCount = 0;
 };
@@ -56,19 +58,19 @@ namespace {
 
 struct Value {
   enum class Kind { Integer, Float, Aggregate } Kind = Kind::Integer;
-  llvm::APInt Integer;
-  llvm::APFloat Float;
+  APInt Integer;
+  APFloat Float;
   std::vector<Value> Elements;
 
-  Value() : Integer(64, 0), Float(llvm::APFloat::IEEEdouble()) {}
+  Value() : Integer(64, 0), Float(APFloat::IEEEdouble()) {}
 
-  static Value integer(llvm::APInt IntValue) {
+  static Value integer(APInt IntValue) {
     Value Result;
     Result.Kind = Kind::Integer;
     Result.Integer = std::move(IntValue);
     return Result;
   }
-  static Value floating(llvm::APFloat FloatValue) {
+  static Value floating(APFloat FloatValue) {
     Value Result;
     Result.Kind = Kind::Float;
     Result.Float = std::move(FloatValue);
@@ -84,31 +86,31 @@ struct Value {
 
 /// Named meta values. Keys are stable views into the token buffer or the
 /// cached parameter names, so the map never copies spelling bytes.
-using ValueMap = llvm::DenseMap<llvm::StringRef, Value>;
+using ValueMap = DenseMap<StringRef, Value>;
 
 } // namespace
 
-static const llvm::fltSemantics &floatSemantics(semir::FloatKind Kind) {
+static const fltSemantics &floatSemantics(semir::FloatKind Kind) {
   switch (Kind) {
   case semir::FloatKind::Half:
-    return llvm::APFloat::IEEEhalf();
+    return APFloat::IEEEhalf();
   case semir::FloatKind::BFloat:
-    return llvm::APFloat::BFloat();
+    return APFloat::BFloat();
   case semir::FloatKind::Float:
-    return llvm::APFloat::IEEEsingle();
+    return APFloat::IEEEsingle();
   case semir::FloatKind::Double:
-    return llvm::APFloat::IEEEdouble();
+    return APFloat::IEEEdouble();
   case semir::FloatKind::X86_FP80:
-    return llvm::APFloat::x87DoubleExtended();
+    return APFloat::x87DoubleExtended();
   case semir::FloatKind::FP128:
-    return llvm::APFloat::IEEEquad();
+    return APFloat::IEEEquad();
   case semir::FloatKind::PPC_FP128:
-    return llvm::APFloat::PPCDoubleDouble();
+    return APFloat::PPCDoubleDouble();
   }
   llvm_unreachable("unknown meta floating-point kind");
 }
 
-static bool isIntegerTypeName(llvm::StringRef Spelling, unsigned &Bits) {
+static bool isIntegerTypeName(StringRef Spelling, unsigned &Bits) {
   if (!Spelling.starts_with("i") || Spelling.size() < 2)
     return false;
   uint64_t Value = 0;
@@ -119,7 +121,7 @@ static bool isIntegerTypeName(llvm::StringRef Spelling, unsigned &Bits) {
   return true;
 }
 
-static bool isFloatTypeName(llvm::StringRef Spelling, semir::FloatKind &Kind) {
+static bool isFloatTypeName(StringRef Spelling, semir::FloatKind &Kind) {
   if (Spelling == "half")
     Kind = semir::FloatKind::Half;
   else if (Spelling == "bfloat")
@@ -141,15 +143,14 @@ static bool isFloatTypeName(llvm::StringRef Spelling, semir::FloatKind &Kind) {
 
 static Value zeroValue(const TypeInfo &Type) {
   if (Type.isFloat()) {
-    llvm::APFloat Value =
-        llvm::APFloat::getZero(floatSemantics(Type.FloatKind));
+    APFloat Value = APFloat::getZero(floatSemantics(Type.FloatKind));
     return Value::floating(std::move(Value));
   }
   if (Type.isAggregate())
     return Value::aggregate({});
   if (Type.isVoid())
-    return Value::integer(llvm::APInt(1, 0));
-  return Value::integer(llvm::APInt(Type.Bits ? Type.Bits : 1, 0));
+    return Value::integer(APInt(1, 0));
+  return Value::integer(APInt(Type.Bits ? Type.Bits : 1, 0));
 }
 
 namespace {
@@ -167,14 +168,14 @@ public:
       return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
@@ -191,7 +192,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -216,22 +217,20 @@ struct Interpreter::Impl {
   const TokenizedBuffer *ActiveTokens = nullptr;
   std::string ActiveFunctionName;
 
-  static uint64_t blockAddressValue(llvm::StringRef Function,
-                                    llvm::StringRef Block) {
-    return llvm::hash_combine(Function, Block);
+  static uint64_t blockAddressValue(StringRef Function, StringRef Block) {
+    return hash_combine(Function, Block);
   }
-  llvm::StringMap<Value> Cache;
-  llvm::StringSet<> Active;
-  llvm::DenseMap<const MetaFunctionDefinition *,
-                 std::unique_ptr<ParsedFunction>>
+  StringMap<Value> Cache;
+  StringSet<> Active;
+  DenseMap<const MetaFunctionDefinition *, std::unique_ptr<ParsedFunction>>
       Parsed;
 
-  llvm::Error error(const llvm::Twine &Message) {
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   Message.str().c_str());
+  llvm::Error error(const Twine &Message) {
+    return createStringError(inconvertibleErrorCode(), "%s",
+                             Message.str().c_str());
   }
 
-  llvm::Error errorAt(const llvm::Twine &Message, TokenIndex Location) {
+  llvm::Error errorAt(const Twine &Message, TokenIndex Location) {
     if (ActiveTokens && Location.isValid()) {
       uint32_t Line = ActiveTokens->getLine(Location);
       const Token &Token = ActiveTokens->getToken(Location);
@@ -239,8 +238,7 @@ struct Interpreter::Impl {
       SourceLocation SourceLocation =
           Manager.getLocation(ActiveTokens->getFileID(), Token.Offset);
       uint32_t Column = Manager.getLineCol(SourceLocation).Column;
-      return error(Message + " at line " + llvm::Twine(Line) + ":" +
-                   llvm::Twine(Column));
+      return error(Message + " at line " + Twine(Line) + ":" + Twine(Column));
     }
     return error(Message);
   }
@@ -248,7 +246,7 @@ struct Interpreter::Impl {
   static void appendValueKey(std::string &Key, const Value &InputValue) {
     switch (InputValue.Kind) {
     case Value::Kind::Integer: {
-      llvm::SmallString<32> Text;
+      SmallString<32> Text;
       InputValue.Integer.toString(Text, 10, true);
       Key += 'i';
       Key += std::to_string(InputValue.Integer.getBitWidth());
@@ -257,8 +255,8 @@ struct Interpreter::Impl {
       return;
     }
     case Value::Kind::Float: {
-      llvm::APInt Bits = InputValue.Float.bitcastToAPInt();
-      llvm::SmallString<32> Text;
+      APInt Bits = InputValue.Float.bitcastToAPInt();
+      SmallString<32> Text;
       Bits.toString(Text, 16, false);
       Key += 'f';
       Key += std::to_string(Bits.getBitWidth());
@@ -279,8 +277,7 @@ struct Interpreter::Impl {
     llvm_unreachable("unknown meta value kind");
   }
 
-  std::string makeCacheKey(llvm::StringRef Name,
-                           llvm::ArrayRef<Value> Arguments) const {
+  std::string makeCacheKey(StringRef Name, ArrayRef<Value> Arguments) const {
     std::string Key = Name.str();
     for (const Value &Argument : Arguments) {
       Key += ':';
@@ -289,8 +286,7 @@ struct Interpreter::Impl {
     return Key;
   }
 
-  llvm::Expected<Value> evaluate(llvm::StringRef Name,
-                                 llvm::ArrayRef<Value> Arguments) {
+  Expected<Value> evaluate(StringRef Name, ArrayRef<Value> Arguments) {
     const MetaFunctionDefinition *Definition = Host.findMetaFunction(Name);
     if (!Definition)
       return error("unknown meta function '" + Name.str() + "'");
@@ -307,7 +303,7 @@ struct Interpreter::Impl {
     return Inserted.first->second;
   }
 
-  llvm::Expected<ParsedFunction *>
+  Expected<ParsedFunction *>
   parseFunction(const MetaFunctionDefinition &Definition) {
     if (Definition.Tokens == nullptr)
       return error("meta function has no token buffer");
@@ -410,9 +406,8 @@ struct Interpreter::Impl {
     return Slot.get();
   }
 
-  llvm::Expected<Value>
-  evaluateDefinition(const MetaFunctionDefinition &Definition,
-                     llvm::ArrayRef<Value> Arguments) {
+  Expected<Value> evaluateDefinition(const MetaFunctionDefinition &Definition,
+                                     ArrayRef<Value> Arguments) {
     auto FunctionOrErr = parseFunction(Definition);
     if (!FunctionOrErr)
       return FunctionOrErr.takeError();
@@ -431,13 +426,13 @@ struct Interpreter::Impl {
         Value.Integer = Value.Integer.sextOrTrunc(EncodedType);
       Values[Function.ParameterNames[I]] = std::move(Value);
     }
-    llvm::DenseMap<uint64_t, Value> Memory;
+    DenseMap<uint64_t, Value> Memory;
     uint64_t NextAddress = 1;
     ActiveTokens = &Tokens;
     ActiveFunctionName = Definition.Name;
 
     unsigned BlockIndex = 0;
-    llvm::StringRef Predecessor;
+    StringRef Predecessor;
     unsigned Steps = 0;
     while (Steps++ < 1000000) {
       if (BlockIndex >= Function.Blocks.size())
@@ -447,10 +442,10 @@ struct Interpreter::Impl {
       bool Returned = false;
       bool Branched = false;
       unsigned NextBlock = 0;
-      llvm::StringRef NextPredecessor;
+      StringRef NextPredecessor;
       for (const Instruction &Instruction : Block.Instructions) {
         TokenCursor Cursor(Tokens, Instruction.Begin, Instruction.End);
-        llvm::StringRef ResultName;
+        StringRef ResultName;
         if (Cursor.at(TokenKind::LocalName) &&
             Cursor.peek(1).Kind == TokenKind::Equal) {
           ResultName = Cursor.spelling().drop_front();
@@ -458,7 +453,7 @@ struct Interpreter::Impl {
         }
         if (Cursor.atEnd())
           continue;
-        llvm::StringRef Opcode = Cursor.spelling();
+        StringRef Opcode = Cursor.spelling();
         TokenIndex Location = Cursor.getIndex();
         Cursor.advance();
 
@@ -467,7 +462,7 @@ struct Interpreter::Impl {
           if (!parseType(Cursor, Type))
             return errorAt("expected a meta return type", Location);
           if (Type.isVoid())
-            return Value::integer(llvm::APInt(1, 0));
+            return Value::integer(APInt(1, 0));
           auto Value =
               parseValue(Cursor, Type, Values, Memory, NextAddress, Location);
           if (!Value)
@@ -504,14 +499,14 @@ struct Interpreter::Impl {
             return errorAt("expected 'label'", Location);
           if (!Cursor.at(TokenKind::LocalName))
             return errorAt("expected a branch target", Location);
-          llvm::StringRef TrueTarget = Cursor.spelling().drop_front();
+          StringRef TrueTarget = Cursor.spelling().drop_front();
           Cursor.advance();
           Cursor.consume(TokenKind::Comma);
           Cursor.consumeKeyword("label");
           if (!Cursor.at(TokenKind::LocalName))
             return errorAt("expected a branch target", Location);
-          llvm::StringRef FalseTarget = Cursor.spelling().drop_front();
-          llvm::StringRef Target =
+          StringRef FalseTarget = Cursor.spelling().drop_front();
+          StringRef Target =
               Condition->Integer.isZero() ? FalseTarget : TrueTarget;
           auto Found = Function.BlockIndex.find(Target);
           if (Found == Function.BlockIndex.end())
@@ -542,7 +537,7 @@ struct Interpreter::Impl {
             Cursor.consume(TokenKind::Comma);
             if (!Cursor.at(TokenKind::LocalName))
               return errorAt("expected a phi predecessor", Location);
-            llvm::StringRef Label = Cursor.spelling().drop_front();
+            StringRef Label = Cursor.spelling().drop_front();
             Cursor.advance();
             Cursor.consume(TokenKind::RBracket);
             if (Label == Predecessor) {
@@ -558,7 +553,7 @@ struct Interpreter::Impl {
           continue;
         }
         if (Opcode == "icmp" || Opcode == "fcmp") {
-          llvm::StringRef Predicate = Cursor.spelling();
+          StringRef Predicate = Cursor.spelling();
           Cursor.advance();
           TypeInfo Type;
           if (!parseType(Cursor, Type))
@@ -603,11 +598,11 @@ struct Interpreter::Impl {
             if (Lhs->Kind != Value::Kind::Float ||
                 Rhs->Kind != Value::Kind::Float)
               return errorAt("fcmp operands must be floats", Location);
-            llvm::APFloat::cmpResult Cmp = Lhs->Float.compare(Rhs->Float);
-            bool Unordered = Cmp == llvm::APFloat::cmpUnordered;
-            bool Equal = Cmp == llvm::APFloat::cmpEqual;
-            bool Less = Cmp == llvm::APFloat::cmpLessThan;
-            bool Greater = Cmp == llvm::APFloat::cmpGreaterThan;
+            APFloat::cmpResult Cmp = Lhs->Float.compare(Rhs->Float);
+            bool Unordered = Cmp == APFloat::cmpUnordered;
+            bool Equal = Cmp == APFloat::cmpEqual;
+            bool Less = Cmp == APFloat::cmpLessThan;
+            bool Greater = Cmp == APFloat::cmpGreaterThan;
             if (Predicate == "false")
               Result = false;
             else if (Predicate == "true")
@@ -643,7 +638,7 @@ struct Interpreter::Impl {
             else
               return errorAt("unsupported fcmp predicate", Location);
           }
-          Values[ResultName] = Value::integer(llvm::APInt(1, Result ? 1 : 0));
+          Values[ResultName] = Value::integer(APInt(1, Result ? 1 : 0));
           continue;
         }
         if (Opcode == "select") {
@@ -697,7 +692,7 @@ struct Interpreter::Impl {
           Cursor.consumeKeyword("label");
           if (!Cursor.at(TokenKind::LocalName))
             return errorAt("expected a switch default target", Location);
-          llvm::StringRef Target = Cursor.spelling().drop_front();
+          StringRef Target = Cursor.spelling().drop_front();
           Cursor.advance();
           if (Cursor.consume(TokenKind::LBracket)) {
             while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
@@ -712,7 +707,7 @@ struct Interpreter::Impl {
               Cursor.consumeKeyword("label");
               if (!Cursor.at(TokenKind::LocalName))
                 break;
-              llvm::StringRef CaseTarget = Cursor.spelling().drop_front();
+              StringRef CaseTarget = Cursor.spelling().drop_front();
               Cursor.advance();
               if (Condition->Kind == Value::Kind::Integer &&
                   CaseValue->Kind == Value::Kind::Integer &&
@@ -742,13 +737,13 @@ struct Interpreter::Impl {
           if (Address->Kind != Value::Kind::Integer)
             return errorAt("indirectbr address must be an integer", Location);
           Cursor.consume(TokenKind::Comma);
-          llvm::StringRef Target;
+          StringRef Target;
           if (Cursor.consume(TokenKind::LBracket)) {
             uint64_t Wanted = Address->Integer.getZExtValue();
             while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
               if (Cursor.consumeKeyword("label") &&
                   Cursor.at(TokenKind::LocalName)) {
-                llvm::StringRef Label = Cursor.spelling().drop_front();
+                StringRef Label = Cursor.spelling().drop_front();
                 if (blockAddressValue(Definition.Name, Label) == Wanted)
                   Target = Label;
                 Cursor.advance();
@@ -938,7 +933,7 @@ struct Interpreter::Impl {
             return errorAt("expected an allocated type", Location);
           uint64_t Address = NextAddress++;
           Memory[Address] = zeroValue(AllocatedType);
-          Values[ResultName] = Value::integer(llvm::APInt(64, Address));
+          Values[ResultName] = Value::integer(APInt(64, Address));
           continue;
         }
         if (Opcode == "load") {
@@ -1052,8 +1047,7 @@ struct Interpreter::Impl {
           uint64_t Address = Pointer->Kind == Value::Kind::Integer
                                  ? Pointer->Integer.getZExtValue()
                                  : 0;
-          Values[ResultName] =
-              Value::integer(llvm::APInt(64, Address + Offset));
+          Values[ResultName] = Value::integer(APInt(64, Address + Offset));
           continue;
         }
         if (Opcode == "freeze") {
@@ -1068,9 +1062,9 @@ struct Interpreter::Impl {
           continue;
         }
 
-        llvm::StringRef Operation = Opcode;
+        StringRef Operation = Opcode;
         while (Cursor.at(TokenKind::Identifier) &&
-               llvm::StringSwitch<bool>(Cursor.spelling())
+               StringSwitch<bool>(Cursor.spelling())
                    .Cases({"nuw", "nsw", "exact", "nneg"}, true)
                    .Default(false))
           Cursor.advance();
@@ -1084,7 +1078,7 @@ struct Interpreter::Impl {
             return Operand.takeError();
           if (Operand->Kind != Value::Kind::Float)
             return errorAt("fneg requires a float", Location);
-          llvm::APFloat Result = Operand->Float;
+          APFloat Result = Operand->Float;
           Result.changeSign();
           Values[ResultName] = Value::floating(std::move(Result));
           continue;
@@ -1107,19 +1101,16 @@ struct Interpreter::Impl {
           if (Lhs->Kind != Value::Kind::Float ||
               Rhs->Kind != Value::Kind::Float)
             return errorAt("floating operation requires floats", Location);
-          llvm::APFloat Value = Lhs->Float;
-          llvm::APFloat::opStatus Status = llvm::APFloat::opOK;
+          APFloat Value = Lhs->Float;
+          APFloat::opStatus Status = APFloat::opOK;
           if (Operation == "fadd")
-            Status = Value.add(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+            Status = Value.add(Rhs->Float, APFloat::rmNearestTiesToEven);
           else if (Operation == "fsub")
-            Status =
-                Value.subtract(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+            Status = Value.subtract(Rhs->Float, APFloat::rmNearestTiesToEven);
           else if (Operation == "fmul")
-            Status =
-                Value.multiply(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+            Status = Value.multiply(Rhs->Float, APFloat::rmNearestTiesToEven);
           else if (Operation == "fdiv")
-            Status =
-                Value.divide(Rhs->Float, llvm::APFloat::rmNearestTiesToEven);
+            Status = Value.divide(Rhs->Float, APFloat::rmNearestTiesToEven);
           else
             Status = Value.mod(Rhs->Float);
           (void)Status;
@@ -1156,7 +1147,7 @@ struct Interpreter::Impl {
                       ? "zext destination type is not wider than its source"
                       : "sext destination type is not wider than its source",
                   Location);
-            llvm::APInt Result = Lhs->Integer;
+            APInt Result = Lhs->Integer;
             if (Operation == "zext" || Operation == "ptrtoint" ||
                 Operation == "ptrtoaddr" || Operation == "inttoptr" ||
                 Operation == "addrspacecast")
@@ -1170,24 +1161,24 @@ struct Interpreter::Impl {
             Values[ResultName] = Value::integer(std::move(Result));
           } else if (Lhs->Kind == Value::Kind::Float &&
                      Target.Kind == TypeInfo::Kind::Float) {
-            llvm::APFloat Result = Lhs->Float;
+            APFloat Result = Lhs->Float;
             bool LosesInfo = false;
             Result.convert(floatSemantics(Target.FloatKind),
-                           llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+                           APFloat::rmNearestTiesToEven, &LosesInfo);
             Values[ResultName] = Value::floating(std::move(Result));
           } else if (Operation == "bitcast") {
             if (Lhs->Kind == Value::Kind::Float &&
                 Target.Kind == TypeInfo::Kind::Integer) {
-              llvm::APInt Bits = Lhs->Float.bitcastToAPInt();
+              APInt Bits = Lhs->Float.bitcastToAPInt();
               Values[ResultName] =
                   Value::integer(Bits.sextOrTrunc(Target.Bits));
             } else if (Lhs->Kind == Value::Kind::Integer &&
                        Target.Kind == TypeInfo::Kind::Float) {
-              llvm::APInt Bits = Lhs->Integer;
-              unsigned Width = llvm::APFloat::semanticsSizeInBits(
+              APInt Bits = Lhs->Integer;
+              unsigned Width = APFloat::semanticsSizeInBits(
                   floatSemantics(Target.FloatKind));
-              llvm::APFloat Value(floatSemantics(Target.FloatKind),
-                                  Bits.sextOrTrunc(Width));
+              APFloat Value(floatSemantics(Target.FloatKind),
+                            Bits.sextOrTrunc(Width));
               Values[ResultName] = Value::floating(std::move(Value));
             } else {
               Values[ResultName] = std::move(*Lhs);
@@ -1205,9 +1196,9 @@ struct Interpreter::Impl {
               Target.Kind != TypeInfo::Kind::Float)
             return errorAt("integer-to-float cast requires an integer",
                            Location);
-          llvm::APFloat Value(floatSemantics(Target.FloatKind));
+          APFloat Value(floatSemantics(Target.FloatKind));
           Value.convertFromAPInt(Lhs->Integer, Operation == "sitofp",
-                                 llvm::APFloat::rmNearestTiesToEven);
+                                 APFloat::rmNearestTiesToEven);
           Values[ResultName] = Value::floating(std::move(Value));
           continue;
         }
@@ -1218,12 +1209,11 @@ struct Interpreter::Impl {
           if (Lhs->Kind != Value::Kind::Float ||
               Target.Kind != TypeInfo::Kind::Integer)
             return errorAt("float-to-integer cast requires a float", Location);
-          llvm::APSInt Result(Target.Bits, Operation == "fptoui");
+          APSInt Result(Target.Bits, Operation == "fptoui");
           bool Exact = false;
-          Lhs->Float.convertToInteger(Result, llvm::APFloat::rmTowardZero,
-                                      &Exact);
+          Lhs->Float.convertToInteger(Result, APFloat::rmTowardZero, &Exact);
           Values[ResultName] =
-              Value::integer(llvm::APInt(Target.Bits, Result.getZExtValue()));
+              Value::integer(APInt(Target.Bits, Result.getZExtValue()));
           continue;
         }
         Cursor.consume(TokenKind::Comma);
@@ -1234,7 +1224,7 @@ struct Interpreter::Impl {
         if (Lhs->Kind != Value::Kind::Integer ||
             Rhs->Kind != Value::Kind::Integer)
           return errorAt("integer operation requires integers", Location);
-        llvm::APInt Result(widthOf(Type), 0);
+        APInt Result(widthOf(Type), 0);
         if (Operation == "add")
           Result = Lhs->Integer + Rhs->Integer;
         else if (Operation == "sub")
@@ -1242,16 +1232,16 @@ struct Interpreter::Impl {
         else if (Operation == "mul")
           Result = Lhs->Integer * Rhs->Integer;
         else if (Operation == "udiv")
-          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+          Result = Rhs->Integer.isZero() ? APInt(widthOf(Type), 0)
                                          : Lhs->Integer.udiv(Rhs->Integer);
         else if (Operation == "sdiv")
-          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+          Result = Rhs->Integer.isZero() ? APInt(widthOf(Type), 0)
                                          : Lhs->Integer.sdiv(Rhs->Integer);
         else if (Operation == "urem")
-          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+          Result = Rhs->Integer.isZero() ? APInt(widthOf(Type), 0)
                                          : Lhs->Integer.urem(Rhs->Integer);
         else if (Operation == "srem")
-          Result = Rhs->Integer.isZero() ? llvm::APInt(widthOf(Type), 0)
+          Result = Rhs->Integer.isZero() ? APInt(widthOf(Type), 0)
                                          : Lhs->Integer.srem(Rhs->Integer);
         else if (Operation == "shl")
           Result =
@@ -1278,7 +1268,7 @@ struct Interpreter::Impl {
       }
       if (Returned) {
         if (!Branched)
-          return Value::integer(llvm::APInt(1, 0));
+          return Value::integer(APInt(1, 0));
         Predecessor = NextPredecessor;
         BlockIndex = NextBlock;
         continue;
@@ -1411,7 +1401,7 @@ struct Interpreter::Impl {
     if (isFloatTypeName(Cursor.spelling(), Kind)) {
       Type.Kind = TypeInfo::Kind::Float;
       Type.FloatKind = Kind;
-      Type.Bits = llvm::APFloat::semanticsSizeInBits(floatSemantics(Kind));
+      Type.Bits = APFloat::semanticsSizeInBits(floatSemantics(Kind));
       Cursor.advance();
       return true;
     }
@@ -1454,43 +1444,43 @@ struct Interpreter::Impl {
     skipBalanced(Cursor, Opener, Closer);
   }
 
-  llvm::Expected<llvm::APFloat> parseFloat(llvm::StringRef Spelling,
-                                           const llvm::fltSemantics &Semantics,
-                                           TokenIndex Location) {
-    llvm::APFloat Value(Semantics);
+  Expected<APFloat> parseFloat(StringRef Spelling,
+                               const fltSemantics &Semantics,
+                               TokenIndex Location) {
+    APFloat Value(Semantics);
     if (Spelling.starts_with("f0x") || Spelling.starts_with("f0X")) {
-      llvm::StringRef Digits = Spelling.drop_front(3);
-      unsigned Bits = llvm::APFloat::semanticsSizeInBits(Semantics);
+      StringRef Digits = Spelling.drop_front(3);
+      unsigned Bits = APFloat::semanticsSizeInBits(Semantics);
       if (Digits.size() * 4 != Bits ||
-          !llvm::all_of(Digits, [](char C) { return llvm::isHexDigit(C); }))
+          !all_of(Digits, [](char C) { return isHexDigit(C); }))
         return errorAt("invalid floating-point meta value", Location);
-      Value = llvm::APFloat(Semantics, llvm::APInt(Bits, Digits, 16));
+      Value = APFloat(Semantics, APInt(Bits, Digits, 16));
       return Value;
     }
     if (Spelling.starts_with("0x") && Spelling.size() > 2) {
-      llvm::StringRef Pattern = Spelling.drop_front(2);
-      unsigned Bits = llvm::APFloat::semanticsSizeInBits(Semantics);
+      StringRef Pattern = Spelling.drop_front(2);
+      unsigned Bits = APFloat::semanticsSizeInBits(Semantics);
       if (Pattern.size() * 4 == Bits &&
-          llvm::all_of(Pattern, [](char C) { return llvm::isHexDigit(C); })) {
-        Value = llvm::APFloat(Semantics, llvm::APInt(Bits, Pattern, 16));
+          all_of(Pattern, [](char C) { return isHexDigit(C); })) {
+        Value = APFloat(Semantics, APInt(Bits, Pattern, 16));
         return Value;
       }
     }
-    llvm::Expected<llvm::APFloat::opStatus> Status =
-        Value.convertFromString(Spelling, llvm::APFloat::rmNearestTiesToEven);
+    Expected<APFloat::opStatus> Status =
+        Value.convertFromString(Spelling, APFloat::rmNearestTiesToEven);
     if (!Status) {
-      llvm::consumeError(Status.takeError());
+      consumeError(Status.takeError());
       return errorAt("invalid floating-point meta value", Location);
     }
     return Value;
   }
 
-  llvm::Expected<Value> parseValue(TokenCursor &Cursor, const TypeInfo &Type,
-                                   const ValueMap &Values,
-                                   llvm::DenseMap<uint64_t, Value> &Memory,
-                                   uint64_t &NextAddress, TokenIndex Location) {
+  Expected<Value> parseValue(TokenCursor &Cursor, const TypeInfo &Type,
+                             const ValueMap &Values,
+                             DenseMap<uint64_t, Value> &Memory,
+                             uint64_t &NextAddress, TokenIndex Location) {
     if (Cursor.at(TokenKind::LocalName)) {
-      llvm::StringRef Name = Cursor.spelling().drop_front();
+      StringRef Name = Cursor.spelling().drop_front();
       Cursor.advance();
       auto Found = Values.find(Name);
       if (Found == Values.end())
@@ -1498,7 +1488,7 @@ struct Interpreter::Impl {
       return Found->second;
     }
     if (Cursor.at(TokenKind::MetaName)) {
-      llvm::StringRef Name = Cursor.spelling().drop_front();
+      StringRef Name = Cursor.spelling().drop_front();
       Cursor.advance();
       auto Constant = Host.findMetaConstant(Name);
       if (!Constant)
@@ -1509,13 +1499,13 @@ struct Interpreter::Impl {
       Cursor.advance();
       if (!Cursor.consume(TokenKind::LParen))
         return errorAt("expected '(' in blockaddress", Location);
-      llvm::StringRef FunctionName;
+      StringRef FunctionName;
       if (Cursor.at(TokenKind::GlobalName)) {
         FunctionName = Cursor.spelling().drop_front();
         Cursor.advance();
       }
       Cursor.consume(TokenKind::Comma);
-      llvm::StringRef BlockName;
+      StringRef BlockName;
       if (Cursor.at(TokenKind::LocalName)) {
         BlockName = Cursor.spelling().drop_front();
         Cursor.advance();
@@ -1524,7 +1514,7 @@ struct Interpreter::Impl {
       if (FunctionName.empty())
         FunctionName = ActiveFunctionName;
       return Value::integer(
-          llvm::APInt(64, blockAddressValue(FunctionName, BlockName)));
+          APInt(64, blockAddressValue(FunctionName, BlockName)));
     }
     if (Type.isVoid())
       return errorAt("void is not a meta value", Location);
@@ -1547,7 +1537,7 @@ struct Interpreter::Impl {
     }
     if (Type.isFloat()) {
       if (Cursor.at(TokenKind::Float) || Cursor.at(TokenKind::Integer)) {
-        llvm::StringRef Spelling = Cursor.spelling();
+        StringRef Spelling = Cursor.spelling();
         Cursor.advance();
         auto Value =
             parseFloat(Spelling, floatSemantics(Type.FloatKind), Location);
@@ -1560,11 +1550,10 @@ struct Interpreter::Impl {
       if (Cursor.atKeyword("true") || Cursor.atKeyword("false")) {
         bool Truth = Cursor.atKeyword("true");
         Cursor.advance();
-        llvm::APFloat Value =
-            llvm::APFloat::getZero(floatSemantics(Type.FloatKind));
+        APFloat Value = APFloat::getZero(floatSemantics(Type.FloatKind));
         if (Truth)
-          Value.convertFromAPInt(llvm::APInt(1, 1), false,
-                                 llvm::APFloat::rmNearestTiesToEven);
+          Value.convertFromAPInt(APInt(1, 1), false,
+                                 APFloat::rmNearestTiesToEven);
         return Value::floating(std::move(Value));
       }
       if (Cursor.atKeyword("undef") || Cursor.atKeyword("poison")) {
@@ -1576,8 +1565,7 @@ struct Interpreter::Impl {
     if (Cursor.atKeyword("true") || Cursor.atKeyword("false")) {
       bool Truth = Cursor.atKeyword("true");
       Cursor.advance();
-      return Value::integer(
-          llvm::APInt(Type.Bits ? Type.Bits : 1, Truth ? 1 : 0));
+      return Value::integer(APInt(Type.Bits ? Type.Bits : 1, Truth ? 1 : 0));
     }
     if (Cursor.atKeyword("undef") || Cursor.atKeyword("poison")) {
       Cursor.advance();
@@ -1585,7 +1573,7 @@ struct Interpreter::Impl {
     }
     if (!Cursor.at(TokenKind::Integer))
       return errorAt("expected an integer meta value", Location);
-    llvm::StringRef Text = Cursor.spelling();
+    StringRef Text = Cursor.spelling();
     Cursor.advance();
     bool Negated = Negative;
     if (!Text.empty() && (Text.front() == '-' || Text.front() == '+')) {
@@ -1597,17 +1585,15 @@ struct Interpreter::Impl {
         Text.consume_front("u0X") || Text.consume_front("s0X") ||
         Text.consume_front("0x") || Text.consume_front("0X"))
       Radix = 16;
-    llvm::APInt Value(Type.Bits ? Type.Bits : 64, Text, Radix);
+    APInt Value(Type.Bits ? Type.Bits : 64, Text, Radix);
     if (Negated)
       Value = -Value;
     return Value::integer(std::move(Value));
   }
 
-  llvm::Expected<Value> parseAggregate(TokenCursor &Cursor,
-                                       const ValueMap &Values,
-                                       llvm::DenseMap<uint64_t, Value> &Memory,
-                                       uint64_t &NextAddress,
-                                       TokenIndex Location) {
+  Expected<Value> parseAggregate(TokenCursor &Cursor, const ValueMap &Values,
+                                 DenseMap<uint64_t, Value> &Memory,
+                                 uint64_t &NextAddress, TokenIndex Location) {
     bool Packed = false;
     TokenKind Opener = Cursor.peek().Kind;
     TokenKind Closer = Opener == TokenKind::LBrace     ? TokenKind::RBrace
@@ -1639,11 +1625,9 @@ struct Interpreter::Impl {
     return Value::aggregate(std::move(Elements));
   }
 
-  llvm::Expected<Value> evaluateCall(TokenCursor &Cursor,
-                                     const ValueMap &Values,
-                                     llvm::DenseMap<uint64_t, Value> &Memory,
-                                     uint64_t &NextAddress,
-                                     TokenIndex Location) {
+  Expected<Value> evaluateCall(TokenCursor &Cursor, const ValueMap &Values,
+                               DenseMap<uint64_t, Value> &Memory,
+                               uint64_t &NextAddress, TokenIndex Location) {
     TypeInfo ReturnType;
     if (Cursor.at(TokenKind::Identifier) || Cursor.at(TokenKind::LBrace) ||
         Cursor.at(TokenKind::LBracket) || Cursor.at(TokenKind::Less)) {
@@ -1654,9 +1638,9 @@ struct Interpreter::Impl {
       Cursor.advance();
     if (!Cursor.at(TokenKind::GlobalName))
       return errorAt("expected a meta function callee", Location);
-    llvm::StringRef Callee = Cursor.spelling().drop_front();
+    StringRef Callee = Cursor.spelling().drop_front();
     Cursor.advance();
-    llvm::SmallVector<Value, 4> Arguments;
+    SmallVector<Value, 4> Arguments;
     if (!Cursor.consume(TokenKind::LParen))
       return errorAt("expected '(' in a meta call", Location);
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
@@ -1676,17 +1660,15 @@ struct Interpreter::Impl {
       return Result.takeError();
     if (!ReturnType.isVoid() && !ReturnType.isAggregate()) {
       if (ReturnType.isFloat() && Result->Kind == Value::Kind::Integer) {
-        llvm::APFloat Value(floatSemantics(ReturnType.FloatKind),
-                            Result->Integer);
+        APFloat Value(floatSemantics(ReturnType.FloatKind), Result->Integer);
         return Value::floating(std::move(Value));
       }
       if (ReturnType.isInteger() && Result->Kind == Value::Kind::Float) {
-        llvm::APSInt Converted(ReturnType.Bits, false);
+        APSInt Converted(ReturnType.Bits, false);
         bool Exact = false;
-        Result->Float.convertToInteger(Converted, llvm::APFloat::rmTowardZero,
+        Result->Float.convertToInteger(Converted, APFloat::rmTowardZero,
                                        &Exact);
-        return Value::integer(
-            llvm::APInt(ReturnType.Bits, Converted.getZExtValue()));
+        return Value::integer(APInt(ReturnType.Bits, Converted.getZExtValue()));
       }
     }
     return Result;
@@ -1698,11 +1680,10 @@ Interpreter::Interpreter(InterpreterHost &Host, DiagnosticEngine &Diagnostics)
 
 Interpreter::~Interpreter() = default;
 
-llvm::Expected<llvm::APInt>
-Interpreter::evaluate(llvm::StringRef Name,
-                      llvm::ArrayRef<llvm::APInt> Arguments) {
-  llvm::SmallVector<Value, 4> Converted;
-  for (const llvm::APInt &Argument : Arguments)
+Expected<APInt> Interpreter::evaluate(StringRef Name,
+                                      ArrayRef<APInt> Arguments) {
+  SmallVector<Value, 4> Converted;
+  for (const APInt &Argument : Arguments)
     Converted.push_back(Value::integer(Argument));
   auto Result = P->evaluate(Name, Converted);
   if (!Result)

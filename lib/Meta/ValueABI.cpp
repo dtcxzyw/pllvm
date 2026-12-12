@@ -14,6 +14,8 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 static std::deque<Value> &valueStorage() {
@@ -32,7 +34,7 @@ static CodeFragment *getFragment(uint64_t Handle) {
   return fragmentStorage()[Handle - 1].get();
 }
 
-static TokenKind classifyText(llvm::StringRef Text) {
+static TokenKind classifyText(StringRef Text) {
   if (Text.empty())
     return TokenKind::Identifier;
   if (Text.front() == '"' || Text.starts_with("c\""))
@@ -45,9 +47,8 @@ static TokenKind classifyText(llvm::StringRef Text) {
     return TokenKind::MetaName;
   if (Text.front() == '!')
     return TokenKind::MetadataName;
-  if (llvm::isDigit(Text.front()) ||
-      ((Text.front() == '-' || Text.front() == '+') && Text.size() > 1 &&
-       llvm::isDigit(Text[1])))
+  if (isDigit(Text.front()) || ((Text.front() == '-' || Text.front() == '+') &&
+                                Text.size() > 1 && isDigit(Text[1])))
     return Text.contains('.') || Text.contains('e') || Text.contains('E')
                ? TokenKind::Float
                : TokenKind::Integer;
@@ -70,17 +71,16 @@ Value *getValue(uint64_t Handle) {
 extern "C" {
 
 uint64_t pllvmMetaValueInteger(uint64_t Value) {
-  return pllvm::meta::boxValue(
-      pllvm::meta::Value::integer(llvm::APInt(64, Value)));
+  return pllvm::meta::boxValue(pllvm::meta::Value::integer(APInt(64, Value)));
 }
 
 uint64_t pllvmMetaValueIntegerWidth(uint32_t Bits, uint64_t Value) {
   return pllvm::meta::boxValue(
-      pllvm::meta::Value::integer(llvm::APInt(Bits == 0 ? 64 : Bits, Value)));
+      pllvm::meta::Value::integer(APInt(Bits == 0 ? 64 : Bits, Value)));
 }
 
 uint64_t pllvmMetaValueFloat(double Value) {
-  llvm::APFloat Floating(Value);
+  APFloat Floating(Value);
   return pllvm::meta::boxValue(pllvm::meta::Value::floating(Floating));
 }
 
@@ -244,9 +244,9 @@ uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line) {
     Fragment->Pieces.push_back(std::move(Piece));
     return 1;
   }
-  llvm::StringRef Text = Boxed->Text;
+  StringRef Text = Boxed->Text;
   pllvm::TokenKind Kind = pllvm::TokenKind::Identifier;
-  llvm::SmallString<64> Rendered;
+  SmallString<64> Rendered;
   if (Boxed->Kind == pllvm::meta::ValueKind::Integer) {
     Boxed->Integer.toString(Rendered, 10, true);
     Text = Rendered;
@@ -263,9 +263,9 @@ uint64_t pllvmMetaQuoteSplice(uint64_t Quote, uint64_t Value, uint64_t Line) {
       Kind = Text.starts_with("c\"") ? pllvm::TokenKind::CString
                                      : pllvm::TokenKind::String;
     } else {
-      llvm::raw_svector_ostream Stream(Rendered);
+      raw_svector_ostream Stream(Rendered);
       Stream << '"';
-      llvm::printEscapedString(Text, Stream);
+      printEscapedString(Text, Stream);
       Stream << '"';
       Text = Rendered;
       Kind = pllvm::TokenKind::String;

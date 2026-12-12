@@ -5,6 +5,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
@@ -25,14 +27,14 @@ public:
       return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
@@ -49,7 +51,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -67,37 +69,37 @@ private:
 static std::string parseString(TokenCursor &Cursor) {
   if (!Cursor.at(TokenKind::String))
     return {};
-  llvm::StringRef Spelling = Cursor.spelling();
+  StringRef Spelling = Cursor.spelling();
   Cursor.advance();
   if (Spelling.size() >= 2 && Spelling.front() == '"' && Spelling.back() == '"')
     return Spelling.slice(1, Spelling.size() - 1).str();
   return Spelling.str();
 }
 
-bool isIntegerTypeSpelling(llvm::StringRef Spelling) {
+bool isIntegerTypeSpelling(StringRef Spelling) {
   if (!Spelling.starts_with("i") || Spelling.size() < 2)
     return false;
   uint64_t Bits = 0;
   return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
 }
 
-bool isByteTypeSpelling(llvm::StringRef Spelling) {
+bool isByteTypeSpelling(StringRef Spelling) {
   if (!Spelling.starts_with("b") || Spelling.size() < 2)
     return false;
   uint64_t Bits = 0;
   return !Spelling.drop_front().getAsInteger(10, Bits) && Bits != 0;
 }
 
-bool isFloatTypeSpelling(llvm::StringRef Spelling) {
-  return llvm::StringSwitch<bool>(Spelling)
+bool isFloatTypeSpelling(StringRef Spelling) {
+  return StringSwitch<bool>(Spelling)
       .Cases({"half", "bfloat", "float", "double", "x86_fp80", "fp128",
               "ppc_fp128"},
              true)
       .Default(false);
 }
 
-semir::FloatKind getFloatKindSpelling(llvm::StringRef Name) {
-  return llvm::StringSwitch<semir::FloatKind>(Name)
+semir::FloatKind getFloatKindSpelling(StringRef Name) {
+  return StringSwitch<semir::FloatKind>(Name)
       .Case("half", semir::FloatKind::Half)
       .Case("bfloat", semir::FloatKind::BFloat)
       .Case("float", semir::FloatKind::Float)
@@ -112,7 +114,7 @@ semir::FloatKind getFloatKindSpelling(llvm::StringRef Name) {
 static bool parseTypeCount(TokenCursor &Cursor, TypeParserHost &Host,
                            uint64_t &Count) {
   TokenIndex Location = Cursor.getIndex();
-  llvm::StringRef Spelling = Cursor.spelling();
+  StringRef Spelling = Cursor.spelling();
   if (Cursor.at(TokenKind::Integer)) {
     if (!Spelling.getAsInteger(10, Count)) {
       Cursor.advance();
@@ -123,7 +125,7 @@ static bool parseTypeCount(TokenCursor &Cursor, TypeParserHost &Host,
     return false;
   }
   if (Cursor.at(TokenKind::MetaName)) {
-    llvm::StringRef Name = Spelling;
+    StringRef Name = Spelling;
     if (Name.starts_with("$"))
       Name = Name.drop_front();
     Cursor.advance();
@@ -162,7 +164,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
   }
   TokenIndex Start = Cursor.getIndex();
   if (Cursor.at(TokenKind::LocalName)) {
-    llvm::StringRef Name = Cursor.spelling();
+    StringRef Name = Cursor.spelling();
     if (Name.starts_with("%"))
       Name = Name.drop_front();
     Cursor.advance();
@@ -170,7 +172,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     return Type.isValid() ? Type : Module.VoidType;
   }
   if (Cursor.at(TokenKind::MetaName)) {
-    llvm::StringRef Name = Cursor.spelling();
+    StringRef Name = Cursor.spelling();
     if (Name.starts_with("$"))
       Name = Name.drop_front();
     Cursor.advance();
@@ -182,7 +184,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
   }
   if (Cursor.at(TokenKind::GlobalName)) {
     TokenIndex NameLocation = Cursor.getIndex();
-    llvm::StringRef Name = Cursor.spelling();
+    StringRef Name = Cursor.spelling();
     if (Name.starts_with("@"))
       Name = Name.drop_front();
     Cursor.advance();
@@ -236,7 +238,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
   }
   if (Cursor.at(TokenKind::LBrace)) {
     Cursor.advance();
-    llvm::SmallVector<semir::TypeId, 0> Fields;
+    SmallVector<semir::TypeId, 0> Fields;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
       Fields.push_back(parseType(Cursor, Module, Host, Depth + 1));
       // Field names are meaningful only on named structs, which Sema parses
@@ -251,7 +253,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
   }
   if (Cursor.at(TokenKind::Less) && Cursor.peek(1).Kind == TokenKind::LBrace) {
     Cursor.advance(2);
-    llvm::SmallVector<semir::TypeId, 0> Fields;
+    SmallVector<semir::TypeId, 0> Fields;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
       Fields.push_back(parseType(Cursor, Module, Host, Depth + 1));
       Cursor.consume(TokenKind::Identifier);
@@ -291,7 +293,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     return Module.Types.addVector(Element, Count, Scalable);
   }
   if (Cursor.at(TokenKind::Identifier)) {
-    llvm::StringRef Word = Cursor.spelling();
+    StringRef Word = Cursor.spelling();
     Cursor.advance();
     if (Word == "void")
       return Module.VoidType;
@@ -343,7 +345,7 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
       return Module.Types.addTargetExt(Module.Names.add(Word), {}, {});
     }
     if (Word == "list") {
-      llvm::SmallVector<semir::TypeId, 0> Parameters;
+      SmallVector<semir::TypeId, 0> Parameters;
       if (Cursor.consume(TokenKind::Less)) {
         Parameters.push_back(parseType(Cursor, Module, Host, Depth + 1));
         Cursor.consume(TokenKind::Greater);
@@ -353,8 +355,8 @@ static semir::TypeId parseTypeAtom(TokenCursor &Cursor, semir::Module &Module,
     if (Word == "target") {
       if (Cursor.consume(TokenKind::LParen)) {
         semir::NameId Name = Module.Names.add(parseString(Cursor));
-        llvm::SmallVector<semir::TypeId, 0> Parameters;
-        llvm::SmallVector<uint32_t, 0> Integers;
+        SmallVector<semir::TypeId, 0> Parameters;
+        SmallVector<uint32_t, 0> Integers;
         while (Cursor.consume(TokenKind::Comma)) {
           if (Cursor.at(TokenKind::Integer)) {
             uint64_t Value = 0;
@@ -395,7 +397,7 @@ static semir::TypeId parseType(TokenCursor &Cursor, semir::Module &Module,
   if (FunctionTypeStart &&
       Module.Types.get(Base).Kind != semir::TypeKind::Function) {
     Cursor.advance();
-    llvm::SmallVector<semir::TypeId, 0> Params;
+    SmallVector<semir::TypeId, 0> Params;
     bool VarArg = false;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
       if (Cursor.at(TokenKind::Ellipsis)) {

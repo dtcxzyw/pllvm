@@ -6,6 +6,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -18,7 +20,7 @@ struct Parsed {
 
 } // namespace
 
-static std::unique_ptr<Parsed> parse(llvm::StringRef Text) {
+static std::unique_ptr<Parsed> parse(StringRef Text) {
   auto Result = std::make_unique<Parsed>();
   FileID File = Result->Source.addBuffer("constant.pll", Text);
   Result->Tokens = std::make_unique<TokenizedBuffer>(

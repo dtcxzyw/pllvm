@@ -9,6 +9,8 @@
 
 #include <memory>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// One compiled meta definition and the resolved JIT entry address.
@@ -30,15 +32,15 @@ struct CompiledDefinition {
 struct EngineCache {
   std::unique_ptr<JIT> Jit;
   /// Compiled definition key to its resolved entry address.
-  llvm::StringMap<CompiledDefinition> Functions;
+  StringMap<CompiledDefinition> Functions;
   unsigned NextFunctionId = 0;
 };
 
 /// Executes \p Definition through \p Cache, compiling it on first use. The
 /// runtime must outlive the cache.
-llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
-                                       const FunctionDefinition &Definition,
-                                       llvm::ArrayRef<Value> Arguments);
+Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
+                                 const FunctionDefinition &Definition,
+                                 ArrayRef<Value> Arguments);
 
 } // namespace pllvm::meta
 

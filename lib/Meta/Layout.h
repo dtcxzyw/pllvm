@@ -17,6 +17,8 @@
 #include <optional>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// Type description for a type spelled in meta code. Aggregate layouts are
@@ -47,7 +49,7 @@ struct MetaType {
 /// a private context and never cross into the module being compiled.
 class MetaLayout {
 public:
-  explicit MetaLayout(llvm::StringRef Description) : Layout(Description) {}
+  explicit MetaLayout(StringRef Description) : Layout(Description) {}
 
   std::optional<uint64_t> typeSize(const MetaType &Type);
   std::optional<uint64_t> typeAlign(const MetaType &Type);
@@ -57,8 +59,8 @@ public:
 private:
   llvm::Type *toType(const MetaType &Type);
 
-  llvm::LLVMContext Context;
-  llvm::DataLayout Layout;
+  LLVMContext Context;
+  DataLayout Layout;
 };
 
 inline llvm::Type *MetaLayout::toType(const MetaType &Type) {
@@ -99,12 +101,12 @@ inline llvm::Type *MetaLayout::toType(const MetaType &Type) {
       if (Type.IsVector) {
         if (Type.ArrayCount == 0)
           return nullptr;
-        return llvm::FixedVectorType::get(Element, Type.ArrayCount);
+        return FixedVectorType::get(Element, Type.ArrayCount);
       }
       return llvm::ArrayType::get(Element, Type.ArrayCount);
     }
     {
-      llvm::SmallVector<llvm::Type *, 4> Elements;
+      SmallVector<llvm::Type *, 4> Elements;
       for (const MetaType &Element : Type.Elements) {
         llvm::Type *ElementType = toType(Element);
         if (!ElementType)
@@ -123,7 +125,7 @@ inline std::optional<uint64_t> MetaLayout::typeSize(const MetaType &Type) {
   llvm::Type *LlvmType = toType(Type);
   if (!LlvmType)
     return std::nullopt;
-  llvm::TypeSize Size = Layout.getTypeAllocSize(LlvmType);
+  TypeSize Size = Layout.getTypeAllocSize(LlvmType);
   if (Size.isScalable())
     return std::nullopt;
   return Size.getFixedValue();
@@ -143,7 +145,7 @@ MetaLayout::structFieldOffset(const MetaType &Type, uint64_t Index) {
   if (Type.Kind != MetaType::Kind::Aggregate || !Type.Complete ||
       Type.IsArray || Type.IsVector)
     return std::nullopt;
-  auto *Struct = llvm::dyn_cast_or_null<llvm::StructType>(toType(Type));
+  auto *Struct = dyn_cast_or_null<llvm::StructType>(toType(Type));
   if (!Struct || Index >= Struct->getNumElements())
     return std::nullopt;
   return Layout.getStructLayout(Struct)->getElementOffset(Index);

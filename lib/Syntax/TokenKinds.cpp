@@ -3,9 +3,11 @@
 
 #include "llvm/Support/ErrorHandling.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
-llvm::StringRef getTokenKindName(TokenKind Kind) {
+StringRef getTokenKindName(TokenKind Kind) {
   switch (Kind) {
 #define PLLVM_TOKEN(NAME, SPELLING)                                            \
   case TokenKind::NAME:                                                        \

@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 bool isMetadataNodeKind(semir::MetadataKind Kind) {
@@ -16,17 +18,17 @@ bool isMetadataNodeKind(semir::MetadataKind Kind) {
   }
 }
 
-void addRequiredFeature(llvm::SmallVectorImpl<llvm::StringRef> &Features,
-                        llvm::StringRef Feature) {
-  for (llvm::StringRef Existing : Features)
+void addRequiredFeature(SmallVectorImpl<StringRef> &Features,
+                        StringRef Feature) {
+  for (StringRef Existing : Features)
     if (Existing == Feature)
       return;
   Features.push_back(Feature);
 }
 
-llvm::SmallVector<llvm::StringRef, 2>
-explicitIntrinsicFeatures(llvm::StringRef Name, llvm::StringRef Arch) {
-  llvm::SmallVector<llvm::StringRef, 2> Features;
+SmallVector<StringRef, 2> explicitIntrinsicFeatures(StringRef Name,
+                                                    StringRef Arch) {
+  SmallVector<StringRef, 2> Features;
   if (Arch == "x86") {
     if (Name.starts_with("llvm.x86.rdrand."))
       addRequiredFeature(Features, "rdrnd");
@@ -227,7 +229,7 @@ explicitIntrinsicFeatures(llvm::StringRef Name, llvm::StringRef Arch) {
   return Features;
 }
 
-std::string unquote(llvm::StringRef Text) {
+std::string unquote(StringRef Text) {
   if (Text.starts_with("c\""))
     Text = Text.drop_front(1);
   if (Text.size() >= 2 && Text.front() == '"' && Text.back() == '"') {
@@ -242,9 +244,9 @@ std::string unquote(llvm::StringRef Text) {
           I += 1;
           continue;
         }
-        if (llvm::isHexDigit(First) && llvm::isHexDigit(Second)) {
-          Result.push_back(static_cast<char>((llvm::hexDigitValue(First) << 4) |
-                                             llvm::hexDigitValue(Second)));
+        if (isHexDigit(First) && isHexDigit(Second)) {
+          Result.push_back(static_cast<char>((hexDigitValue(First) << 4) |
+                                             hexDigitValue(Second)));
           I += 2;
           continue;
         }
@@ -256,18 +258,18 @@ std::string unquote(llvm::StringRef Text) {
   return Text.str();
 }
 
-bool isCIdentifier(llvm::StringRef Name) {
+bool isCIdentifier(StringRef Name) {
   if (Name.empty())
     return false;
-  auto Starts = [](char C) { return llvm::isAlpha(C) || C == '_'; };
-  auto Continues = [&](char C) { return Starts(C) || llvm::isDigit(C); };
+  auto Starts = [](char C) { return isAlpha(C) || C == '_'; };
+  auto Continues = [&](char C) { return Starts(C) || isDigit(C); };
   if (!Starts(Name.front()))
     return false;
-  return llvm::all_of(Name.drop_front(), Continues);
+  return all_of(Name.drop_front(), Continues);
 }
 
-bool isCKeyword(llvm::StringRef Name) {
-  static constexpr llvm::StringLiteral Keywords[] = {
+bool isCKeyword(StringRef Name) {
+  static constexpr StringLiteral Keywords[] = {
       "auto",       "break",     "case",           "char",
       "const",      "continue",  "default",        "do",
       "double",     "else",      "enum",           "extern",
@@ -282,22 +284,22 @@ bool isCKeyword(llvm::StringRef Name) {
       "alignas",    "alignof",   "bool",           "constexpr",
       "false",      "nullptr",   "static_assert",  "thread_local",
       "true",       "typeof",    "typeof_unqual"};
-  return llvm::is_contained(Keywords, Name);
+  return is_contained(Keywords, Name);
 }
 
-bool isReservedCName(llvm::StringRef Name) {
+bool isReservedCName(StringRef Name) {
   if (Name.starts_with("_pllvm_"))
     return true;
   if (Name.starts_with("__"))
     return true;
-  return Name.size() >= 2 && Name.front() == '_' && llvm::isUpper(Name[1]);
+  return Name.size() >= 2 && Name.front() == '_' && isUpper(Name[1]);
 }
 
-bool isValidCName(llvm::StringRef Name) {
+bool isValidCName(StringRef Name) {
   return isCIdentifier(Name) && !isCKeyword(Name) && !isReservedCName(Name);
 }
 
-std::string cNameKind(llvm::StringRef Attribute) {
+std::string cNameKind(StringRef Attribute) {
   if (Attribute == "c_struct")
     return "a C struct";
   if (Attribute == "c_union")
@@ -307,7 +309,7 @@ std::string cNameKind(llvm::StringRef Attribute) {
   return "a C typedef";
 }
 
-std::string stripSigil(llvm::StringRef Text) {
+std::string stripSigil(StringRef Text) {
   if (!Text.empty() && (Text.front() == '@' || Text.front() == '%' ||
                         Text.front() == '$' || Text.front() == '!'))
     Text = Text.drop_front();
@@ -317,7 +319,7 @@ std::string stripSigil(llvm::StringRef Text) {
 /// Calls stripSigil but avoids materializing the name when it is unquoted,
 /// which is the common case for operand names.  Quoted names are unescaped
 /// into \p Storage and the returned view points at it.
-llvm::StringRef stripSigilRef(llvm::StringRef Text, std::string &Storage) {
+StringRef stripSigilRef(StringRef Text, std::string &Storage) {
   if (!Text.empty() && (Text.front() == '@' || Text.front() == '%' ||
                         Text.front() == '$' || Text.front() == '!'))
     Text = Text.drop_front();
@@ -329,35 +331,33 @@ llvm::StringRef stripSigilRef(llvm::StringRef Text, std::string &Storage) {
   return Text;
 }
 
-bool isIntegerTypeName(llvm::StringRef Name) {
+bool isIntegerTypeName(StringRef Name) {
   if (Name.size() < 2 || Name[0] != 'i')
     return false;
-  return llvm::all_of(Name.drop_front(),
-                      [](char C) { return llvm::isDigit(C); });
+  return all_of(Name.drop_front(), [](char C) { return isDigit(C); });
 }
 
-bool isByteTypeName(llvm::StringRef Name) {
+bool isByteTypeName(StringRef Name) {
   if (Name.size() < 2 || Name[0] != 'b')
     return false;
-  return llvm::all_of(Name.drop_front(),
-                      [](char C) { return llvm::isDigit(C); });
+  return all_of(Name.drop_front(), [](char C) { return isDigit(C); });
 }
 
-bool isFloatTypeName(llvm::StringRef Name) {
+bool isFloatTypeName(StringRef Name) {
   return Name == "half" || Name == "bfloat" || Name == "float" ||
          Name == "double" || Name == "x86_fp80" || Name == "fp128" ||
          Name == "ppc_fp128";
 }
 
-bool isKnownTemplateConstraint(llvm::StringRef Name) {
-  return llvm::StringSwitch<bool>(Name)
+bool isKnownTemplateConstraint(StringRef Name) {
+  return StringSwitch<bool>(Name)
       .Cases({"any", "integer", "float", "ptr", "numeric", "scalar", "vector",
               "aggregate", "sized"},
              true)
       .Default(false);
 }
 
-bool isTypeKeyword(llvm::StringRef Spelling) {
+bool isTypeKeyword(StringRef Spelling) {
   return Spelling == "void" || Spelling == "ptr" || Spelling == "label" ||
          Spelling == "token" || Spelling == "metadata" || Spelling == "str" ||
          Spelling == "list" || Spelling == "target" || Spelling == "vscale" ||
@@ -379,7 +379,7 @@ bool isTypeStart(const Token &Token) {
   }
 }
 
-semir::FloatKind getFloatKind(llvm::StringRef Name) {
+semir::FloatKind getFloatKind(StringRef Name) {
   if (Name == "half")
     return semir::FloatKind::Half;
   if (Name == "bfloat")
@@ -395,31 +395,31 @@ semir::FloatKind getFloatKind(llvm::StringRef Name) {
   return semir::FloatKind::Double;
 }
 
-const llvm::fltSemantics &getFloatSemantics(semir::FloatKind Kind) {
+const fltSemantics &getFloatSemantics(semir::FloatKind Kind) {
   switch (Kind) {
   case semir::FloatKind::Half:
-    return llvm::APFloat::IEEEhalf();
+    return APFloat::IEEEhalf();
   case semir::FloatKind::BFloat:
-    return llvm::APFloat::BFloat();
+    return APFloat::BFloat();
   case semir::FloatKind::Float:
-    return llvm::APFloat::IEEEsingle();
+    return APFloat::IEEEsingle();
   case semir::FloatKind::X86_FP80:
-    return llvm::APFloat::x87DoubleExtended();
+    return APFloat::x87DoubleExtended();
   case semir::FloatKind::FP128:
-    return llvm::APFloat::IEEEquad();
+    return APFloat::IEEEquad();
   case semir::FloatKind::PPC_FP128:
-    return llvm::APFloat::PPCDoubleDouble();
+    return APFloat::PPCDoubleDouble();
   case semir::FloatKind::Double:
-    return llvm::APFloat::IEEEdouble();
+    return APFloat::IEEEdouble();
   }
   llvm_unreachable("unknown float kind");
 }
 
-std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat);
+std::optional<unsigned> getPredicate(StringRef Name, bool IsFloat);
 
 /// LLVM requires every explicit alignment to be a non-zero power of two.
 bool isValidAlignment(uint64_t Value) {
-  return Value != 0 && llvm::isPowerOf2_64(Value);
+  return Value != 0 && isPowerOf2_64(Value);
 }
 
 /// A getelementptr index is an integer or a vector of integers.
@@ -443,11 +443,11 @@ bool isUnresolvedNamedType(const semir::Module &Module, semir::TypeId Type) {
 }
 
 /// Parses an LLVM integer literal into an APInt with exactly \p Width bits.
-llvm::APInt parseMetadataInteger(llvm::StringRef Text, unsigned Width) {
+APInt parseMetadataInteger(StringRef Text, unsigned Width) {
   bool Negative = Text.consume_front("-");
-  llvm::APInt Value;
+  APInt Value;
   if (Text.getAsInteger(0, Value))
-    return llvm::APInt(Width, 0);
+    return APInt(Width, 0);
   if (Negative)
     Value = -Value;
   return Negative ? Value.sextOrTrunc(Width) : Value.zextOrTrunc(Width);
@@ -457,7 +457,7 @@ llvm::APInt parseMetadataInteger(llvm::StringRef Text, unsigned Width) {
 /// caller reuses one buffer so lowering a function does not allocate a fresh
 /// child list for every basic block.
 void collectChildNodes(const ParseTree &Tree, NodeId Id,
-                       llvm::SmallVectorImpl<NodeId> &Children) {
+                       SmallVectorImpl<NodeId> &Children) {
   Children.clear();
   uint32_t Parent = Id.getRawEncoding();
   uint32_t ParentStart = Parent - Tree.getNode(Id).SubtreeSize + 1;
@@ -470,7 +470,7 @@ void collectChildNodes(const ParseTree &Tree, NodeId Id,
 }
 
 // The predicate names are used by lowering; keep them in one place.
-std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat) {
+std::optional<unsigned> getPredicate(StringRef Name, bool IsFloat) {
   if (IsFloat) {
     if (Name == "false")
       return 10;

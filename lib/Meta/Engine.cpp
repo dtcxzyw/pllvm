@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cctype>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 namespace {
@@ -30,27 +32,27 @@ enum class FloatType {
 
 } // namespace
 
-static const llvm::fltSemantics &floatSemantics(FloatType Type) {
+static const fltSemantics &floatSemantics(FloatType Type) {
   switch (Type) {
   case FloatType::Half:
-    return llvm::APFloat::IEEEhalf();
+    return APFloat::IEEEhalf();
   case FloatType::BFloat:
-    return llvm::APFloat::BFloat();
+    return APFloat::BFloat();
   case FloatType::Float:
-    return llvm::APFloat::IEEEsingle();
+    return APFloat::IEEEsingle();
   case FloatType::Double:
-    return llvm::APFloat::IEEEdouble();
+    return APFloat::IEEEdouble();
   case FloatType::X86_FP80:
-    return llvm::APFloat::x87DoubleExtended();
+    return APFloat::x87DoubleExtended();
   case FloatType::FP128:
-    return llvm::APFloat::IEEEquad();
+    return APFloat::IEEEquad();
   case FloatType::PPC_FP128:
-    return llvm::APFloat::PPCDoubleDouble();
+    return APFloat::PPCDoubleDouble();
   }
   llvm_unreachable("unknown meta floating-point kind");
 }
 
-static bool isIntegerName(llvm::StringRef Spelling, unsigned &Bits) {
+static bool isIntegerName(StringRef Spelling, unsigned &Bits) {
   if (!Spelling.starts_with("i") || Spelling.size() < 2)
     return false;
   uint64_t Value = 0;
@@ -61,7 +63,7 @@ static bool isIntegerName(llvm::StringRef Spelling, unsigned &Bits) {
   return true;
 }
 
-static bool isByteName(llvm::StringRef Spelling, unsigned &Bits) {
+static bool isByteName(StringRef Spelling, unsigned &Bits) {
   if (!Spelling.starts_with("b") || Spelling.size() < 2)
     return false;
   uint64_t Value = 0;
@@ -72,7 +74,7 @@ static bool isByteName(llvm::StringRef Spelling, unsigned &Bits) {
   return true;
 }
 
-static bool isFloatName(llvm::StringRef Spelling, FloatType &Type) {
+static bool isFloatName(StringRef Spelling, FloatType &Type) {
   if (Spelling == "half")
     Type = FloatType::Half;
   else if (Spelling == "bfloat")
@@ -92,8 +94,8 @@ static bool isFloatName(llvm::StringRef Spelling, FloatType &Type) {
   return true;
 }
 
-static std::optional<ValueKind> metaKindForName(llvm::StringRef Name) {
-  return llvm::StringSwitch<std::optional<ValueKind>>(Name)
+static std::optional<ValueKind> metaKindForName(StringRef Name) {
+  return StringSwitch<std::optional<ValueKind>>(Name)
       .Case("module", ValueKind::Module)
       .Case("function", ValueKind::Function)
       .Case("global", ValueKind::Global)
@@ -128,7 +130,7 @@ struct TypeSpec {
   unsigned Bits = 64;
   FloatType Float = FloatType::Double;
   ValueKind Meta = ValueKind::Value;
-  llvm::StringRef Spelling;
+  StringRef Spelling;
 
   bool isInteger() const { return TypeKind == Kind::Integer; }
   bool isFloat() const { return TypeKind == Kind::Float; }
@@ -148,14 +150,14 @@ public:
       return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
@@ -172,7 +174,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -286,7 +288,7 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
   if (!Cursor.at(TokenKind::Identifier))
     return false;
 
-  llvm::StringRef Spelling = Cursor.spelling();
+  StringRef Spelling = Cursor.spelling();
   unsigned Bits = 0;
   if (isIntegerName(Spelling, Bits) || isByteName(Spelling, Bits)) {
     Type.TypeKind = TypeSpec::Kind::Integer;
@@ -299,7 +301,7 @@ static bool parseTypeSpec(TokenCursor &Cursor, TypeSpec &Type) {
   if (isFloatName(Spelling, FloatType)) {
     Type.TypeKind = TypeSpec::Kind::Float;
     Type.Float = FloatType;
-    Type.Bits = llvm::APFloat::semanticsSizeInBits(floatSemantics(FloatType));
+    Type.Bits = APFloat::semanticsSizeInBits(floatSemantics(FloatType));
     Type.Spelling = Spelling;
     Cursor.advance();
     return true;
@@ -335,17 +337,17 @@ Engine::Engine(Runtime &Runtime, DiagnosticEngine &Diagnostics)
 
 Engine::~Engine() = default;
 
-llvm::Expected<Value> Engine::execute(const FunctionDefinition &Definition,
-                                      llvm::ArrayRef<Value> Arguments) {
+Expected<Value> Engine::execute(const FunctionDefinition &Definition,
+                                ArrayRef<Value> Arguments) {
   if (!Cache)
     Cache = std::make_unique<EngineCache>();
   return executeWithCache(RuntimeRef, *Cache, Definition, Arguments);
 }
 
-llvm::Expected<llvm::SmallVector<Parameter, 0>>
+Expected<SmallVector<Parameter, 0>>
 parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
                 bool MacroStyle) {
-  llvm::SmallVector<Parameter, 0> Parameters;
+  SmallVector<Parameter, 0> Parameters;
   if (!Begin.isValid() || !End.isValid() ||
       Begin.getRawEncoding() > End.getRawEncoding())
     return Parameters;
@@ -359,7 +361,7 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
       } else if (Cursor.atKeyword("type") || Cursor.atKeyword("symbol") ||
                  Cursor.atKeyword("value") || Cursor.atKeyword("code")) {
         // Accept the `<kind> $name` spelling for symmetry.
-        llvm::StringRef Kind = Cursor.spelling();
+        StringRef Kind = Cursor.spelling();
         Cursor.advance();
         if (Cursor.at(TokenKind::MetaName)) {
           Parameter.Name = Cursor.spelling().drop_front().str();
@@ -376,22 +378,21 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
       }
       if (!Cursor.consume(TokenKind::Colon)) {
         if (Parameter.Name.empty())
-          return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                         "macro parameter requires a name");
+          return createStringError(inconvertibleErrorCode(),
+                                   "macro parameter requires a name");
         // A bare `$name` parameter is code, as documented.
         if (Cursor.consume(TokenKind::Comma)) {
           Parameters.push_back(std::move(Parameter));
           continue;
         }
         if (!Cursor.atEnd())
-          return llvm::createStringError(
-              llvm::inconvertibleErrorCode(),
-              "unexpected token after macro parameter '$" + Parameter.Name +
-                  "'");
+          return createStringError(inconvertibleErrorCode(),
+                                   "unexpected token after macro parameter '$" +
+                                       Parameter.Name + "'");
         Parameters.push_back(std::move(Parameter));
         break;
       }
-      llvm::StringRef Kind = Cursor.spelling();
+      StringRef Kind = Cursor.spelling();
       Cursor.advance();
       if (Kind == "type")
         Parameter.ParamKind = Parameter::Kind::Type;
@@ -407,8 +408,8 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
         Parameter.ParamKind = Parameter::Kind::Integer;
         Parameter.Bits = 64;
       } else if (Kind.starts_with("i") && Kind.size() > 1 &&
-                 llvm::all_of(Kind.drop_front(),
-                              [](char C) { return C >= '0' && C <= '9'; })) {
+                 all_of(Kind.drop_front(),
+                        [](char C) { return C >= '0' && C <= '9'; })) {
         unsigned Bits = 0;
         if (Kind.drop_front().getAsInteger(10, Bits)) {
           Parameter.ParamKind = Parameter::Kind::Integer;
@@ -434,20 +435,20 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
       } else if (Kind == "str" || Kind == "string")
         Parameter.ParamKind = Parameter::Kind::String;
       else
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "unknown macro parameter kind '" +
-                                           Kind.str() + "'");
+        return createStringError(inconvertibleErrorCode(),
+                                 "unknown macro parameter kind '" + Kind.str() +
+                                     "'");
       if (Parameter.Name.empty())
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "macro parameter requires a name");
+        return createStringError(inconvertibleErrorCode(),
+                                 "macro parameter requires a name");
       if (Cursor.consume(TokenKind::Comma)) {
         Parameters.push_back(std::move(Parameter));
         continue;
       }
       if (!Cursor.atEnd())
-        return llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
-            "unexpected token after macro parameter '$" + Parameter.Name + "'");
+        return createStringError(inconvertibleErrorCode(),
+                                 "unexpected token after macro parameter '$" +
+                                     Parameter.Name + "'");
       Parameters.push_back(std::move(Parameter));
       break;
     }
@@ -509,9 +510,9 @@ parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
       continue;
     }
     if (!Cursor.atEnd())
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "unexpected token after parameter '" +
-                                         Parameter.Name + "'");
+      return createStringError(inconvertibleErrorCode(),
+                               "unexpected token after parameter '" +
+                                   Parameter.Name + "'");
     Parameters.push_back(std::move(Parameter));
     break;
   }

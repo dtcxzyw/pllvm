@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::driver {
 
 codegen::TargetSettings makeTargetSettings(const Options &Options) {
@@ -35,20 +37,18 @@ bool debugUsesCodeView(const Options &Options) {
   if ((!Options.DebugInfo && !Options.DebugLineTablesOnly) ||
       !Options.DwarfVersion.empty())
     return false;
-  llvm::Triple Triple(Options.Target.empty()
-                          ? llvm::sys::getDefaultTargetTriple()
-                          : Options.Target);
+  llvm::Triple Triple(Options.Target.empty() ? sys::getDefaultTargetTriple()
+                                             : Options.Target);
   return Triple.isOSWindows();
 }
 
-static std::string expandTargetFeatures(llvm::StringRef TripleName,
-                                        llvm::StringRef Cpu,
-                                        llvm::StringRef Features) {
-  llvm::SmallVector<llvm::StringRef, 8> Parts;
+static std::string expandTargetFeatures(StringRef TripleName, StringRef Cpu,
+                                        StringRef Features) {
+  SmallVector<StringRef, 8> Parts;
   Features.split(Parts, ',');
   std::vector<std::string> ExplicitFeatures;
   std::vector<std::string> FeatureVector;
-  for (llvm::StringRef Part : Parts) {
+  for (StringRef Part : Parts) {
     Part = Part.trim();
     if (Part.empty())
       continue;
@@ -68,7 +68,7 @@ static std::string expandTargetFeatures(llvm::StringRef TripleName,
       clang::TargetInfo::CreateTargetInfo(Diagnostics, TargetOptions));
   if (!Target)
     return Features.str();
-  llvm::StringMap<bool> FeatureMap;
+  StringMap<bool> FeatureMap;
   Target->initFeatureMap(FeatureMap, Diagnostics, Cpu, FeatureVector);
   std::string Expanded;
   for (const auto &Entry : FeatureMap) {
@@ -80,9 +80,9 @@ static std::string expandTargetFeatures(llvm::StringRef TripleName,
     Expanded += Entry.first().str();
   }
   for (const std::string &Feature : ExplicitFeatures) {
-    llvm::SmallVector<llvm::StringRef, 32> ExpandedParts;
-    llvm::StringRef(Expanded).split(ExpandedParts, ',');
-    if (!llvm::is_contained(ExpandedParts, Feature)) {
+    SmallVector<StringRef, 32> ExpandedParts;
+    StringRef(Expanded).split(ExpandedParts, ',');
+    if (!is_contained(ExpandedParts, Feature)) {
       if (!Expanded.empty())
         Expanded += ",";
       Expanded += Feature;
@@ -94,17 +94,17 @@ static std::string expandTargetFeatures(llvm::StringRef TripleName,
 TargetConfiguration::TargetConfiguration(const pllvm::Options &Options)
     : Options(Options) {}
 
-llvm::StringRef TargetConfiguration::triple() const {
+StringRef TargetConfiguration::triple() const {
   if (!TargetTripleReady) {
     TargetTripleCache = Options.Target;
     if (TargetTripleCache.empty())
-      TargetTripleCache = llvm::sys::getDefaultTargetTriple();
+      TargetTripleCache = sys::getDefaultTargetTriple();
     TargetTripleReady = true;
   }
   return TargetTripleCache;
 }
 
-llvm::StringRef TargetConfiguration::expandedFeatures() const {
+StringRef TargetConfiguration::expandedFeatures() const {
   if (!ExpandedFeaturesReady) {
     ExpandedFeaturesCache = expandTargetFeatures(triple(), Options.TargetCPU,
                                                  Options.TargetFeatures);
@@ -130,9 +130,8 @@ const Config &TargetConfiguration::moduleConfig() const {
         Configuration.define(Definition);
         continue;
       }
-      llvm::StringRef Name = llvm::StringRef(Definition).take_front(Equals);
-      llvm::StringRef Value =
-          llvm::StringRef(Definition).drop_front(Equals + 1);
+      StringRef Name = StringRef(Definition).take_front(Equals);
+      StringRef Value = StringRef(Definition).drop_front(Equals + 1);
       if (Name == "feature")
         Configuration.defineFeature(Value);
       else
@@ -148,7 +147,7 @@ unsigned TargetConfiguration::dwarfVersion() const {
   if (!DwarfVersionReady) {
     if (!Options.DwarfVersion.empty()) {
       unsigned Version = 4;
-      llvm::StringRef(Options.DwarfVersion).getAsInteger(10, Version);
+      StringRef(Options.DwarfVersion).getAsInteger(10, Version);
       DwarfVersionCache = Version;
     }
     DwarfVersionReady = true;
@@ -159,9 +158,9 @@ unsigned TargetConfiguration::dwarfVersion() const {
 uint16_t TargetConfiguration::defaultFastMathFlags() const {
   if (!DefaultFastMathFlagsReady) {
     uint16_t Flags = 0;
-    llvm::SmallVector<llvm::StringRef, 8> Parts;
-    llvm::StringRef(Options.DefaultFastMath).split(Parts, ',');
-    for (llvm::StringRef Part : Parts) {
+    SmallVector<StringRef, 8> Parts;
+    StringRef(Options.DefaultFastMath).split(Parts, ',');
+    for (StringRef Part : Parts) {
       Part = Part.trim();
       if (Part == "fast")
         Flags |= 0x7f;
@@ -186,7 +185,7 @@ uint16_t TargetConfiguration::defaultFastMathFlags() const {
   return DefaultFastMathFlagsCache;
 }
 
-llvm::Expected<std::string> TargetConfiguration::dataLayout() const {
+Expected<std::string> TargetConfiguration::dataLayout() const {
   codegen::initializeTargets();
   auto MachineOrErr = codegen::createTargetMachine(
       makeTargetSettings(Options),

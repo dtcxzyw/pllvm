@@ -5,11 +5,13 @@
 #include "pllvm/SemIR/SemIR.h"
 #include "llvm/Support/raw_ostream.h"
 
+using namespace llvm;
+
 namespace pllvm {
 namespace semir {
 
 /// Prints a stable textual summary of SemIR for debugging and tests.
-void dumpSemIR(const Module &Module, llvm::raw_ostream &Os);
+void dumpSemIR(const Module &Module, raw_ostream &Os);
 
 } // namespace semir
 } // namespace pllvm

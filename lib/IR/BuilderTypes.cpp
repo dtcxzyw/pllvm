@@ -6,6 +6,8 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Error.h"
 
+using namespace llvm;
+
 namespace pllvm::builder {
 
 Handle Builder::integerType(unsigned Bits) {
@@ -68,15 +70,13 @@ Handle Builder::vectorType(Handle Element, uint64_t Count, bool Scalable) {
     return InvalidHandle;
   }
   return P->Store.addType(
-      Scalable
-          ? static_cast<llvm::Type *>(
-                llvm::ScalableVectorType::get(Type, Count))
-          : static_cast<llvm::Type *>(llvm::FixedVectorType::get(Type, Count)));
+      Scalable ? static_cast<llvm::Type *>(ScalableVectorType::get(Type, Count))
+               : static_cast<llvm::Type *>(FixedVectorType::get(Type, Count)));
 }
 
-Handle Builder::structType(llvm::ArrayRef<Handle> Fields, bool Packed,
-                           llvm::StringRef Name) {
-  llvm::SmallVector<llvm::Type *, 8> FieldTypes;
+Handle Builder::structType(ArrayRef<Handle> Fields, bool Packed,
+                           StringRef Name) {
+  SmallVector<llvm::Type *, 8> FieldTypes;
   for (Handle Field : Fields) {
     llvm::Type *Type = P->Store.type(Field);
     if (!Type) {
@@ -94,14 +94,14 @@ Handle Builder::structType(llvm::ArrayRef<Handle> Fields, bool Packed,
   return P->Store.addType(Type);
 }
 
-Handle Builder::functionType(Handle Result, llvm::ArrayRef<Handle> Params,
+Handle Builder::functionType(Handle Result, ArrayRef<Handle> Params,
                              bool VarArg) {
   llvm::Type *ReturnType = P->Store.type(Result);
   if (!ReturnType) {
     P->setError("invalid function result type handle");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Type *, 8> ParameterTypes;
+  SmallVector<llvm::Type *, 8> ParameterTypes;
   for (Handle Parameter : Params) {
     llvm::Type *Type = P->Store.type(Parameter);
     if (!Type) {
@@ -142,10 +142,9 @@ Handle Builder::byteType(unsigned Bits) {
   return P->Store.addType(llvm::Type::getByteNTy(Module->getContext(), Bits));
 }
 
-Handle Builder::targetExtType(llvm::StringRef Name,
-                              llvm::ArrayRef<Handle> Params,
-                              llvm::ArrayRef<uint32_t> Integers) {
-  llvm::SmallVector<llvm::Type *, 4> ParameterTypes;
+Handle Builder::targetExtType(StringRef Name, ArrayRef<Handle> Params,
+                              ArrayRef<uint32_t> Integers) {
+  SmallVector<llvm::Type *, 4> ParameterTypes;
   for (Handle Parameter : Params) {
     llvm::Type *Type = P->Store.type(Parameter);
     if (!Type) {
@@ -154,10 +153,10 @@ Handle Builder::targetExtType(llvm::StringRef Name,
     }
     ParameterTypes.push_back(Type);
   }
-  auto TargetExt = llvm::TargetExtType::getOrError(Module->getContext(), Name,
-                                                   ParameterTypes, Integers);
+  auto TargetExt = TargetExtType::getOrError(Module->getContext(), Name,
+                                             ParameterTypes, Integers);
   if (!TargetExt) {
-    P->setError(llvm::toString(TargetExt.takeError()));
+    P->setError(toString(TargetExt.takeError()));
     return InvalidHandle;
   }
   return P->Store.addType(*TargetExt);
@@ -224,82 +223,70 @@ uint32_t Builder::typeAlign(Handle TypeHandle) const {
 }
 
 unsigned Builder::structFieldCount(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
   return Type ? Type->getNumElements() : 0;
 }
 
 Handle Builder::structField(Handle TypeHandle, unsigned Index) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
   if (!Type || Index >= Type->getNumElements())
     return InvalidHandle;
   return P->Store.addType(Type->getElementType(Index));
 }
 
 uint64_t Builder::arrayLength(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::ArrayType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::ArrayType>(P->Store.type(TypeHandle));
   return Type ? Type->getNumElements() : 0;
 }
 
 Handle Builder::arrayElement(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::ArrayType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::ArrayType>(P->Store.type(TypeHandle));
   if (!Type)
     return InvalidHandle;
   return P->Store.addType(Type->getElementType());
 }
 
 Handle Builder::functionReturn(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
   if (!Type)
     return InvalidHandle;
   return P->Store.addType(Type->getReturnType());
 }
 
 unsigned Builder::functionParameterCount(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
   return Type ? Type->getNumParams() : 0;
 }
 
 Handle Builder::functionParameter(Handle TypeHandle, unsigned Index) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
   if (!Type || Index >= Type->getNumParams())
     return InvalidHandle;
   return P->Store.addType(Type->getParamType(Index));
 }
 
 bool Builder::isFunctionVarArg(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::FunctionType>(P->Store.type(TypeHandle));
   return Type && Type->isVarArg();
 }
 
-llvm::StringRef Builder::typeName(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
-  return Type && Type->hasName() ? Type->getName() : llvm::StringRef();
+StringRef Builder::typeName(Handle TypeHandle) const {
+  auto *Type = dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
+  return Type && Type->hasName() ? Type->getName() : StringRef();
 }
 
 bool Builder::structIsPacked(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
   return Type && Type->isPacked();
 }
 
 bool Builder::structIsOpaque(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::StructType>(P->Store.type(TypeHandle));
   return Type && Type->isOpaque();
 }
 
 bool Builder::vectorIsScalable(Handle TypeHandle) const {
-  auto *Type =
-      llvm::dyn_cast_or_null<llvm::VectorType>(P->Store.type(TypeHandle));
+  auto *Type = dyn_cast_or_null<llvm::VectorType>(P->Store.type(TypeHandle));
   return Type && Type->getElementCount().isScalable();
 }
 

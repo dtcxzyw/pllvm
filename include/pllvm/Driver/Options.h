@@ -13,6 +13,8 @@
 #include <limits>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Parsed command-line options. The parser is generated from Options.td by
@@ -85,42 +87,42 @@ struct Options {
   std::string OptimizationRecordFile;
   std::string OptimizationRecordPasses;
   std::string OptimizationRecordFormat;
-  llvm::SmallVector<std::string, 0> RpassRemarks;
-  llvm::SmallVector<std::string, 0> RpassMissedRemarks;
-  llvm::SmallVector<std::string, 0> RpassAnalysisRemarks;
-  llvm::SmallVector<std::string, 0> RemarkGroups;
+  SmallVector<std::string, 0> RpassRemarks;
+  SmallVector<std::string, 0> RpassMissedRemarks;
+  SmallVector<std::string, 0> RpassAnalysisRemarks;
+  SmallVector<std::string, 0> RemarkGroups;
   std::string UbiArgv0;
   std::string UbiEntry = "main";
   std::string Iface;
   std::string Pgo;
   std::string CStandard;
-  llvm::SmallVector<std::string, 0> LinkLibraries;
-  llvm::SmallVector<std::string, 0> LinkObjects;
-  llvm::SmallVector<std::string, 0> LinkSearchPaths;
-  llvm::SmallVector<std::string, 0> LinkArgs;
-  llvm::SmallVector<std::string, 0> RPaths;
+  SmallVector<std::string, 0> LinkLibraries;
+  SmallVector<std::string, 0> LinkObjects;
+  SmallVector<std::string, 0> LinkSearchPaths;
+  SmallVector<std::string, 0> LinkArgs;
+  SmallVector<std::string, 0> RPaths;
   std::string EmitHeaderPath;
   std::string EmitHeaderDir;
   std::string EmitInterfacePath;
   std::string EmitIROnErrorPath;
   std::string CacheDir;
-  llvm::SmallVector<std::string, 0> Inputs;
-  llvm::SmallVector<std::string, 0> SearchPaths;
-  llvm::SmallVector<std::string, 0> SystemSearchPaths;
-  llvm::SmallVector<std::string, 0> CFG;
-  llvm::SmallVector<std::string, 0> Sanitizers;
-  llvm::SmallVector<std::string, 0> Packages;
-  llvm::SmallVector<std::string, 0> ModuleRoots;
-  llvm::SmallVector<std::string, 0> CDefines;
-  llvm::SmallVector<std::string, 0> CIncludePaths;
-  llvm::SmallVector<std::string, 0> PathRemaps;
-  llvm::SmallVector<std::string, 0> RunArgs;
+  SmallVector<std::string, 0> Inputs;
+  SmallVector<std::string, 0> SearchPaths;
+  SmallVector<std::string, 0> SystemSearchPaths;
+  SmallVector<std::string, 0> CFG;
+  SmallVector<std::string, 0> Sanitizers;
+  SmallVector<std::string, 0> Packages;
+  SmallVector<std::string, 0> ModuleRoots;
+  SmallVector<std::string, 0> CDefines;
+  SmallVector<std::string, 0> CIncludePaths;
+  SmallVector<std::string, 0> PathRemaps;
+  SmallVector<std::string, 0> RunArgs;
 
-  static llvm::Expected<Options> parse(llvm::ArrayRef<const char *> Args);
+  static Expected<Options> parse(ArrayRef<const char *> Args);
 };
 
 /// Prints the generated help text for the option table.
-void printOptionsHelp(llvm::raw_ostream &Os, bool ShowHidden);
+void printOptionsHelp(raw_ostream &Os, bool ShowHidden);
 
 } // namespace pllvm
 

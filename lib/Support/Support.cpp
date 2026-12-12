@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pllvm/Support/Version.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
@@ -55,14 +57,14 @@ std::string_view channelName() {
 
 unsigned releaseLine() { return PLLVM_RELEASE_LINE; }
 
-const DialectFeature *findDialectFeature(llvm::StringRef Name) {
+const DialectFeature *findDialectFeature(StringRef Name) {
   for (const DialectFeature &Feature : DialectFeatures)
     if (Feature.Name == Name)
       return &Feature;
   return nullptr;
 }
 
-bool dialectFeatureAvailable(llvm::StringRef Name, unsigned LinkedMajor,
+bool dialectFeatureAvailable(StringRef Name, unsigned LinkedMajor,
                              Channel LinkedChannel) {
   const DialectFeature *Feature = findDialectFeature(Name);
   if (!Feature)

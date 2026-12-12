@@ -13,6 +13,8 @@
 
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm::lowering {
 
 llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
@@ -20,9 +22,9 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     return llvm::Constant::getNullValue(llvm::Type::getInt8Ty(Context));
   uint32_t Index = Id.getRawEncoding();
   if (Index >= Sem.Constants.size()) {
-    setPendingError(llvm::createStringError(
-        llvm::inconvertibleErrorCode(), "constant id " + llvm::Twine(Index) +
-                                            " is outside the constant table"));
+    setPendingError(createStringError(inconvertibleErrorCode(),
+                                      "constant id " + Twine(Index) +
+                                          " is outside the constant table"));
     return llvm::Constant::getNullValue(llvm::Type::getInt8Ty(Context));
   }
   if (Index < Constants.size() && Constants[Index])
@@ -32,43 +34,43 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
   const semir::Constant &Constant = Sem.Constants.get(Id);
   if (static_cast<uint8_t>(Constant.Kind) >
       static_cast<uint8_t>(semir::ConstantKind::List)) {
-    setPendingError(llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "malformed constant record: unknown constant kind"));
+    setPendingError(
+        createStringError(inconvertibleErrorCode(),
+                          "malformed constant record: unknown constant kind"));
     return llvm::Constant::getNullValue(llvm::Type::getInt8Ty(Context));
   }
   llvm::Type *Type = getType(Constant.Type);
   llvm::Constant *Result = nullptr;
   switch (Constant.Kind) {
   case semir::ConstantKind::Integer:
-    if (auto *ByteType = llvm::dyn_cast<llvm::ByteType>(Type))
-      Result = llvm::ConstantByte::get(ByteType, Sem.Constants.getInteger(Id));
+    if (auto *ByteType = dyn_cast<llvm::ByteType>(Type))
+      Result = ConstantByte::get(ByteType, Sem.Constants.getInteger(Id));
     else
-      Result = llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(Type),
-                                      Sem.Constants.getInteger(Id));
+      Result = ConstantInt::get(llvm::cast<llvm::IntegerType>(Type),
+                                Sem.Constants.getInteger(Id));
     break;
   case semir::ConstantKind::Float:
-    Result = llvm::ConstantFP::get(Context, Sem.Constants.getFloat(Id));
+    Result = ConstantFP::get(Context, Sem.Constants.getFloat(Id));
     break;
   case semir::ConstantKind::Null:
   case semir::ConstantKind::Zero: {
     // LLVM's parser rejects a zero or null constant for a target extension type
     // that does not have the zero-initialization property, but the verifier
     // does not, so reject it before emitting unassemblable IR.
-    if (auto *TargetExt = llvm::dyn_cast<llvm::TargetExtType>(Type)) {
+    if (auto *TargetExt = dyn_cast<TargetExtType>(Type)) {
       bool IsNull = Constant.Kind == semir::ConstantKind::Null;
-      if (IsNull || !TargetExt->hasProperty(llvm::TargetExtType::HasZeroInit)) {
+      if (IsNull || !TargetExt->hasProperty(TargetExtType::HasZeroInit)) {
         std::string Spelling;
-        llvm::raw_string_ostream Stream(Spelling);
+        raw_string_ostream Stream(Spelling);
         TargetExt->print(Stream);
         Stream.flush();
-        setPendingError(llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
+        setPendingError(createStringError(
+            inconvertibleErrorCode(),
             IsNull ? "null constant is not valid for target extension type '" +
                          Spelling + "'"
                    : "target extension type '" + Spelling +
                          "' does not support zero initialization"));
-        Result = llvm::PoisonValue::get(Type);
+        Result = PoisonValue::get(Type);
         break;
       }
     }
@@ -76,64 +78,64 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     break;
   }
   case semir::ConstantKind::Undef:
-    Result = llvm::UndefValue::get(Type);
+    Result = UndefValue::get(Type);
     break;
   case semir::ConstantKind::Poison:
-    Result = llvm::PoisonValue::get(Type);
+    Result = PoisonValue::get(Type);
     break;
   case semir::ConstantKind::TokenNone:
-    Result = llvm::ConstantTokenNone::get(Context);
+    Result = ConstantTokenNone::get(Context);
     break;
   case semir::ConstantKind::String: {
-    llvm::StringRef Text = Sem.Constants.getString(Id);
-    llvm::ArrayType *ArrayType = llvm::dyn_cast<llvm::ArrayType>(Type);
+    StringRef Text = Sem.Constants.getString(Id);
+    llvm::ArrayType *ArrayType = dyn_cast<llvm::ArrayType>(Type);
     if (ArrayType && ArrayType->getElementType()->isIntegerTy(8)) {
-      Result = llvm::ConstantDataArray::getString(
+      Result = ConstantDataArray::getString(
           Context, Text, ArrayType->getNumElements() != Text.size());
       if (Result->getType() != ArrayType) {
         llvm::Type *I8 = llvm::Type::getInt8Ty(Context);
-        llvm::Constant *Zero = llvm::ConstantInt::get(I8, 0);
-        llvm::SmallVector<llvm::Constant *, 16> Elements;
+        llvm::Constant *Zero = ConstantInt::get(I8, 0);
+        SmallVector<llvm::Constant *, 16> Elements;
         Elements.reserve(ArrayType->getNumElements());
         for (char C : Text)
           Elements.push_back(
-              llvm::ConstantInt::get(I8, static_cast<unsigned char>(C)));
+              ConstantInt::get(I8, static_cast<unsigned char>(C)));
         if (Elements.size() < ArrayType->getNumElements())
           Elements.append(ArrayType->getNumElements() - Elements.size(), Zero);
-        Result = llvm::ConstantArray::get(ArrayType, Elements);
+        Result = ConstantArray::get(ArrayType, Elements);
       }
     } else {
-      Result = llvm::ConstantDataArray::getString(Context, Text, false);
+      Result = ConstantDataArray::getString(Context, Text, false);
     }
     break;
   }
   case semir::ConstantKind::Array:
   case semir::ConstantKind::Vector: {
-    llvm::SmallVector<llvm::Constant *, 0> Elements;
+    SmallVector<llvm::Constant *, 0> Elements;
     for (semir::ConstantId Element : Sem.Constants.getElements(Id))
       Elements.push_back(getConstant(Element));
-    if (auto *ArrayType = llvm::dyn_cast<llvm::ArrayType>(Type))
-      Result = llvm::ConstantArray::get(ArrayType, Elements);
+    if (auto *ArrayType = dyn_cast<llvm::ArrayType>(Type))
+      Result = ConstantArray::get(ArrayType, Elements);
     else
-      Result = llvm::ConstantVector::get(Elements);
+      Result = ConstantVector::get(Elements);
     break;
   }
   case semir::ConstantKind::Splat: {
-    llvm::ArrayRef<semir::ConstantId> Elements = Sem.Constants.getElements(Id);
-    auto *VectorType = llvm::dyn_cast<llvm::VectorType>(Type);
+    ArrayRef<semir::ConstantId> Elements = Sem.Constants.getElements(Id);
+    auto *VectorType = dyn_cast<llvm::VectorType>(Type);
     if (Elements.size() == 1 && VectorType)
-      Result = llvm::ConstantVector::getSplat(VectorType->getElementCount(),
-                                              getConstant(Elements[0]));
+      Result = ConstantVector::getSplat(VectorType->getElementCount(),
+                                        getConstant(Elements[0]));
     if (!Result)
       Result = llvm::Constant::getNullValue(Type);
     break;
   }
   case semir::ConstantKind::Struct: {
-    llvm::SmallVector<llvm::Constant *, 0> Elements;
+    SmallVector<llvm::Constant *, 0> Elements;
     for (semir::ConstantId Element : Sem.Constants.getElements(Id))
       Elements.push_back(getConstant(Element));
     auto *StructType = llvm::cast<llvm::StructType>(Type);
-    Result = llvm::ConstantStruct::get(StructType, Elements);
+    Result = ConstantStruct::get(StructType, Elements);
     break;
   }
   case semir::ConstantKind::Global:
@@ -152,8 +154,8 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
   case semir::ConstantKind::InlineAsm:
     break;
   case semir::ConstantKind::BlockAddress: {
-    llvm::StringRef FunctionName = Sem.Names.get(semir::NameId(Constant.Data0));
-    llvm::StringRef BlockName = Sem.Names.get(semir::NameId(Constant.Data1));
+    StringRef FunctionName = Sem.Names.get(semir::NameId(Constant.Data0));
+    StringRef BlockName = Sem.Names.get(semir::NameId(Constant.Data1));
     for (size_t I = 0; I != Sem.Functions.size(); ++I) {
       const semir::Function &Function = Sem.Functions[I];
       if (Function.IsPlaceholder ||
@@ -162,7 +164,7 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
       for (semir::BlockId BlockId : Function.Blocks) {
         const semir::Block &Block = Sem.Blocks.get(BlockId);
         if (Sem.Names.get(Block.Name) == BlockName) {
-          Result = llvm::BlockAddress::get(
+          Result = BlockAddress::get(
               getFunction(semir::FunctionId(static_cast<uint32_t>(I))),
               getBlock(BlockId));
           break;
@@ -175,7 +177,7 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     break;
   }
   case semir::ConstantKind::Expr: {
-    llvm::SmallVector<llvm::Constant *, 0> Operands;
+    SmallVector<llvm::Constant *, 0> Operands;
     for (semir::ConstantId Operand : Sem.Constants.getElements(Id))
       Operands.push_back(getConstant(Operand));
     auto Opcode = static_cast<semir::Opcode>(Constant.Data0);
@@ -186,11 +188,11 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
       bool Nsw = (Constant.Data4 & 2) != 0;
       switch (Opcode) {
       case semir::Opcode::Add:
-        return llvm::ConstantExpr::getAdd(Operands[0], Operands[1], Nuw, Nsw);
+        return ConstantExpr::getAdd(Operands[0], Operands[1], Nuw, Nsw);
       case semir::Opcode::Sub:
-        return llvm::ConstantExpr::getSub(Operands[0], Operands[1], Nuw, Nsw);
+        return ConstantExpr::getSub(Operands[0], Operands[1], Nuw, Nsw);
       case semir::Opcode::Xor:
-        return llvm::ConstantExpr::getXor(Operands[0], Operands[1]);
+        return ConstantExpr::getXor(Operands[0], Operands[1]);
       default:
         (void)Arithmetic;
         return nullptr;
@@ -204,13 +206,12 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
       break;
     case semir::Opcode::InsertElement:
       if (Operands.size() == 3)
-        Result = llvm::ConstantExpr::getInsertElement(Operands[0], Operands[1],
-                                                      Operands[2]);
+        Result = ConstantExpr::getInsertElement(Operands[0], Operands[1],
+                                                Operands[2]);
       break;
     case semir::Opcode::ExtractElement:
       if (Operands.size() == 2)
-        Result =
-            llvm::ConstantExpr::getExtractElement(Operands[0], Operands[1]);
+        Result = ConstantExpr::getExtractElement(Operands[0], Operands[1]);
       break;
     case semir::Opcode::Trunc:
     case semir::Opcode::ZExt:
@@ -229,7 +230,7 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
       if (Operands.size() != 1)
         break;
       if (Opcode == semir::Opcode::PtrToAddr) {
-        Result = llvm::ConstantExpr::getPtrToAddr(Operands[0], Type);
+        Result = ConstantExpr::getPtrToAddr(Operands[0], Type);
         break;
       }
       llvm::Instruction::CastOps CastOp = llvm::Instruction::BitCast;
@@ -273,7 +274,7 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
       default:
         break;
       }
-      Result = llvm::ConstantExpr::getCast(CastOp, Operands[0], Type);
+      Result = ConstantExpr::getCast(CastOp, Operands[0], Type);
       break;
     }
     case semir::Opcode::GetElementPtr: {
@@ -290,39 +291,37 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
         RawFlags |= 4;
       if ((Constant.Data4 & 4) != 0)
         RawFlags |= 2;
-      llvm::GEPNoWrapFlags GepFlags =
-          RawFlags ? llvm::GEPNoWrapFlags::fromRaw(RawFlags)
-                   : llvm::GEPNoWrapFlags::none();
-      std::optional<llvm::ConstantRange> InRange;
+      GEPNoWrapFlags GepFlags =
+          RawFlags ? GEPNoWrapFlags::fromRaw(RawFlags) : GEPNoWrapFlags::none();
+      std::optional<ConstantRange> InRange;
       if (Constant.HasRange)
-        InRange.emplace(llvm::APInt(64, Constant.RangeStart),
-                        llvm::APInt(64, Constant.RangeEnd));
-      llvm::ArrayRef<llvm::Constant *> Indices(Operands);
+        InRange.emplace(APInt(64, Constant.RangeStart),
+                        APInt(64, Constant.RangeEnd));
+      ArrayRef<llvm::Constant *> Indices(Operands);
       Indices = Indices.drop_front();
 #if LLVM_VERSION_MAJOR >= 24
-      Result = llvm::ConstantExpr::getGetElementPtr(Out->getDataLayout(),
-                                                    SourceType, Operands[0],
-                                                    Indices, GepFlags, InRange);
+      Result = ConstantExpr::getGetElementPtr(Out->getDataLayout(), SourceType,
+                                              Operands[0], Indices, GepFlags,
+                                              InRange);
 #else
-      Result = llvm::ConstantExpr::getGetElementPtr(SourceType, Operands[0],
-                                                    Indices, GepFlags, InRange);
+      Result = ConstantExpr::getGetElementPtr(SourceType, Operands[0], Indices,
+                                              GepFlags, InRange);
 #endif
       break;
     }
     case semir::Opcode::ShuffleVector: {
       if (Operands.size() != 3)
         break;
-      auto *MaskType =
-          llvm::dyn_cast<llvm::FixedVectorType>(Operands[2]->getType());
+      auto *MaskType = dyn_cast<FixedVectorType>(Operands[2]->getType());
       if (!MaskType)
         break;
-      llvm::SmallVector<int, 8> MaskValues;
+      SmallVector<int, 8> MaskValues;
       bool ValidMask = true;
       for (unsigned I = 0; I != MaskType->getNumElements(); ++I) {
         llvm::Constant *Element = Operands[2]->getAggregateElement(I);
-        if (auto *Index = llvm::dyn_cast_or_null<llvm::ConstantInt>(Element))
+        if (auto *Index = dyn_cast_or_null<ConstantInt>(Element))
           MaskValues.push_back(static_cast<int>(Index->getSExtValue()));
-        else if (llvm::isa_and_nonnull<llvm::UndefValue>(Element))
+        else if (isa_and_nonnull<UndefValue>(Element))
           MaskValues.push_back(-1);
         else {
           ValidMask = false;
@@ -330,31 +329,31 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
         }
       }
       if (ValidMask)
-        Result = llvm::ConstantExpr::getShuffleVector(Operands[0], Operands[1],
-                                                      MaskValues);
+        Result = ConstantExpr::getShuffleVector(Operands[0], Operands[1],
+                                                MaskValues);
       break;
     }
     case semir::Opcode::DsoLocalEquivalent:
       if (Operands.size() == 1)
-        if (auto *GlobalValue = llvm::dyn_cast<llvm::GlobalValue>(Operands[0]))
-          Result = llvm::DSOLocalEquivalent::get(GlobalValue);
+        if (auto *GlobalValue = dyn_cast<llvm::GlobalValue>(Operands[0]))
+          Result = DSOLocalEquivalent::get(GlobalValue);
       break;
     case semir::Opcode::NoCFI:
       if (Operands.size() == 1)
-        if (auto *GlobalValue = llvm::dyn_cast<llvm::GlobalValue>(Operands[0]))
-          Result = llvm::NoCFIValue::get(GlobalValue);
+        if (auto *GlobalValue = dyn_cast<llvm::GlobalValue>(Operands[0]))
+          Result = NoCFIValue::get(GlobalValue);
       break;
     case semir::Opcode::PtrAuth:
       if (Operands.size() >= 3)
-        Result = llvm::ConstantPtrAuth::get(
-            Operands[0], llvm::cast<llvm::ConstantInt>(Operands[1]),
-            llvm::cast<llvm::ConstantInt>(Operands[2]),
-            Operands.size() > 3 ? Operands[3]
-                                : llvm::ConstantPointerNull::get(
-                                      llvm::PointerType::get(Context, 0)),
-            Operands.size() > 4 ? Operands[4]
-                                : llvm::ConstantPointerNull::get(
-                                      llvm::PointerType::get(Context, 0)));
+        Result = ConstantPtrAuth::get(
+            Operands[0], llvm::cast<ConstantInt>(Operands[1]),
+            llvm::cast<ConstantInt>(Operands[2]),
+            Operands.size() > 3
+                ? Operands[3]
+                : ConstantPointerNull::get(llvm::PointerType::get(Context, 0)),
+            Operands.size() > 4
+                ? Operands[4]
+                : ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
       break;
     default:
       break;

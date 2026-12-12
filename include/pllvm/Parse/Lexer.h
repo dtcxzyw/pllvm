@@ -7,6 +7,8 @@
 #include "pllvm/Syntax/TokenizedBuffer.h"
 #include "llvm/ADT/StringRef.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Hand-written lexer for LLVM IR lexical forms plus pllvm meta notation.
@@ -43,9 +45,9 @@ private:
   SourceManager &SourceManagerRef;
   FileID File;
   DiagnosticEngine &Diagnostics;
-  llvm::StringRef Buffer;
+  StringRef Buffer;
   size_t Position = 0;
-  llvm::SmallVector<Token, 0> Tokens;
+  SmallVector<Token, 0> Tokens;
 };
 
 } // namespace pllvm

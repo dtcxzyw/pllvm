@@ -3,6 +3,8 @@
 
 #include "InstructionParserInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void InstructionParser::parse(NodeId Node, semir::BlockId Block) {

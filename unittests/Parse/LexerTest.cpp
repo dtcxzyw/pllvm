@@ -5,6 +5,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -15,7 +17,7 @@ struct LexResult {
   FileID File;
   TokenizedBuffer Tokens;
 
-  explicit LexResult(llvm::StringRef Text)
+  explicit LexResult(StringRef Text)
       : Diagnostics(Source), File(Source.addBuffer("test.pll", Text)),
         Tokens(Lexer::tokenize(Source, File, Diagnostics)) {}
 };

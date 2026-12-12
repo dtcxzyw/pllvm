@@ -14,6 +14,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// One parsed instruction. The opcode grammar fills this record; Sema lowers it
@@ -21,7 +23,7 @@ namespace pllvm {
 /// SemIR storage and can be inspected independently.
 struct InstructionBundle {
   semir::NameId Tag;
-  llvm::SmallVector<semir::ValueId, 2> Inputs;
+  SmallVector<semir::ValueId, 2> Inputs;
 };
 
 struct InstructionEmission {
@@ -34,22 +36,21 @@ struct InstructionEmission {
   TokenIndex Location;
   TokenIndex OpcodeToken;
   std::string ResultName;
-  llvm::SmallVector<semir::ValueId, 4> Operands;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> OperandRanges;
+  SmallVector<semir::ValueId, 4> Operands;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> OperandRanges;
   std::pair<TokenIndex, TokenIndex> TypeRange;
-  llvm::SmallVector<semir::MetadataAttachment, 1> Metadata;
-  llvm::SmallVector<InstructionBundle, 1> Bundles;
-  llvm::SmallVector<semir::AttributeId, 4> Attributes;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> AttributeRanges;
-  llvm::SmallVector<semir::AttributeId, 4> ReturnAttributes;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> ReturnAttributeRanges;
-  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 4>, 2>
-      ArgumentAttributes;
-  llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>, 2>
+  SmallVector<semir::MetadataAttachment, 1> Metadata;
+  SmallVector<InstructionBundle, 1> Bundles;
+  SmallVector<semir::AttributeId, 4> Attributes;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> AttributeRanges;
+  SmallVector<semir::AttributeId, 4> ReturnAttributes;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> ReturnAttributeRanges;
+  SmallVector<SmallVector<semir::AttributeId, 4>, 2> ArgumentAttributes;
+  SmallVector<SmallVector<std::pair<TokenIndex, TokenIndex>, 4>, 2>
       ArgumentAttributeRanges;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 1> MetadataRanges;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 1> BundleRanges;
-  llvm::SmallVector<uint32_t, 4> Indices;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 1> MetadataRanges;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 1> BundleRanges;
+  SmallVector<uint32_t, 4> Indices;
   uint16_t Flags = 0;
   uint16_t FastMathFlags = 0;
   uint16_t Predicate = 0;
@@ -81,34 +82,33 @@ public:
                                                        TokenIndex Begin,
                                                        TokenIndex End,
                                                        TokenIndex &Next) = 0;
-  virtual void parseAttributeRange(
-      TokenIndex Begin, TokenIndex End,
-      llvm::SmallVectorImpl<semir::AttributeId> &Attributes) = 0;
+  virtual void
+  parseAttributeRange(TokenIndex Begin, TokenIndex End,
+                      SmallVectorImpl<semir::AttributeId> &Attributes) = 0;
   virtual void reportError(DiagnosticID Id, TokenIndex Location,
-                           llvm::ArrayRef<std::string> Args) = 0;
+                           ArrayRef<std::string> Args) = 0;
 
-  virtual semir::ValueId lookupValue(llvm::StringRef Name, TokenIndex Location,
+  virtual semir::ValueId lookupValue(StringRef Name, TokenIndex Location,
                                      semir::TypeId Expected) = 0;
-  virtual semir::FunctionId findFunction(llvm::StringRef Name) = 0;
+  virtual semir::FunctionId findFunction(StringRef Name) = 0;
   virtual semir::FunctionId
-  findOrCreateDeferredFunction(llvm::StringRef Name, semir::TypeId ReturnType,
+  findOrCreateDeferredFunction(StringRef Name, semir::TypeId ReturnType,
                                TokenIndex Location) = 0;
-  virtual bool hasTemplate(llvm::StringRef Name) = 0;
-  virtual bool templateParamIsType(llvm::StringRef Name, size_t Index) = 0;
-  virtual semir::TypeId templateParamType(llvm::StringRef Name,
-                                          size_t Index) = 0;
-  virtual semir::FunctionId instantiateTemplate(
-      llvm::StringRef Name, llvm::ArrayRef<semir::TypeId> TypeArgs,
-      llvm::ArrayRef<semir::ConstantId> ValueArgs, TokenIndex Location) = 0;
+  virtual bool hasTemplate(StringRef Name) = 0;
+  virtual bool templateParamIsType(StringRef Name, size_t Index) = 0;
+  virtual semir::TypeId templateParamType(StringRef Name, size_t Index) = 0;
+  virtual semir::FunctionId
+  instantiateTemplate(StringRef Name, ArrayRef<semir::TypeId> TypeArgs,
+                      ArrayRef<semir::ConstantId> ValueArgs,
+                      TokenIndex Location) = 0;
   virtual bool validateInlineAsm(semir::TypeId FunctionType,
-                                 llvm::StringRef Constraints,
+                                 StringRef Constraints,
                                  TokenIndex Location) = 0;
-  virtual void validateIntrinsicTarget(llvm::StringRef Name,
-                                       llvm::StringRef TargetCpu,
-                                       llvm::StringRef TargetFeatures,
+  virtual void validateIntrinsicTarget(StringRef Name, StringRef TargetCpu,
+                                       StringRef TargetFeatures,
                                        TokenIndex Location) = 0;
-  virtual llvm::StringRef functionTargetCPU() = 0;
-  virtual llvm::StringRef functionTargetFeatures() = 0;
+  virtual StringRef functionTargetCPU() = 0;
+  virtual StringRef functionTargetFeatures() = 0;
   virtual semir::ValueId emitInstruction(const InstructionEmission &) = 0;
 };
 
@@ -119,8 +119,8 @@ struct InstructionParserContext {
   ParseTree &Tree;
   SourceManager &SourceManagerRef;
   InstructionParserHost &Host;
-  llvm::StringMap<semir::ValueId> &NamedValues;
-  llvm::StringMap<semir::MetadataId> &MetadataDefs;
+  StringMap<semir::ValueId> &NamedValues;
+  StringMap<semir::MetadataId> &MetadataDefs;
   bool FileFastMathSeen = false;
   uint16_t FileFastMathFlags = 0;
 };

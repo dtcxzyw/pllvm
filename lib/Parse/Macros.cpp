@@ -12,6 +12,8 @@
 #include <atomic>
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 namespace {
@@ -21,15 +23,15 @@ std::atomic<uint64_t> MacroExecutionCount{0};
 } // namespace
 
 std::string Expander::remapMacroError(const MacroDefinition &Macro,
-                                      llvm::StringRef Message) const {
+                                      StringRef Message) const {
   if (Macro.OriginFile.empty())
     return Message.str();
   size_t Marker = Message.find(" at line ");
-  if (Marker == llvm::StringRef::npos)
+  if (Marker == StringRef::npos)
     return Message.str();
-  llvm::StringRef Suffix = Message.drop_front(Marker + 9);
+  StringRef Suffix = Message.drop_front(Marker + 9);
   size_t Colon = Suffix.find(':');
-  if (Colon == llvm::StringRef::npos)
+  if (Colon == StringRef::npos)
     return Message.str();
   uint64_t Line = 0;
   if (Suffix.take_front(Colon).getAsInteger(10, Line))
@@ -38,18 +40,18 @@ std::string Expander::remapMacroError(const MacroDefinition &Macro,
       Macro.OriginLine +
       (Line >= Macro.DefinitionLine ? Line - Macro.DefinitionLine : 0);
   return (Message.take_front(Marker) + " at " + Macro.OriginFile + ":" +
-          llvm::Twine(Mapped) + Suffix.drop_front(Colon))
+          Twine(Mapped) + Suffix.drop_front(Colon))
       .str();
 }
 
 // Compiler-generated locals use the reserved __pllvm_ namespace and are
 // written out by --emit-llvm-text, so the expander must accept them when that
 // output is compiled again. Only the generated macro pattern is exempt.
-static bool isGeneratedMacroName(llvm::StringRef Name) {
+static bool isGeneratedMacroName(StringRef Name) {
   if (!Name.consume_front("%__pllvm_macro_"))
     return false;
   size_t Digits = 0;
-  while (Digits != Name.size() && llvm::isDigit(Name[Digits]))
+  while (Digits != Name.size() && isDigit(Name[Digits]))
     ++Digits;
   return Digits != 0 && Digits != Name.size() && Name[Digits] == '_';
 }
@@ -62,23 +64,21 @@ ExpandedTokens Expander::run() {
       continue;
     if (!at(I, TokenKind::LocalName))
       continue;
-    llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
+    StringRef Name = Tokens.getSpelling(TokenIndex(I));
     if (Name.starts_with("%__pllvm_") && !detail::isGeneratedMacroName(Name))
       Diagnostics.report(DiagnosticID::err_reserved_symbol,
                          Tokens.getLocation(TokenIndex(I)), {Name.str()});
   }
-  llvm::SmallVector<Token, 0> Output;
+  SmallVector<Token, 0> Output;
   Output.reserve(Tokens.size());
-  llvm::DenseMap<uint32_t, std::string> Synthetic;
-  llvm::DenseMap<uint32_t, uint32_t> Lines;
+  DenseMap<uint32_t, std::string> Synthetic;
+  DenseMap<uint32_t, uint32_t> Lines;
   Lines.reserve(static_cast<unsigned>(Tokens.size()));
-  llvm::DenseMap<uint32_t, SourceLocation> Locations;
-  llvm::SmallVector<MacroInsertion, 0> Insertions;
-  llvm::SmallVector<uint32_t, 0> OldToNew(Tokens.size(),
-                                          TokenIndex::InvalidIndex);
-  llvm::SmallVector<uint32_t, 0> OldToNewEnd(Tokens.size(),
-                                             TokenIndex::InvalidIndex);
-  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 0> EmptyExpansions;
+  DenseMap<uint32_t, SourceLocation> Locations;
+  SmallVector<MacroInsertion, 0> Insertions;
+  SmallVector<uint32_t, 0> OldToNew(Tokens.size(), TokenIndex::InvalidIndex);
+  SmallVector<uint32_t, 0> OldToNewEnd(Tokens.size(), TokenIndex::InvalidIndex);
+  SmallVector<std::pair<uint32_t, uint32_t>, 0> EmptyExpansions;
   TokenLineResolver LineSource(Tokens);
   unsigned ExpansionLineBase = 0;
   for (uint32_t I = 0; I < Tokens.size(); ++I) {
@@ -93,11 +93,11 @@ ExpandedTokens Expander::run() {
       continue;
     if (at(I, TokenKind::GlobalName) && I + 1 < Tokens.size() &&
         at(I + 1, TokenKind::Exclaim)) {
-      llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I)).drop_front();
+      StringRef Name = Tokens.getSpelling(TokenIndex(I)).drop_front();
       auto Macro = Macros.find(Name);
       if (Macro != Macros.end()) {
         uint32_t End = I;
-        llvm::SmallVector<Argument, 0> Arguments;
+        SmallVector<Argument, 0> Arguments;
         if (!parseInvocation(I, End, Macro->second.Parameters, Arguments)) {
           Diagnostics.report(DiagnosticID::err_macro_invalid,
                              Tokens.getLocation(TokenIndex(I)),
@@ -105,13 +105,12 @@ ExpandedTokens Expander::run() {
           continue;
         }
         if (Arguments.size() != Macro->second.Parameters.size()) {
-          Diagnostics.report(
-              DiagnosticID::err_macro_invalid,
-              Tokens.getLocation(TokenIndex(I)),
-              {("macro '" + Name + "' expects " +
-                llvm::Twine(Macro->second.Parameters.size()) +
-                " arguments, got " + llvm::Twine(Arguments.size()))
-                   .str()});
+          Diagnostics.report(DiagnosticID::err_macro_invalid,
+                             Tokens.getLocation(TokenIndex(I)),
+                             {("macro '" + Name + "' expects " +
+                               Twine(Macro->second.Parameters.size()) +
+                               " arguments, got " + Twine(Arguments.size()))
+                                  .str()});
           I = End;
           continue;
         }
@@ -130,7 +129,7 @@ ExpandedTokens Expander::run() {
           I = End;
           continue;
         }
-        llvm::SmallVector<Value, 4> Values;
+        SmallVector<Value, 4> Values;
         for (size_t P = 0; P != Arguments.size(); ++P)
           Values.push_back(argumentValue(
               Arguments[P], Macro->second.Parameters[P], TokenIndex(I)));
@@ -150,8 +149,8 @@ ExpandedTokens Expander::run() {
         MacroExecutionCount.fetch_add(1);
         auto Result = Engine.execute(Function, Values);
         if (!Result) {
-          std::string ErrorMessage = remapMacroError(
-              Macro->second, llvm::toString(Result.takeError()));
+          std::string ErrorMessage =
+              remapMacroError(Macro->second, toString(Result.takeError()));
           DiagnosticBuilder Builder = Diagnostics.report(
               DiagnosticID::err_macro_invalid,
               Tokens.getLocation(TokenIndex(I)), {ErrorMessage});
@@ -260,23 +259,23 @@ ExpandedTokens Expander::run() {
       std::move(Insertions)};
 }
 
-llvm::Expected<Value> ExpansionRuntime::findConstant(llvm::StringRef Name) {
+Expected<Value> ExpansionRuntime::findConstant(StringRef Name) {
   return ExpanderRef.findConstant(Name);
 }
 
-llvm::Expected<Value> ExpansionRuntime::call(llvm::StringRef Callee,
-                                             llvm::ArrayRef<Value> Arguments,
-                                             TokenIndex Location) {
+Expected<Value> ExpansionRuntime::call(StringRef Callee,
+                                       ArrayRef<Value> Arguments,
+                                       TokenIndex Location) {
   return ExpanderRef.callFunction(Callee, Arguments, Location);
 }
 
-llvm::Expected<Value> ExpansionRuntime::resolveType(llvm::StringRef Spelling,
-                                                    TokenIndex Location) {
+Expected<Value> ExpansionRuntime::resolveType(StringRef Spelling,
+                                              TokenIndex Location) {
   (void)Location;
   return ExpanderRef.resolveType(Spelling);
 }
 
-llvm::StringRef ExpansionRuntime::dataLayout() const {
+StringRef ExpansionRuntime::dataLayout() const {
   return ExpanderRef.dataLayout();
 }
 
@@ -289,8 +288,8 @@ void resetMacroJITCallCount() { detail::MacroExecutionCount.store(0); }
 
 ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
                                     DiagnosticEngine &Diagnostics,
-                                    llvm::ArrayRef<MacroOrigin> Origins,
-                                    llvm::StringRef DataLayout) {
+                                    ArrayRef<MacroOrigin> Origins,
+                                    StringRef DataLayout) {
   // Expansion only runs when a macro definition or invocation is present.
   // Returning the moved-in buffer avoids copying every token and building
   // spelling and line maps for the common case.
@@ -298,7 +297,7 @@ ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
   for (uint32_t I = 0; I + 1 < Tokens.size(); ++I) {
     const Token &Current = Tokens.getToken(TokenIndex(I));
     if (Current.Kind == TokenKind::Identifier) {
-      llvm::StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
+      StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
       if (Spelling == "macro") {
         HasMacroWork = true;
         break;
@@ -316,7 +315,7 @@ ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
       break;
     }
     if (Current.Kind == TokenKind::LocalName) {
-      llvm::StringRef Name = Tokens.getSpelling(TokenIndex(I));
+      StringRef Name = Tokens.getSpelling(TokenIndex(I));
       if (Name.starts_with("%__pllvm_") &&
           !detail::isGeneratedMacroName(Name)) {
         // The expander owns the reserved-name diagnostic, so take the slow
@@ -335,11 +334,11 @@ ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
   if (TokenLimit > 16000000)
     TokenLimit = 16000000;
 
-  llvm::StringMap<detail::MacroDefinition> Macros;
-  llvm::StringMap<detail::MetaDefinition> MetaFunctions;
+  StringMap<detail::MacroDefinition> Macros;
+  StringMap<detail::MetaDefinition> MetaFunctions;
   const TokenizedBuffer *Current = &Tokens;
   std::optional<ExpandedTokens> Last;
-  llvm::SmallVector<MacroInsertion, 0> Inherited;
+  SmallVector<MacroInsertion, 0> Inherited;
   for (unsigned Pass = 0; Pass != 256; ++Pass) {
     if (Current->size() > TokenLimit) {
       Diagnostics.report(DiagnosticID::err_macro_expansion_too_large,

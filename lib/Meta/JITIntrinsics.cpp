@@ -6,16 +6,18 @@
 #include <string>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 BuilderEmitter::BuilderEmitter(Runtime &Runtime, builder::Builder &Builder,
                                builder::Handle I64Type, builder::Handle PtrType,
                                builder::Handle I8Type, builder::Handle I1Type,
-                               llvm::StringRef FunctionName)
+                               StringRef FunctionName)
     : RuntimeRef(Runtime), Builder(Builder), I64(I64Type), Ptr(PtrType),
       I8(I8Type), I1(I1Type), FunctionName(FunctionName) {}
 
-builder::Handle BuilderEmitter::makeString(llvm::StringRef Text) {
+builder::Handle BuilderEmitter::makeString(StringRef Text) {
   auto Existing = StringGlobals.find(Text);
   if (Existing != StringGlobals.end())
     return Existing->second;
@@ -39,9 +41,9 @@ builder::Handle BuilderEmitter::boxConstant(Value MetaValue) {
   return Builder.constantInteger(I64, boxValue(std::move(MetaValue)));
 }
 
-builder::Handle
-BuilderEmitter::declareHost(llvm::StringRef Name, builder::Handle Result,
-                            llvm::ArrayRef<builder::Handle> Params) {
+builder::Handle BuilderEmitter::declareHost(StringRef Name,
+                                            builder::Handle Result,
+                                            ArrayRef<builder::Handle> Params) {
   auto Existing = Declarations.find(Name);
   if (Existing != Declarations.end())
     return Existing->second;
@@ -55,11 +57,11 @@ BuilderEmitter::declareHost(llvm::StringRef Name, builder::Handle Result,
   return Function;
 }
 
-builder::Handle
-BuilderEmitter::emitHostCall(builder::Handle Block, llvm::StringRef Name,
-                             builder::Handle Result,
-                             llvm::ArrayRef<builder::Handle> Params,
-                             llvm::ArrayRef<builder::Handle> Args) {
+builder::Handle BuilderEmitter::emitHostCall(builder::Handle Block,
+                                             StringRef Name,
+                                             builder::Handle Result,
+                                             ArrayRef<builder::Handle> Params,
+                                             ArrayRef<builder::Handle> Args) {
   builder::Handle Function = declareHost(Name, Result, Params);
   if (Function == builder::InvalidHandle)
     return builder::InvalidHandle;
@@ -119,14 +121,12 @@ builder::Handle BuilderEmitter::emitFence(builder::Handle Block,
 
 builder::Handle BuilderEmitter::emitHasError(builder::Handle Block) {
   return emitHostCall(Block, "pllvm_meta_jit_has_error", I1,
-                      llvm::ArrayRef<builder::Handle>(),
-                      llvm::ArrayRef<builder::Handle>());
+                      ArrayRef<builder::Handle>(), ArrayRef<builder::Handle>());
 }
 
 builder::Handle BuilderEmitter::emitLandingPad(builder::Handle Block) {
   return emitHostCall(Block, "pllvm_meta_jit_landing_pad", I64,
-                      llvm::ArrayRef<builder::Handle>(),
-                      llvm::ArrayRef<builder::Handle>());
+                      ArrayRef<builder::Handle>(), ArrayRef<builder::Handle>());
 }
 
 builder::Handle BuilderEmitter::emitResume(builder::Handle Block,
@@ -225,9 +225,8 @@ builder::Handle BuilderEmitter::emitCast(builder::Handle Block, unsigned Opcode,
       {Op, Value, KindValue, BitsValue, SourceFloatValue, TargetFloatValue});
 }
 
-builder::Handle
-BuilderEmitter::emitList(builder::Handle Block,
-                         llvm::ArrayRef<builder::Handle> Elements) {
+builder::Handle BuilderEmitter::emitList(builder::Handle Block,
+                                         ArrayRef<builder::Handle> Elements) {
   builder::Handle Count = Builder.constantInteger(I64, Elements.size());
   builder::Handle Array = builder::InvalidHandle;
   if (Elements.empty()) {
@@ -271,8 +270,8 @@ builder::Handle BuilderEmitter::emitShuffle(builder::Handle Block,
 
 builder::Handle BuilderEmitter::emitGep(builder::Handle Block,
                                         builder::Handle Base,
-                                        llvm::ArrayRef<builder::Handle> Indices,
-                                        llvm::ArrayRef<uint64_t> Scales,
+                                        ArrayRef<builder::Handle> Indices,
+                                        ArrayRef<uint64_t> Scales,
                                         uint64_t ConstantOffset) {
   builder::Handle IndicesArray = builder::InvalidHandle;
   builder::Handle ScalesArray = builder::InvalidHandle;
@@ -309,16 +308,16 @@ builder::Handle BuilderEmitter::zeroVector(uint64_t Count, bool IsFloat,
   Elements.reserve(Count);
   for (uint64_t I = 0; I != Count; ++I) {
     if (IsFloat)
-      Elements.push_back(Value::floating(llvm::APFloat(0.0)));
+      Elements.push_back(Value::floating(APFloat(0.0)));
     else
-      Elements.push_back(Value::integer(llvm::APInt(Bits ? Bits : 64, 0)));
+      Elements.push_back(Value::integer(APInt(Bits ? Bits : 64, 0)));
   }
   return boxConstant(Value::list(std::move(Elements)));
 }
 
 builder::Handle
-BuilderEmitter::emitRuntimeCall(builder::Handle Block, llvm::StringRef Callee,
-                                llvm::ArrayRef<builder::Handle> Arguments,
+BuilderEmitter::emitRuntimeCall(builder::Handle Block, StringRef Callee,
+                                ArrayRef<builder::Handle> Arguments,
                                 TokenIndex Location) {
   builder::Handle CalleeString = makeString(Callee);
   builder::Handle Length = Builder.constantInteger(I64, Callee.size());
@@ -343,8 +342,7 @@ BuilderEmitter::emitRuntimeCall(builder::Handle Block, llvm::StringRef Callee,
       {Runtime, CalleeString, Length, Array, Count, LocationValue});
 }
 
-builder::Handle BuilderEmitter::emitType(builder::Handle Block,
-                                         llvm::StringRef Text,
+builder::Handle BuilderEmitter::emitType(builder::Handle Block, StringRef Text,
                                          TokenIndex Location) {
   builder::Handle TextString = makeString(Text);
   builder::Handle Length = Builder.constantInteger(I64, Text.size());

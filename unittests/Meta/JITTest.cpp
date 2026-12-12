@@ -10,6 +10,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -49,7 +51,7 @@ TEST(JIT, BuildsAndRunsAFunction) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Result = State.JIT->callInt("add", {40, 2});
   if (!Result) {
-    ADD_FAILURE() << llvm::toString(Result.takeError());
+    ADD_FAILURE() << toString(Result.takeError());
     return;
   }
   EXPECT_EQ(*Result, 42);
@@ -60,8 +62,7 @@ TEST(JIT, BuilderAbiSymbolsAreCallable) {
   ASSERT_NE(State.JIT, nullptr);
   builder::Builder &Builder = *State.Builder;
   builder::Handle I64 = Builder.integerType(64);
-  builder::Handle Type =
-      Builder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+  builder::Handle Type = Builder.functionType(I64, ArrayRef<builder::Handle>());
   builder::Handle Declaration = Builder.function(Type, "pllvm.current_module");
   builder::Handle Function = Builder.function(Type, "has_module");
   builder::Handle Block = Builder.block(Function, "entry");
@@ -72,7 +73,7 @@ TEST(JIT, BuilderAbiSymbolsAreCallable) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Result = State.JIT->callInt("has_module", {});
   if (!Result) {
-    ADD_FAILURE() << llvm::toString(Result.takeError());
+    ADD_FAILURE() << toString(Result.takeError());
     return;
   }
   EXPECT_NE(*Result, 0);
@@ -85,7 +86,7 @@ TEST(JIT, VerifyModuleFailureReachesLastError) {
   builder::Builder InvalidBuilder(State.JIT->getContext(), "invalid-module");
   builder::Handle I64 = InvalidBuilder.integerType(64);
   builder::Handle InvalidType =
-      InvalidBuilder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+      InvalidBuilder.functionType(I64, ArrayRef<builder::Handle>());
   builder::Handle InvalidFunction =
       InvalidBuilder.function(InvalidType, "invalid");
   ASSERT_NE(InvalidFunction, builder::InvalidHandle);
@@ -97,7 +98,7 @@ TEST(JIT, VerifyModuleFailureReachesLastError) {
   builder::Handle BuilderI64 = Builder.integerType(64);
   builder::Handle Pointer = Builder.pointerType();
   builder::Handle VerifyType =
-      Builder.functionType(BuilderI64, llvm::ArrayRef<builder::Handle>());
+      Builder.functionType(BuilderI64, ArrayRef<builder::Handle>());
   builder::Handle Verify = Builder.function(VerifyType, "pllvm.verify_module");
   builder::Handle LastErrorType =
       Builder.functionType(BuilderI64, {Pointer, BuilderI64});
@@ -112,7 +113,7 @@ TEST(JIT, VerifyModuleFailureReachesLastError) {
   builder::Handle ErrorLength = Builder.call(Block, LastError, {Null, Zero});
   ASSERT_NE(ErrorLength, builder::InvalidHandle) << Builder.lastError().str();
   builder::Handle HasError =
-      Builder.icmp(llvm::CmpInst::ICMP_NE, Block, ErrorLength, Zero);
+      Builder.icmp(CmpInst::ICMP_NE, Block, ErrorLength, Zero);
   ASSERT_NE(HasError, builder::InvalidHandle) << Builder.lastError().str();
   builder::Handle One = Builder.constantInteger(BuilderI64, 1);
   builder::Handle ErrorFlag = Builder.select(Block, HasError, One, Zero);
@@ -128,7 +129,7 @@ TEST(JIT, VerifyModuleFailureReachesLastError) {
   auto Value = State.JIT->callInt("check", {});
   State.Builder->setCurrent();
   if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
+    ADD_FAILURE() << toString(Value.takeError());
     return;
   }
   EXPECT_EQ(*Value, 1);
@@ -156,7 +157,7 @@ TEST(JIT, ErrorIntrinsicAbortsAJITCall) {
   builder::Handle ErrorType = Builder.functionType(I64, {Pointer, I64});
   builder::Handle ErrorFunction = Builder.function(ErrorType, "pllvm_error", 0);
   builder::Handle FunctionType =
-      Builder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+      Builder.functionType(I64, ArrayRef<builder::Handle>());
   builder::Handle Function = Builder.function(FunctionType, "fail");
   builder::Handle Block = Builder.block(Function, "entry");
   builder::Handle Length = Builder.constantInteger(I64, 4);
@@ -169,7 +170,7 @@ TEST(JIT, ErrorIntrinsicAbortsAJITCall) {
   auto Result = State.JIT->callInt("fail", {});
   EXPECT_FALSE(static_cast<bool>(Result));
   if (!Result) {
-    std::string Text = llvm::toString(Result.takeError());
+    std::string Text = toString(Result.takeError());
     EXPECT_NE(Text.find("boom"), std::string::npos) << Text;
   }
 }
@@ -191,7 +192,7 @@ TEST(JIT, ReportsLongErrorsWithoutTruncation) {
   builder::Handle ErrorType = Builder.functionType(I64, {Pointer, I64});
   builder::Handle ErrorFunction = Builder.function(ErrorType, "pllvm_error", 0);
   builder::Handle FunctionType =
-      Builder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+      Builder.functionType(I64, ArrayRef<builder::Handle>());
   builder::Handle Function = Builder.function(FunctionType, "fail_long");
   builder::Handle Block = Builder.block(Function, "entry");
   builder::Handle Length = Builder.constantInteger(I64, Message.size());
@@ -203,7 +204,7 @@ TEST(JIT, ReportsLongErrorsWithoutTruncation) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Result = State.JIT->callInt("fail_long", {});
   ASSERT_FALSE(static_cast<bool>(Result));
-  std::string TextError = llvm::toString(Result.takeError());
+  std::string TextError = toString(Result.takeError());
   EXPECT_NE(TextError.find(Message), std::string::npos) << TextError;
 }
 
@@ -213,7 +214,7 @@ TEST(JIT, ReportsMissingSymbols) {
   auto Result = State.JIT->lookup("does_not_exist");
   EXPECT_FALSE(static_cast<bool>(Result));
   if (!Result)
-    llvm::consumeError(Result.takeError());
+    consumeError(Result.takeError());
 }
 
 TEST(JIT, DebugMetadataReflectionSymbolsAreCallable) {
@@ -241,7 +242,7 @@ TEST(JIT, DebugMetadataReflectionSymbolsAreCallable) {
   auto Result =
       State.JIT->callInt("count_metadata", {static_cast<int64_t>(Node)});
   if (!Result) {
-    ADD_FAILURE() << llvm::toString(Result.takeError());
+    ADD_FAILURE() << toString(Result.takeError());
     return;
   }
   EXPECT_EQ(*Result, 2);
@@ -267,11 +268,11 @@ TEST(JIT, MetaBuilderAliasesAreCallable) {
   auto Symbol = State.JIT->lookup("pllvm.meta.type_kind");
   EXPECT_TRUE(static_cast<bool>(Symbol));
   if (!Symbol)
-    llvm::consumeError(Symbol.takeError());
+    consumeError(Symbol.takeError());
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Result = State.JIT->callInt("meta_kind", {static_cast<int64_t>(I32)});
   if (!Result) {
-    ADD_FAILURE() << llvm::toString(Result.takeError());
+    ADD_FAILURE() << toString(Result.takeError());
     return;
   }
   EXPECT_EQ(*Result, 1);
@@ -290,14 +291,13 @@ TEST(JIT, ExecutesSSAAndPhiNodes) {
   builder::Handle Argument = Builder.parameter(Entry, I64, "x");
   builder::Handle Zero = Builder.constantInteger(I64, 0);
   builder::Handle Condition =
-      Builder.icmp(llvm::CmpInst::ICMP_SGT, Entry, Argument, Zero);
+      Builder.icmp(CmpInst::ICMP_SGT, Entry, Argument, Zero);
   Builder.condBr(Entry, Condition, Loop, Done);
   builder::Handle One = Builder.constantInteger(I64, 1);
   builder::Handle Initial = Builder.constantInteger(I64, 0);
   builder::Handle Phi = Builder.phi(Loop, I64, {Argument, Zero}, {Entry, Loop});
   builder::Handle Sum = Builder.add(Loop, Phi, One);
-  builder::Handle More =
-      Builder.icmp(llvm::CmpInst::ICMP_SLT, Loop, Sum, Argument);
+  builder::Handle More = Builder.icmp(CmpInst::ICMP_SLT, Loop, Sum, Argument);
   Builder.condBr(Loop, More, Loop, Done);
   builder::Handle Result =
       Builder.phi(Done, I64, {Initial, Sum}, {Entry, Loop});
@@ -307,7 +307,7 @@ TEST(JIT, ExecutesSSAAndPhiNodes) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Value = State.JIT->callInt("ssa_phi", {5});
   if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
+    ADD_FAILURE() << toString(Value.takeError());
     return;
   }
   EXPECT_EQ(*Value, 6);
@@ -336,7 +336,7 @@ TEST(JIT, ExecutesAggregateInsertExtract) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Value = State.JIT->callInt("aggregate", {19, 23});
   if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
+    ADD_FAILURE() << toString(Value.takeError());
     return;
   }
   EXPECT_EQ(*Value, 42);
@@ -365,7 +365,7 @@ TEST(JIT, CallsHelperFunctions) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Value = State.JIT->callInt("caller", {20, 22});
   if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
+    ADD_FAILURE() << toString(Value.takeError());
     return;
   }
   EXPECT_EQ(*Value, 42);
@@ -383,7 +383,7 @@ TEST(JIT, ExecutesRecursion) {
   builder::Handle Done = Builder.block(Function, "done");
   builder::Handle N = Builder.parameter(Entry, I64, "n");
   builder::Handle One = Builder.constantInteger(I64, 1);
-  builder::Handle Base = Builder.icmp(llvm::CmpInst::ICMP_SLE, Entry, N, One);
+  builder::Handle Base = Builder.icmp(CmpInst::ICMP_SLE, Entry, N, One);
   Builder.condBr(Entry, Base, Done, Recurse);
   Builder.ret(Done, One);
   builder::Handle Next = Builder.sub(Recurse, N, One);
@@ -395,7 +395,7 @@ TEST(JIT, ExecutesRecursion) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Value = State.JIT->callInt("factorial", {5});
   if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
+    ADD_FAILURE() << toString(Value.takeError());
     return;
   }
   EXPECT_EQ(*Value, 120);
@@ -422,7 +422,7 @@ TEST(JIT, ExecutesMetaValueAbi) {
   ASSERT_FALSE(State.JIT->addModule(Builder.takeModule()));
   auto Value = State.JIT->callInt("boxed", {});
   if (!Value) {
-    ADD_FAILURE() << llvm::toString(Value.takeError());
+    ADD_FAILURE() << toString(Value.takeError());
     return;
   }
   EXPECT_EQ(*Value, 42);
@@ -434,11 +434,11 @@ TEST(JIT, EraseFunctionThunkUsesTheCurrentBuilder) {
   builder::Builder &Builder = *State.Builder;
   builder::Handle I64 = Builder.integerType(64);
   builder::Handle NoArgType =
-      Builder.functionType(I64, llvm::ArrayRef<builder::Handle>());
+      Builder.functionType(I64, ArrayRef<builder::Handle>());
   builder::Builder Target(State.JIT->getContext(), "jit-target");
   builder::Handle TargetI64 = Target.integerType(64);
   builder::Handle TargetType =
-      Target.functionType(TargetI64, llvm::ArrayRef<builder::Handle>());
+      Target.functionType(TargetI64, ArrayRef<builder::Handle>());
   builder::Handle Victim = Target.function(TargetType, "victim");
   ASSERT_TRUE(Target.isValidHandle(Victim));
 
@@ -457,7 +457,7 @@ TEST(JIT, EraseFunctionThunkUsesTheCurrentBuilder) {
   auto Result = State.JIT->callInt("erase_victim", {});
   Builder.setCurrent();
   if (!Result) {
-    ADD_FAILURE() << llvm::toString(Result.takeError());
+    ADD_FAILURE() << toString(Result.takeError());
     return;
   }
   EXPECT_EQ(*Result, 1);
@@ -528,8 +528,7 @@ TEST(JIT, MetaAbiRejectsInvalidKindsWithoutAsserting) {
       pllvmMetaValueHandle(static_cast<uint64_t>(meta::ValueKind::Null) + 1, 1),
       0u);
 
-  uint64_t Wide =
-      meta::boxValue(meta::Value::integer(llvm::APInt::getAllOnes(128)));
+  uint64_t Wide = meta::boxValue(meta::Value::integer(APInt::getAllOnes(128)));
   EXPECT_EQ(pllvmMetaValueIntegerData(Wide), ~uint64_t(0));
 
   uint64_t Quote = pllvmMetaQuoteBegin(0);

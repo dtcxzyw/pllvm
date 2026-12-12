@@ -4,12 +4,14 @@
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/IR/Attributes.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
-bool isKnownAttributeName(llvm::StringRef Spelling) {
+bool isKnownAttributeName(StringRef Spelling) {
   if (llvm::Attribute::getAttrKindFromName(Spelling) != llvm::Attribute::None)
     return true;
-  return llvm::StringSwitch<bool>(Spelling)
+  return StringSwitch<bool>(Spelling)
       .Cases({"inaccessiblememonly", "inaccessiblemem_or_argmemonly",
               "may_unwind", "maybe_undef", "no_default_attributes", "norewrite",
               "frame-pointer", "stack-protector", "target-cpu",

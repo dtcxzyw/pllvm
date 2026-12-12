@@ -7,13 +7,15 @@
 
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
 
 class Reader {
 public:
-  explicit Reader(llvm::StringRef Text) : Text(Text) {}
+  explicit Reader(StringRef Text) : Text(Text) {}
 
   bool empty() const { return Position >= Text.size(); }
   char peek(size_t Offset = 0) const {
@@ -27,13 +29,13 @@ public:
   }
   bool readNumber(size_t &Value) {
     size_t Start = Position;
-    while (!empty() && llvm::isDigit(peek()))
+    while (!empty() && isDigit(peek()))
       ++Position;
     if (Start == Position)
       return false;
     return !Text.slice(Start, Position).getAsInteger(10, Value);
   }
-  bool readLength(llvm::StringRef &Value) {
+  bool readLength(StringRef &Value) {
     size_t Length = 0;
     if (!readNumber(Length) || Length > Text.size() - Position)
       return false;
@@ -41,7 +43,7 @@ public:
     Position += Length;
     return true;
   }
-  bool readSeparatedLength(llvm::StringRef &Value) {
+  bool readSeparatedLength(StringRef &Value) {
     size_t Length = 0;
     if (!readNumber(Length) || !consume('_') || Length > Text.size() - Position)
       return false;
@@ -49,7 +51,7 @@ public:
     Position += Length;
     return true;
   }
-  bool readUntil(char Terminator, llvm::StringRef &Value) {
+  bool readUntil(char Terminator, StringRef &Value) {
     size_t Start = Position;
     while (!empty() && peek() != Terminator)
       ++Position;
@@ -65,8 +67,8 @@ public:
     Value.clear();
     Value.reserve(ByteCount);
     for (size_t I = 0; I != ByteCount; ++I) {
-      int High = llvm::hexDigitValue(peek());
-      int Low = llvm::hexDigitValue(peek(1));
+      int High = hexDigitValue(peek());
+      int Low = hexDigitValue(peek(1));
       if (High < 0 || Low < 0)
         return false;
       Value.push_back(static_cast<char>((High << 4) | Low));
@@ -76,7 +78,7 @@ public:
   }
 
 private:
-  llvm::StringRef Text;
+  StringRef Text;
   size_t Position = 0;
 };
 
@@ -175,8 +177,8 @@ static std::optional<std::string> parseType(Reader &Reader, unsigned Depth) {
   }
   case 's': {
     Reader.consume('s');
-    llvm::StringRef DefiningModule;
-    llvm::StringRef Name;
+    StringRef DefiningModule;
+    StringRef Name;
     if (!Reader.readSeparatedLength(DefiningModule) || !Reader.consume('_') ||
         !Reader.readSeparatedLength(Name))
       return std::nullopt;
@@ -260,7 +262,7 @@ static std::optional<std::string> parseType(Reader &Reader, unsigned Depth) {
   }
   case 'e': {
     Reader.consume('e');
-    llvm::StringRef Name;
+    StringRef Name;
     if (!Reader.readSeparatedLength(Name))
       return std::nullopt;
     if (!Reader.consume('_'))
@@ -322,7 +324,7 @@ static std::optional<std::string> parseArgument(Reader &Reader) {
     size_t Bits = 0;
     if (!Reader.readNumber(Bits) || !Reader.consume('_'))
       return std::nullopt;
-    llvm::StringRef Value;
+    StringRef Value;
     if (!Reader.readUntil('_', Value))
       return std::nullopt;
     (void)Bits;
@@ -335,7 +337,7 @@ static std::optional<std::string> parseArgument(Reader &Reader) {
     size_t Bits = 0;
     if (!Reader.readNumber(Bits) || !Reader.consume('_'))
       return std::nullopt;
-    llvm::StringRef Value;
+    StringRef Value;
     if (!Reader.readUntil('_', Value))
       return std::nullopt;
     (void)Bits;
@@ -349,20 +351,20 @@ static std::optional<std::string> parseArgument(Reader &Reader) {
         !Reader.readHexBytes(Length, Value) || !Reader.consume('_'))
       return std::nullopt;
     std::string Escaped;
-    llvm::raw_string_ostream Os(Escaped);
-    llvm::printEscapedString(Value, Os);
+    raw_string_ostream Os(Escaped);
+    printEscapedString(Value, Os);
     Os.flush();
     return "\"" + Escaped + "\"";
   }
   return std::nullopt;
 }
 
-std::string demangle(llvm::StringRef Symbol) {
+std::string demangle(StringRef Symbol) {
   if (!Symbol.starts_with(ManglingPrefix))
     return Symbol.str();
   Reader Reader(Symbol.drop_front(ManglingPrefix.size()));
-  llvm::StringRef Module;
-  llvm::StringRef Name;
+  StringRef Module;
+  StringRef Name;
   if (!Reader.readLength(Module) || !Reader.consume('_') ||
       !Reader.readLength(Name) || !Reader.consume('_'))
     return Symbol.str();

@@ -4,10 +4,12 @@
 #include "llvm/ADT/Hashing.h"
 #include "llvm/Support/ErrorHandling.h"
 
+using namespace llvm;
+
 namespace pllvm {
 namespace semir {
 
-NameId NameStore::add(llvm::StringRef Name) {
+NameId NameStore::add(StringRef Name) {
   uint32_t Index = static_cast<uint32_t>(Names.size());
   auto [It, Inserted] = Lookup.try_emplace(Name, Index);
   if (!Inserted)
@@ -16,7 +18,7 @@ NameId NameStore::add(llvm::StringRef Name) {
   return NameId(Index);
 }
 
-llvm::StringRef NameStore::get(NameId Id) const {
+StringRef NameStore::get(NameId Id) const {
   if (!Id.isValid() || Id.getRawEncoding() >= Names.size())
     return {};
   return Names[Id.getRawEncoding()];
@@ -98,8 +100,7 @@ TypeId TypeStore::addVector(TypeId Element, uint64_t Count, bool Scalable) {
   return add(Type);
 }
 
-TypeId TypeStore::addStruct(llvm::ArrayRef<TypeId> Fields, bool Packed,
-                            NameId Name) {
+TypeId TypeStore::addStruct(ArrayRef<TypeId> Fields, bool Packed, NameId Name) {
   uint32_t Start = static_cast<uint32_t>(TypeList.size());
   TypeList.append(Fields.begin(), Fields.end());
   Type Type;
@@ -121,8 +122,8 @@ TypeId TypeStore::addNamedStruct(NameId Name) {
   return add(Type);
 }
 
-void TypeStore::setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields,
-                              bool Packed, llvm::ArrayRef<NameId> FieldNames) {
+void TypeStore::setStructBody(TypeId Id, ArrayRef<TypeId> Fields, bool Packed,
+                              ArrayRef<NameId> FieldNames) {
   Type &Type = get(Id);
   uint32_t Start = static_cast<uint32_t>(TypeList.size());
   TypeList.append(Fields.begin(), Fields.end());
@@ -134,8 +135,8 @@ void TypeStore::setStructBody(TypeId Id, llvm::ArrayRef<TypeId> Fields,
   ++ShapeVersion;
 }
 
-void TypeStore::setStructFieldNames(TypeId Id, llvm::ArrayRef<NameId> Names) {
-  if (llvm::all_of(Names, [](NameId Name) { return !Name.isValid(); })) {
+void TypeStore::setStructFieldNames(TypeId Id, ArrayRef<NameId> Names) {
+  if (all_of(Names, [](NameId Name) { return !Name.isValid(); })) {
     StructFieldNames.erase(Id.getRawEncoding());
     return;
   }
@@ -151,7 +152,7 @@ void TypeStore::copyStructFieldNames(TypeId From, TypeId To) {
   StructFieldNames[To.getRawEncoding()] = It->second;
 }
 
-llvm::ArrayRef<NameId> TypeStore::getStructFieldNames(TypeId Id) const {
+ArrayRef<NameId> TypeStore::getStructFieldNames(TypeId Id) const {
   auto It = StructFieldNames.find(Id.getRawEncoding());
   if (It == StructFieldNames.end())
     return {};
@@ -170,8 +171,8 @@ void TypeStore::setStructModule(TypeId Id, NameId Module) {
   get(Id).Data3 = Module.isValid() ? Module.getRawEncoding() : ~0u;
 }
 
-TypeId TypeStore::addTargetExt(NameId Name, llvm::ArrayRef<TypeId> Types,
-                               llvm::ArrayRef<uint32_t> NewIntegers) {
+TypeId TypeStore::addTargetExt(NameId Name, ArrayRef<TypeId> Types,
+                               ArrayRef<uint32_t> NewIntegers) {
   uint32_t TypeStart = static_cast<uint32_t>(TypeList.size());
   TypeList.append(Types.begin(), Types.end());
   uint32_t IntegerStart = static_cast<uint32_t>(TargetExtIntegers.size());
@@ -188,7 +189,7 @@ TypeId TypeStore::addTargetExt(NameId Name, llvm::ArrayRef<TypeId> Types,
   return add(Type);
 }
 
-TypeId TypeStore::addFunction(TypeId Result, llvm::ArrayRef<TypeId> Params,
+TypeId TypeStore::addFunction(TypeId Result, ArrayRef<TypeId> Params,
                               bool VarArg) {
   uint32_t Start = static_cast<uint32_t>(TypeList.size());
   TypeList.append(Params.begin(), Params.end());
@@ -201,7 +202,7 @@ TypeId TypeStore::addFunction(TypeId Result, llvm::ArrayRef<TypeId> Params,
   return add(Type);
 }
 
-ConstantId ConstantStore::addInteger(TypeId Type, const llvm::APInt &Value) {
+ConstantId ConstantStore::addInteger(TypeId Type, const APInt &Value) {
   uint32_t Index = static_cast<uint32_t>(Integers.size());
   Integers.push_back(Value);
   Constant Constant;
@@ -213,7 +214,7 @@ ConstantId ConstantStore::addInteger(TypeId Type, const llvm::APInt &Value) {
   return ConstantId(Id);
 }
 
-ConstantId ConstantStore::addFloat(TypeId Type, const llvm::APFloat &Value) {
+ConstantId ConstantStore::addFloat(TypeId Type, const APFloat &Value) {
   uint32_t Index = static_cast<uint32_t>(Floats.size());
   Floats.push_back(Value);
   Constant Constant;
@@ -234,7 +235,7 @@ ConstantId ConstantStore::addSimple(ConstantKind Kind, TypeId Type) {
   return ConstantId(Id);
 }
 
-ConstantId ConstantStore::addString(TypeId Type, llvm::StringRef Value) {
+ConstantId ConstantStore::addString(TypeId Type, StringRef Value) {
   uint32_t Index = static_cast<uint32_t>(Strings.size());
   Strings.push_back(Value.str());
   Constant Constant;
@@ -247,7 +248,7 @@ ConstantId ConstantStore::addString(TypeId Type, llvm::StringRef Value) {
 }
 
 ConstantId ConstantStore::addAggregate(ConstantKind Kind, TypeId Type,
-                                       llvm::ArrayRef<ConstantId> NewElements) {
+                                       ArrayRef<ConstantId> NewElements) {
   uint32_t Start = static_cast<uint32_t>(Elements.size());
   Elements.append(NewElements.begin(), NewElements.end());
   Constant Constant;
@@ -270,9 +271,8 @@ ConstantId ConstantStore::addGlobal(TypeId Type, GlobalId Global) {
   return ConstantId(Id);
 }
 
-ConstantId ConstantStore::addInlineAsm(TypeId Type, llvm::StringRef AsmString,
-                                       llvm::StringRef Constraints,
-                                       unsigned Flags) {
+ConstantId ConstantStore::addInlineAsm(TypeId Type, StringRef AsmString,
+                                       StringRef Constraints, unsigned Flags) {
   uint32_t AsmIndex = static_cast<uint32_t>(Strings.size());
   Strings.push_back(AsmString.str());
   uint32_t ConstraintIndex = static_cast<uint32_t>(Strings.size());
@@ -299,7 +299,7 @@ ConstantId ConstantStore::addFunction(TypeId Type, FunctionId Function) {
 }
 
 ConstantId ConstantStore::addExpr(TypeId Type, unsigned Opcode,
-                                  llvm::ArrayRef<ConstantId> Operands) {
+                                  ArrayRef<ConstantId> Operands) {
   uint32_t Start = static_cast<uint32_t>(Elements.size());
   Elements.append(Operands.begin(), Operands.end());
   Constant Constant;
@@ -313,22 +313,22 @@ ConstantId ConstantStore::addExpr(TypeId Type, unsigned Opcode,
   return ConstantId(Id);
 }
 
-const llvm::APInt &ConstantStore::getInteger(ConstantId Id) const {
+const APInt &ConstantStore::getInteger(ConstantId Id) const {
   return Integers[get(Id).Data0];
 }
 
-const llvm::APFloat &ConstantStore::getFloat(ConstantId Id) const {
+const APFloat &ConstantStore::getFloat(ConstantId Id) const {
   return Floats[get(Id).Data0];
 }
 
-llvm::StringRef ConstantStore::getString(ConstantId Id) const {
+StringRef ConstantStore::getString(ConstantId Id) const {
   return Strings[get(Id).Data0];
 }
-llvm::StringRef ConstantStore::getInlineAsmConstraints(ConstantId Id) const {
+StringRef ConstantStore::getInlineAsmConstraints(ConstantId Id) const {
   return Strings[Constants[Id.getRawEncoding()].Data1];
 }
 
-void ConstantStore::remapFunctions(llvm::ArrayRef<uint32_t> Remap) {
+void ConstantStore::remapFunctions(ArrayRef<uint32_t> Remap) {
   for (Constant &Constant : Constants) {
     if (Constant.Kind != ConstantKind::Function)
       continue;
@@ -337,7 +337,7 @@ void ConstantStore::remapFunctions(llvm::ArrayRef<uint32_t> Remap) {
   }
 }
 
-llvm::ArrayRef<ConstantId> ConstantStore::getElements(ConstantId Id) const {
+ArrayRef<ConstantId> ConstantStore::getElements(ConstantId Id) const {
   const Constant &Constant = get(Id);
   uint32_t Start =
       Constant.Kind == ConstantKind::Expr ? Constant.Data1 : Constant.Data0;
@@ -345,7 +345,7 @@ llvm::ArrayRef<ConstantId> ConstantStore::getElements(ConstantId Id) const {
       Constant.Kind == ConstantKind::Expr ? Constant.Data2 : Constant.Data1;
   if (Start > Elements.size() || Count > Elements.size() - Start)
     return {};
-  return llvm::ArrayRef<ConstantId>(Elements).slice(Start, Count);
+  return ArrayRef<ConstantId>(Elements).slice(Start, Count);
 }
 
 ValueId ValueStore::add(ValueKind Kind, TypeId Type, uint32_t Data) {
@@ -358,9 +358,8 @@ ValueId ValueStore::add(ValueKind Kind, TypeId Type, uint32_t Data) {
   return ValueId(Index);
 }
 
-InstId InstStore::add(Opcode Kind, TypeId Type,
-                      llvm::ArrayRef<ValueId> NewOperands, NodeId ParseNode,
-                      uint16_t Flags) {
+InstId InstStore::add(Opcode Kind, TypeId Type, ArrayRef<ValueId> NewOperands,
+                      NodeId ParseNode, uint16_t Flags) {
   uint32_t InstIndex = static_cast<uint32_t>(Insts.size());
   uint32_t OperandStart = static_cast<uint32_t>(Operands.size());
   Operands.append(NewOperands.begin(), NewOperands.end());
@@ -387,14 +386,14 @@ InstId InstStore::add(Opcode Kind, TypeId Type,
 /// the end of the storage; move it before appending so every slice stays
 /// contiguous.
 template <typename T>
-static void appendToInstructionRange(llvm::SmallVectorImpl<T> &Storage,
+static void appendToInstructionRange(SmallVectorImpl<T> &Storage,
                                      uint32_t &Start, uint32_t &Count,
                                      const T &Element) {
   if (Count == 0) {
     Start = static_cast<uint32_t>(Storage.size());
   } else if (Start + Count != Storage.size()) {
-    llvm::SmallVector<T, 4> Existing(Storage.begin() + Start,
-                                     Storage.begin() + Start + Count);
+    SmallVector<T, 4> Existing(Storage.begin() + Start,
+                               Storage.begin() + Start + Count);
     Start = static_cast<uint32_t>(Storage.size());
     Storage.append(Existing.begin(), Existing.end());
   }
@@ -410,7 +409,7 @@ void InstStore::addMetadataAttachment(InstId Id,
 }
 
 void InstStore::addOperandBundle(InstId Id, NameId Tag,
-                                 llvm::ArrayRef<ValueId> NewInputs) {
+                                 ArrayRef<ValueId> NewInputs) {
   InstExtra &Extra = getExtra(Id);
   OperandBundle Bundle;
   Bundle.Tag = Tag;
@@ -427,14 +426,14 @@ void InstStore::addAttribute(InstId Id, AttributeId Attribute) {
                            Extra.AttributeCount, Attribute);
 }
 
-llvm::ArrayRef<AttributeId> InstStore::getAttributes(InstId Id) const {
+ArrayRef<AttributeId> InstStore::getAttributes(InstId Id) const {
   const InstExtra &Extra = getExtra(Id);
-  return llvm::ArrayRef<AttributeId>(InstructionAttributes)
+  return ArrayRef<AttributeId>(InstructionAttributes)
       .slice(Extra.AttributeStart, Extra.AttributeCount);
 }
 
 void InstStore::setReturnAttributes(InstId Id,
-                                    llvm::ArrayRef<AttributeId> Attributes) {
+                                    ArrayRef<AttributeId> Attributes) {
   if (Id.getRawEncoding() >= Insts.size())
     return;
   if (Attributes.empty()) {
@@ -447,7 +446,7 @@ void InstStore::setReturnAttributes(InstId Id,
                                                Attributes.end());
 }
 
-llvm::ArrayRef<AttributeId> InstStore::getReturnAttributes(InstId Id) const {
+ArrayRef<AttributeId> InstStore::getReturnAttributes(InstId Id) const {
   if (Id.getRawEncoding() >= Insts.size())
     return {};
   auto It = ReturnAttributes.find(Id.getRawEncoding());
@@ -457,7 +456,7 @@ llvm::ArrayRef<AttributeId> InstStore::getReturnAttributes(InstId Id) const {
 }
 
 void InstStore::setArgumentAttributes(InstId Id, size_t Argument,
-                                      llvm::ArrayRef<AttributeId> Attributes) {
+                                      ArrayRef<AttributeId> Attributes) {
   if (Id.getRawEncoding() >= Insts.size())
     return;
   auto &Arguments = ArgumentAttributes[Id.getRawEncoding()];
@@ -466,8 +465,8 @@ void InstStore::setArgumentAttributes(InstId Id, size_t Argument,
   Arguments[Argument].assign(Attributes.begin(), Attributes.end());
 }
 
-llvm::ArrayRef<AttributeId>
-InstStore::getArgumentAttributes(InstId Id, size_t Argument) const {
+ArrayRef<AttributeId> InstStore::getArgumentAttributes(InstId Id,
+                                                       size_t Argument) const {
   if (Id.getRawEncoding() >= Insts.size())
     return {};
   auto It = ArgumentAttributes.find(Id.getRawEncoding());
@@ -476,35 +475,34 @@ InstStore::getArgumentAttributes(InstId Id, size_t Argument) const {
   return It->second[Argument];
 }
 
-llvm::ArrayRef<OperandBundle> InstStore::getOperandBundles(InstId Id) const {
+ArrayRef<OperandBundle> InstStore::getOperandBundles(InstId Id) const {
   const InstExtra &Extra = getExtra(Id);
-  return llvm::ArrayRef<OperandBundle>(OperandBundles)
+  return ArrayRef<OperandBundle>(OperandBundles)
       .slice(Extra.BundleStart, Extra.BundleCount);
 }
 
-void InstStore::setIndices(InstId Id, llvm::ArrayRef<unsigned> NewIndices) {
+void InstStore::setIndices(InstId Id, ArrayRef<unsigned> NewIndices) {
   InstExtra &Extra = getExtra(Id);
   Extra.IndexStart = static_cast<uint32_t>(Indices.size());
   Extra.IndexCount = static_cast<uint32_t>(NewIndices.size());
   Indices.append(NewIndices.begin(), NewIndices.end());
 }
 
-llvm::ArrayRef<unsigned> InstStore::getIndices(InstId Id) const {
+ArrayRef<unsigned> InstStore::getIndices(InstId Id) const {
   const InstExtra &Extra = getExtra(Id);
-  return llvm::ArrayRef<unsigned>(Indices).slice(Extra.IndexStart,
-                                                 Extra.IndexCount);
+  return ArrayRef<unsigned>(Indices).slice(Extra.IndexStart, Extra.IndexCount);
 }
 
-void InstStore::setOperands(InstId Id, llvm::ArrayRef<ValueId> NewOperands) {
+void InstStore::setOperands(InstId Id, ArrayRef<ValueId> NewOperands) {
   OperandRange &Range = OperandRanges[Id.getRawEncoding()];
   Range.Start = static_cast<uint32_t>(Operands.size());
   Range.Count = static_cast<uint32_t>(NewOperands.size());
   Operands.append(NewOperands.begin(), NewOperands.end());
 }
 
-llvm::ArrayRef<ValueId> InstStore::getOperands(InstId Id) const {
+ArrayRef<ValueId> InstStore::getOperands(InstId Id) const {
   const OperandRange &Range = OperandRanges[Id.getRawEncoding()];
-  return llvm::ArrayRef<ValueId>(Operands).slice(Range.Start, Range.Count);
+  return ArrayRef<ValueId>(Operands).slice(Range.Start, Range.Count);
 }
 
 uint32_t InstStore::getOperandCount(InstId Id) const {
@@ -521,15 +519,15 @@ BlockId BlockStore::add(NameId Name, FunctionId Parent) {
 }
 
 static uint64_t attributeHash(const Attribute &Attribute) {
-  uint64_t Key = llvm::hash_combine(
-      static_cast<unsigned>(Attribute.Kind), Attribute.Name.getRawEncoding(),
-      Attribute.Value, Attribute.Type.getRawEncoding(), Attribute.Data0,
-      Attribute.Data1, Attribute.Text.getRawEncoding(), Attribute.Values.size(),
-      Attribute.Types.size());
+  uint64_t Key = hash_combine(static_cast<unsigned>(Attribute.Kind),
+                              Attribute.Name.getRawEncoding(), Attribute.Value,
+                              Attribute.Type.getRawEncoding(), Attribute.Data0,
+                              Attribute.Data1, Attribute.Text.getRawEncoding(),
+                              Attribute.Values.size(), Attribute.Types.size());
   for (uint64_t Value : Attribute.Values)
-    Key = llvm::hash_combine(Key, Value);
+    Key = hash_combine(Key, Value);
   for (TypeId Type : Attribute.Types)
-    Key = llvm::hash_combine(Key, Type.getRawEncoding());
+    Key = hash_combine(Key, Type.getRawEncoding());
   return Key;
 }
 
@@ -542,7 +540,7 @@ static bool attributesEqual(const Attribute &Lhs, const Attribute &Rhs) {
 }
 
 AttributeId AttributeStore::add(Attribute Attribute) {
-  llvm::SmallVector<AttributeId, 1> &Bucket = Lookup[attributeHash(Attribute)];
+  SmallVector<AttributeId, 1> &Bucket = Lookup[attributeHash(Attribute)];
   for (AttributeId Existing : Bucket)
     if (attributesEqual(Attributes[Existing.getRawEncoding()], Attribute))
       return Existing;

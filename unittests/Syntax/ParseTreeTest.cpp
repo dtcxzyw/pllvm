@@ -5,6 +5,8 @@
 
 #include <memory>
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -17,7 +19,7 @@ struct TreeFixture {
 
   TreeFixture() {
     FileID File = Source.addBuffer("test.pll", "a b c");
-    llvm::SmallVector<Token, 0> Lexed;
+    SmallVector<Token, 0> Lexed;
     Lexed.push_back(Token{TokenKind::Identifier, 0, 1});
     Lexed.push_back(Token{TokenKind::Identifier, 2, 1});
     Lexed.push_back(Token{TokenKind::Identifier, 4, 1});
@@ -55,7 +57,7 @@ TEST(ParseTree, PostorderChildrenAndSubtreeSkipping) {
   EXPECT_EQ(Tree.getChildCount(List), 2u);
 
   auto RootRange = Tree.children(Root);
-  llvm::SmallVector<NodeId, 4> RootChildren(RootRange.begin(), RootRange.end());
+  SmallVector<NodeId, 4> RootChildren(RootRange.begin(), RootRange.end());
   ASSERT_EQ(RootChildren.size(), 2u);
   EXPECT_EQ(RootChildren[0], List);
   EXPECT_EQ(RootChildren[1], Third);

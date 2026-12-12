@@ -10,6 +10,8 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// The syntax of one source file: tokens, a postorder parse tree, and the
@@ -17,7 +19,7 @@ namespace pllvm {
 struct ParsedFile {
   TokenizedBuffer Tokens;
   ParseTree Tree;
-  llvm::SmallVector<NodeId, 0> Items;
+  SmallVector<NodeId, 0> Items;
 
   FileID getFileID() const { return Tokens.getFileID(); }
 };
@@ -29,7 +31,7 @@ public:
   static ParsedFile parseTokens(SourceManager &SourceManager,
                                 TokenizedBuffer Tokens,
                                 DiagnosticEngine &Diagnostics,
-                                llvm::ArrayRef<MacroInsertion> Insertions = {});
+                                ArrayRef<MacroInsertion> Insertions = {});
 };
 
 } // namespace pllvm

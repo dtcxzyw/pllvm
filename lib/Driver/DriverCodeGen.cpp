@@ -20,15 +20,16 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::driver {
 
-std::string defaultOutputPath(llvm::StringRef Input, const Options &Options) {
+std::string defaultOutputPath(StringRef Input, const Options &Options) {
   if (!Options.Output.empty())
     return Options.Output;
   if (Options.Shared || Options.StaticLib) {
-    std::string TripleName = Options.Target.empty()
-                                 ? llvm::sys::getDefaultTargetTriple()
-                                 : Options.Target;
+    std::string TripleName =
+        Options.Target.empty() ? sys::getDefaultTargetTriple() : Options.Target;
     llvm::Triple Triple(TripleName);
     if (Options.StaticLib)
       return Triple.isOSWindows() ? "a.lib" : "a.a";
@@ -38,8 +39,8 @@ std::string defaultOutputPath(llvm::StringRef Input, const Options &Options) {
       return "a.dylib";
     return "a.so";
   }
-  llvm::SmallString<128> Path(Input);
-  llvm::sys::path::replace_extension(Path, "");
+  SmallString<128> Path(Input);
+  sys::path::replace_extension(Path, "");
   if (Options.EmitLLVM)
     return (Path + ".bc").str();
   if (Options.EmitLLVMText)
@@ -57,32 +58,28 @@ bool wantsOptimizationRemarks(const Options &Options) {
          !Options.RpassAnalysisRemarks.empty() || !Options.RemarkGroups.empty();
 }
 
-llvm::Expected<llvm::remarks::Format>
-parseRemarkFormat(const Options &Options) {
+Expected<remarks::Format> parseRemarkFormat(const Options &Options) {
   if (!Options.OptimizationRecordFormatSet ||
       Options.OptimizationRecordFormat.empty())
-    return llvm::remarks::Format::YAML;
-  return llvm::remarks::parseFormat(Options.OptimizationRecordFormat);
+    return remarks::Format::YAML;
+  return remarks::parseFormat(Options.OptimizationRecordFormat);
 }
 
-static std::string defaultRecordPath(llvm::StringRef Output,
-                                     llvm::remarks::Format Format) {
-  llvm::SmallString<256> Path(Output);
-  llvm::sys::path::replace_extension(Path, "");
-  Path += Format == llvm::remarks::Format::Bitstream ? ".opt.bitstream"
-                                                     : ".opt.yaml";
+static std::string defaultRecordPath(StringRef Output, remarks::Format Format) {
+  SmallString<256> Path(Output);
+  sys::path::replace_extension(Path, "");
+  Path += Format == remarks::Format::Bitstream ? ".opt.bitstream" : ".opt.yaml";
   return Path.str().str();
 }
 
 /// Names an archive member after its module. Temporary objects would otherwise
 /// embed a random file name in the archive.
-static std::string archiveMemberStem(llvm::StringRef ModulePath,
-                                     unsigned Partition) {
+static std::string archiveMemberStem(StringRef ModulePath, unsigned Partition) {
   std::string Name;
   Name.reserve(ModulePath.size() + 8);
   for (char Character : ModulePath)
-    Name.push_back(llvm::isAlnum(Character) || Character == '.' ||
-                           Character == '_' || Character == '-'
+    Name.push_back(isAlnum(Character) || Character == '.' || Character == '_' ||
+                           Character == '-'
                        ? Character
                        : '_');
   if (Name.empty())
@@ -192,24 +189,24 @@ static codegen::LinkSettings makeLinkSettings(const Options &Options) {
 }
 
 int writeProgramOutput(const Options &Options, llvm::Module &Module,
-                       llvm::StringRef Output) {
+                       StringRef Output) {
   if (llvm::Error Error =
           codegen::writeModule(Module, Output, makeEmissionSettings(Options))) {
-    reportError() << llvm::toString(std::move(Error)) << '\n';
+    reportError() << toString(std::move(Error)) << '\n';
     return 1;
   }
   return 0;
 }
 
 int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
-                       llvm::StringRef ModulePath, llvm::StringRef Output) {
+                       StringRef ModulePath, StringRef Output) {
   std::string HeaderName = MainUnit.Interface->CHeaderName;
   if (HeaderName.empty()) {
-    llvm::StringRef ModuleName = llvm::StringRef(ModulePath).rsplit('.').second;
+    StringRef ModuleName = StringRef(ModulePath).rsplit('.').second;
     if (ModuleName.empty())
       ModuleName = ModulePath;
-    llvm::SmallString<256> Path(ModuleName);
-    llvm::sys::path::replace_extension(Path, "h");
+    SmallString<256> Path(ModuleName);
+    sys::path::replace_extension(Path, "h");
     HeaderName = Path.str().str();
   }
   std::string HeaderPath = Options.EmitHeaderPath;
@@ -217,36 +214,36 @@ int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
       !Options.NoEmitHeader &&
       (!MainUnit.Interface->CHeaderName.empty() ||
        MainUnit.Interface->HasCExports)) {
-    llvm::SmallString<256> Path(Output);
-    llvm::sys::path::remove_filename(Path);
-    llvm::sys::path::append(Path, HeaderName);
+    SmallString<256> Path(Output);
+    sys::path::remove_filename(Path);
+    sys::path::append(Path, HeaderName);
     HeaderPath = Path.str().str();
   }
   if (HeaderPath.empty() && !Options.EmitHeaderDir.empty()) {
-    llvm::SmallString<256> Path(Options.EmitHeaderDir);
-    llvm::sys::fs::create_directories(Path);
-    llvm::sys::path::append(Path, HeaderName);
+    SmallString<256> Path(Options.EmitHeaderDir);
+    sys::fs::create_directories(Path);
+    sys::path::append(Path, HeaderName);
     HeaderPath = Path.str().str();
   }
   if (HeaderPath.empty())
     return 0;
 
-  std::string ExportHeaderName = llvm::sys::path::filename(HeaderPath).str();
+  std::string ExportHeaderName = sys::path::filename(HeaderPath).str();
   if (!MainUnit.Interface->CHeaderName.empty())
     ExportHeaderName = MainUnit.Interface->CHeaderName;
   // Generate the header before opening the destination so a rejected
   // declaration does not leave an empty file behind.
   std::string HeaderContents;
-  llvm::raw_string_ostream HeaderBuffer(HeaderContents);
+  raw_string_ostream HeaderBuffer(HeaderContents);
   llvm::Error Error =
       writeCHeader(*MainUnit.Interface, HeaderBuffer, ExportHeaderName);
   if (Error) {
-    reportError() << llvm::toString(std::move(Error)) << '\n';
+    reportError() << toString(std::move(Error)) << '\n';
     return 1;
   }
   HeaderBuffer.flush();
   std::error_code Ec;
-  llvm::raw_fd_ostream HeaderStream(HeaderPath, Ec, llvm::sys::fs::OF_None);
+  raw_fd_ostream HeaderStream(HeaderPath, Ec, sys::fs::OF_None);
   if (Ec) {
     reportError() << "cannot write header '" << HeaderPath << "'\n";
     return 1;
@@ -256,13 +253,12 @@ int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
 }
 
 int writeProgramInterface(const Options &Options, const ModuleUnit &MainUnit,
-                          llvm::StringRef ModulePath,
-                          llvm::StringRef InterfaceDataLayout) {
+                          StringRef ModulePath, StringRef InterfaceDataLayout) {
   if (Options.EmitInterfacePath.empty())
     return 0;
   std::error_code Ec;
-  llvm::raw_fd_ostream InterfaceStream(Options.EmitInterfacePath, Ec,
-                                       llvm::sys::fs::OF_None);
+  raw_fd_ostream InterfaceStream(Options.EmitInterfacePath, Ec,
+                                 sys::fs::OF_None);
   if (Ec) {
     reportError() << "cannot write interface '" << Options.EmitInterfacePath
                   << "'\n";
@@ -270,7 +266,7 @@ int writeProgramInterface(const Options &Options, const ModuleUnit &MainUnit,
   }
   std::string InterfaceTarget = Options.Target;
   if (InterfaceTarget.empty())
-    InterfaceTarget = llvm::sys::getDefaultTargetTriple();
+    InterfaceTarget = sys::getDefaultTargetTriple();
   semir::writeInterface(*MainUnit.Interface, ModulePath, InterfaceTarget,
                         InterfaceDataLayout, MainUnit.Interface->Configuration,
                         InterfaceStream);
@@ -278,11 +274,10 @@ int writeProgramInterface(const Options &Options, const ModuleUnit &MainUnit,
 }
 
 /// Returns true when a linker option is already present in the raw arguments.
-static bool hasLinkerOption(llvm::ArrayRef<std::string> LinkArgs,
-                            llvm::StringRef Option) {
-  for (llvm::StringRef Argument : LinkArgs) {
+static bool hasLinkerOption(ArrayRef<std::string> LinkArgs, StringRef Option) {
+  for (StringRef Argument : LinkArgs) {
     std::string Lower = Argument.lower();
-    if (llvm::StringRef(Lower).contains(Option))
+    if (StringRef(Lower).contains(Option))
       return true;
   }
   return false;
@@ -293,13 +288,12 @@ static bool hasLinkerOption(llvm::ArrayRef<std::string> LinkArgs,
 /// runtime entry without extra flags.
 static void
 applyWindowsEntryDefaults(const Options &Options,
-                          llvm::ArrayRef<std::unique_ptr<ModuleUnit>> Units,
+                          ArrayRef<std::unique_ptr<ModuleUnit>> Units,
                           codegen::LinkSettings &Settings) {
   if (Settings.Shared || Options.Freestanding)
     return;
-  llvm::Triple Triple(Settings.Triple.empty()
-                          ? llvm::sys::getDefaultTargetTriple()
-                          : Settings.Triple);
+  llvm::Triple Triple(Settings.Triple.empty() ? sys::getDefaultTargetTriple()
+                                              : Settings.Triple);
   if (!Triple.isOSWindows())
     return;
   bool HasWWinMain = false;
@@ -311,7 +305,7 @@ applyWindowsEntryDefaults(const Options &Options,
     for (const llvm::Function &Function : *Unit->LLVM) {
       if (Function.isDeclaration())
         continue;
-      llvm::StringRef Name = Function.getName();
+      StringRef Name = Function.getName();
       if (Name == "wWinMain")
         HasWWinMain = true;
       else if (Name == "WinMain")
@@ -342,14 +336,13 @@ applyWindowsEntryDefaults(const Options &Options,
 }
 
 int linkProgram(const Options &Options,
-                llvm::ArrayRef<std::unique_ptr<ModuleUnit>> Units,
-                llvm::StringRef Output) {
+                ArrayRef<std::unique_ptr<ModuleUnit>> Units, StringRef Output) {
   // Executable: emit one object per module and let clang link them.
   bool Lto =
       !Options.LTO.empty() && Options.LTO != "false" && Options.LTO != "none";
   unsigned CodegenUnits = 1;
   if (!Options.CodegenUnits.empty())
-    llvm::StringRef(Options.CodegenUnits).getAsInteger(10, CodegenUnits);
+    StringRef(Options.CodegenUnits).getAsInteger(10, CodegenUnits);
   if (CodegenUnits == 0)
     CodegenUnits = 1;
   if (Lto || Options.SplitDwarf)
@@ -359,11 +352,11 @@ int linkProgram(const Options &Options,
   // record after a temporary object. Collect the per-module records and merge
   // them into the record file the user asked for.
   bool SaveRecord = Options.SaveOptimizationRecord && !Lto;
-  llvm::remarks::Format RecordFormat = llvm::remarks::Format::YAML;
+  remarks::Format RecordFormat = remarks::Format::YAML;
   if (SaveRecord) {
     auto FormatOrErr = parseRemarkFormat(Options);
     if (!FormatOrErr) {
-      reportError() << llvm::toString(FormatOrErr.takeError()) << '\n';
+      reportError() << toString(FormatOrErr.takeError()) << '\n';
       return 1;
     }
     RecordFormat = *FormatOrErr;
@@ -373,7 +366,7 @@ int linkProgram(const Options &Options,
     RecordPath = Options.OptimizationRecordFile.empty()
                      ? defaultRecordPath(Output, RecordFormat)
                      : Options.OptimizationRecordFile;
-  llvm::SmallVector<std::string, 0> RecordPaths;
+  SmallVector<std::string, 0> RecordPaths;
 
   // Every unit emits with the same options; only the split-DWARF output and
   // the optimization record are per-unit.
@@ -381,14 +374,14 @@ int linkProgram(const Options &Options,
   applyOutputKind(UnitSettings, Options,
                   Lto ? codegen::OutputKind::Bitcode
                       : codegen::OutputKind::Object);
-  llvm::SmallVector<std::string, 0> Objects;
-  llvm::SmallVector<std::string, 0> TemporaryObjects;
+  SmallVector<std::string, 0> Objects;
+  SmallVector<std::string, 0> TemporaryObjects;
   // Archives keep deterministic member names, so their temporary objects use
   // names derived from the module path instead of random file names.
-  llvm::SmallString<256> ArchiveDirectory;
+  SmallString<256> ArchiveDirectory;
   if (Options.StaticLib && !Units.empty()) {
-    if (std::error_code Error = llvm::sys::fs::createUniqueDirectory(
-            "pllvm-static", ArchiveDirectory)) {
+    if (std::error_code Error =
+            sys::fs::createUniqueDirectory("pllvm-static", ArchiveDirectory)) {
       reportError() << "cannot create temporary directory: " << Error.message()
                     << '\n';
       return 1;
@@ -404,40 +397,39 @@ int linkProgram(const Options &Options,
       continue;
     unsigned PartitionIndex = 0;
     auto WritePartition = [&](llvm::Module &Partition) -> llvm::Error {
-      llvm::SmallString<256> ObjectPath;
+      SmallString<256> ObjectPath;
       if (!ArchiveDirectory.empty()) {
         ObjectPath = ArchiveDirectory;
         std::string FileName =
             archiveMemberStem(Unit.ModulePath, PartitionIndex++);
         FileName += Lto ? ".bc" : ".o";
-        llvm::sys::path::append(ObjectPath, FileName);
-      } else if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
+        sys::path::append(ObjectPath, FileName);
+      } else if (std::error_code Error = sys::fs::createTemporaryFile(
                      "pllvm", Lto ? "bc" : "o", ObjectPath)) {
-        return llvm::createStringError(Error,
-                                       "cannot create temporary output file");
+        return createStringError(Error, "cannot create temporary output file");
       }
       codegen::EmissionSettings Settings = UnitSettings;
       if (Settings.SplitDwarf) {
-        llvm::SmallString<256> DwoPath(Output);
-        llvm::sys::path::remove_filename(DwoPath);
-        llvm::sys::path::append(DwoPath, Unit.SplitDwarfName);
+        SmallString<256> DwoPath(Output);
+        sys::path::remove_filename(DwoPath);
+        sys::path::append(DwoPath, Unit.SplitDwarfName);
         Settings.SplitDwarfOutput = DwoPath.str().str();
       }
       if (SaveRecord) {
-        llvm::SmallString<128> RecordTemp;
-        if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
+        SmallString<128> RecordTemp;
+        if (std::error_code Error = sys::fs::createTemporaryFile(
                 "pllvm-remark",
-                RecordFormat == llvm::remarks::Format::Bitstream ? "bitstream"
-                                                                 : "yaml",
+                RecordFormat == remarks::Format::Bitstream ? "bitstream"
+                                                           : "yaml",
                 RecordTemp))
-          return llvm::createStringError(
+          return createStringError(
               Error, "cannot create temporary optimization record");
         Settings.OptimizationRecordFile = RecordTemp.str().str();
       }
       if (llvm::Error Error =
               codegen::writeModule(Partition, ObjectPath, Settings)) {
         if (SaveRecord)
-          llvm::sys::fs::remove(Settings.OptimizationRecordFile);
+          sys::fs::remove(Settings.OptimizationRecordFile);
         return Error;
       }
       if (SaveRecord)
@@ -448,29 +440,29 @@ int linkProgram(const Options &Options,
     };
     if (llvm::Error Error = codegen::emitCodeGenUnits(*Unit.LLVM, CodegenUnits,
                                                       WritePartition)) {
-      reportError() << llvm::toString(std::move(Error)) << '\n';
+      reportError() << toString(std::move(Error)) << '\n';
       return 1;
     }
   }
   auto RemoveTemporaryObjects = [&]() {
     for (const std::string &Object : TemporaryObjects)
-      llvm::sys::fs::remove(Object);
+      sys::fs::remove(Object);
     if (!ArchiveDirectory.empty())
-      llvm::sys::fs::remove(ArchiveDirectory);
+      sys::fs::remove(ArchiveDirectory);
   };
 
   llvm::Error RecordError = llvm::Error::success();
   if (SaveRecord) {
-    llvm::remarks::RemarkLinker Linker;
+    remarks::RemarkLinker Linker;
     for (const std::string &Path : RecordPaths) {
-      auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
+      auto BufferOrErr = MemoryBuffer::getFile(Path);
       if (!BufferOrErr) {
-        RecordError = llvm::createStringError(
-            BufferOrErr.getError(), "cannot read optimization record '%s'",
-            Path.c_str());
+        RecordError = createStringError(BufferOrErr.getError(),
+                                        "cannot read optimization record '%s'",
+                                        Path.c_str());
         break;
       }
-      llvm::StringRef Buffer = (*BufferOrErr)->getBuffer();
+      StringRef Buffer = (*BufferOrErr)->getBuffer();
       if (Buffer.empty())
         continue;
       if (llvm::Error Error = Linker.link(Buffer)) {
@@ -480,32 +472,31 @@ int linkProgram(const Options &Options,
     }
     if (!RecordError) {
       std::error_code Error;
-      llvm::raw_fd_ostream Stream(RecordPath, Error, llvm::sys::fs::OF_None);
+      raw_fd_ostream Stream(RecordPath, Error, sys::fs::OF_None);
       if (Error)
-        RecordError = llvm::createStringError(
+        RecordError = createStringError(
             Error, "cannot write optimization record '%s'", RecordPath.c_str());
       else
         RecordError = Linker.serialize(Stream, RecordFormat);
     }
     for (const std::string &Path : RecordPaths)
-      llvm::sys::fs::remove(Path);
+      sys::fs::remove(Path);
   }
   if (RecordError) {
     RemoveTemporaryObjects();
-    reportError() << llvm::toString(std::move(RecordError)) << '\n';
+    reportError() << toString(std::move(RecordError)) << '\n';
     return 1;
   }
 
   if (Options.StaticLib) {
-    llvm::SmallVector<std::string, 0> ArchiveObjects(Objects.begin(),
-                                                     Objects.end());
+    SmallVector<std::string, 0> ArchiveObjects(Objects.begin(), Objects.end());
     ArchiveObjects.append(Options.LinkObjects.begin(),
                           Options.LinkObjects.end());
     llvm::Error ArchiveError =
         codegen::writeStaticArchive(ArchiveObjects, Output, Options.Target);
     RemoveTemporaryObjects();
     if (ArchiveError) {
-      reportError() << llvm::toString(std::move(ArchiveError)) << '\n';
+      reportError() << toString(std::move(ArchiveError)) << '\n';
       return 1;
     }
     return 0;
@@ -517,7 +508,7 @@ int linkProgram(const Options &Options,
       codegen::linkExecutable(Objects, Output, LinkSettings);
   RemoveTemporaryObjects();
   if (LinkError) {
-    reportError() << llvm::toString(std::move(LinkError)) << '\n';
+    reportError() << toString(std::move(LinkError)) << '\n';
     return 1;
   }
   return 0;

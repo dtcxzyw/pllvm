@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+using namespace llvm;
+
 namespace pllvm {
 
 enum class TokenKind : uint8_t {
@@ -62,7 +64,7 @@ enum class TokenKind : uint8_t {
   Underscore,
 };
 
-llvm::StringRef getTokenKindName(TokenKind Kind);
+StringRef getTokenKindName(TokenKind Kind);
 
 bool isNameToken(TokenKind Kind);
 bool isLiteralToken(TokenKind Kind);

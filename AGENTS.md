@@ -84,10 +84,11 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   configuration. Do not raise or lower it independently.
 - Use two-space indentation, 80 columns, `camelCase` functions, `PascalCase`
   types and members, and namespace `pllvm`.
-- Use `using namespace llvm;` in implementation files and internal headers,
-  and `using namespace llvm::ubi;` in Ubi implementation files and internal
-  headers, to avoid repetitive namespace qualification. Do not put
-  using-directives in public headers.
+- Use `using namespace llvm;` at file scope in implementation files and
+  headers, and `using namespace llvm::ubi;` in Ubi code, to avoid repetitive
+  namespace qualification. Place the directives outside `namespace pllvm`
+  (or inside `namespace pllvm::ubi` for Ubi) and keep `llvm::` on identifiers
+  that collide with pllvm declarations.
 - Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
   `DenseMap`, `unique_ptr`, `Error`, and `Expected`.
 - Reuse LLVM and Clang public APIs and utilities instead of reimplementing
@@ -102,8 +103,8 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   owning value is required.
 - Use LLVM containers, allocators, and algorithms instead of local
   reimplementations: `SmallVector`, `DenseMap`, `DenseSet`, `SmallPtrSet`,
-  `StringMap`, `SetVector`, `BumpPtrAllocator`, `llvm::sort`, `llvm::find`,
-  `llvm::enumerate`, and `llvm::zip`. Do not build a custom container or
+  `StringMap`, `SetVector`, `BumpPtrAllocator`, `sort`, `find`, `enumerate`,
+  and `zip`. Do not build a custom container or
   algorithm when an LLVM one fits.
 - Keep hot paths allocation-light and avoid accidental quadratic behavior.
   Prefer arenas and small-buffer containers; measure and profile before adding

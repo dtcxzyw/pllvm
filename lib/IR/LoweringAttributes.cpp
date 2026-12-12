@@ -12,13 +12,15 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/ModRef.h"
 
+using namespace llvm;
+
 namespace pllvm::lowering {
 
 Lowering::AttributeInfo &Lowering::computeAttributeInfo(semir::AttributeId Id) {
   if (AttributeCache.empty())
     AttributeCache.resize(Sem.Attributes.size());
   AttributeInfo &Info = AttributeCache[Id.getRawEncoding()];
-  llvm::StringRef Name = Sem.Names.get(Sem.Attributes.get(Id).Name);
+  StringRef Name = Sem.Names.get(Sem.Attributes.get(Id).Name);
   Info.Flags = AttributeInitialized;
   if (Name == "may_unwind") {
     Info.Flags |= AttributePseudo | AttributeMayUnwind;
@@ -31,7 +33,7 @@ Lowering::AttributeInfo &Lowering::computeAttributeInfo(semir::AttributeId Id) {
 
 llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
   const semir::Attribute &Attr = Sem.Attributes.get(Id);
-  llvm::StringRef Name = Sem.Names.get(Attr.Name);
+  StringRef Name = Sem.Names.get(Attr.Name);
   switch (Attr.Kind) {
   case semir::AttributeKind::Enum: {
     llvm::Attribute::AttrKind Kind = llvm::Attribute::getAttrKindFromName(Name);
@@ -42,10 +44,10 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
   case semir::AttributeKind::String: {
     if (Attr.Text.isValid())
       return llvm::Attribute::get(Context, Name, Sem.Names.get(Attr.Text));
-    llvm::StringRef ActualName = Name;
-    llvm::StringRef Value;
+    StringRef ActualName = Name;
+    StringRef Value;
     size_t Equals = Name.find('=');
-    if (Equals != llvm::StringRef::npos) {
+    if (Equals != StringRef::npos) {
       ActualName = Name.take_front(Equals);
       Value = Name.drop_front(Equals + 1);
     }
@@ -71,10 +73,10 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
     return llvm::Attribute::get(Context, Name);
   case semir::AttributeKind::Memory:
     return llvm::Attribute::getWithMemoryEffects(
-        Context, llvm::MemoryEffects::createFromIntValue(Attr.Data0));
+        Context, MemoryEffects::createFromIntValue(Attr.Data0));
   case semir::AttributeKind::Captures:
     return llvm::Attribute::getWithCaptureInfo(
-        Context, llvm::CaptureInfo::createFromIntValue(Attr.Data0));
+        Context, CaptureInfo::createFromIntValue(Attr.Data0));
   case semir::AttributeKind::AllocSize: {
     std::optional<unsigned> NumElems;
     if (!Attr.Values.empty())
@@ -84,18 +86,18 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
   }
   case semir::AttributeKind::Range: {
     llvm::Type *RangeType = getType(Attr.Type);
-    auto *IntegerType = llvm::dyn_cast<llvm::IntegerType>(RangeType);
+    auto *IntegerType = dyn_cast<llvm::IntegerType>(RangeType);
     if (!IntegerType)
       return llvm::Attribute();
-    llvm::StringRef Payload = Sem.Names.get(Attr.Text);
-    llvm::SmallVector<llvm::StringRef, 2> Parts;
+    StringRef Payload = Sem.Names.get(Attr.Text);
+    SmallVector<StringRef, 2> Parts;
     Payload.split(Parts, ' ', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
     if (Parts.size() != 2)
       return llvm::Attribute();
     unsigned Width = IntegerType->getBitWidth();
-    llvm::APInt Low(Width, Parts[0], 10);
-    llvm::APInt High(Width, Parts[1], 10);
-    llvm::ConstantRange Range(Low, High);
+    APInt Low(Width, Parts[0], 10);
+    APInt High(Width, Parts[1], 10);
+    ConstantRange Range(Low, High);
     return llvm::Attribute::get(Context, llvm::Attribute::Range, Range);
   }
   case semir::AttributeKind::VScaleRange: {
@@ -107,30 +109,27 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
   }
   case semir::AttributeKind::AllocKind: {
     uint64_t Kind = 0;
-    llvm::StringRef Payload = Sem.Names.get(Attr.Text);
-    llvm::SmallVector<llvm::StringRef, 4> Parts;
+    StringRef Payload = Sem.Names.get(Attr.Text);
+    SmallVector<StringRef, 4> Parts;
     Payload.split(Parts, ',', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
-    for (llvm::StringRef Part : Parts) {
+    for (StringRef Part : Parts) {
       Part = Part.trim();
-      Kind |=
-          llvm::StringSwitch<uint64_t>(Part)
-              .Case("alloc", static_cast<uint64_t>(llvm::AllocFnKind::Alloc))
-              .Case("realloc",
-                    static_cast<uint64_t>(llvm::AllocFnKind::Realloc))
-              .Case("free", static_cast<uint64_t>(llvm::AllocFnKind::Free))
-              .Case("uninitialized",
-                    static_cast<uint64_t>(llvm::AllocFnKind::Uninitialized))
-              .Case("zeroed", static_cast<uint64_t>(llvm::AllocFnKind::Zeroed))
-              .Case("aligned",
-                    static_cast<uint64_t>(llvm::AllocFnKind::Aligned))
-              .Default(0);
+      Kind |= StringSwitch<uint64_t>(Part)
+                  .Case("alloc", static_cast<uint64_t>(AllocFnKind::Alloc))
+                  .Case("realloc", static_cast<uint64_t>(AllocFnKind::Realloc))
+                  .Case("free", static_cast<uint64_t>(AllocFnKind::Free))
+                  .Case("uninitialized",
+                        static_cast<uint64_t>(AllocFnKind::Uninitialized))
+                  .Case("zeroed", static_cast<uint64_t>(AllocFnKind::Zeroed))
+                  .Case("aligned", static_cast<uint64_t>(AllocFnKind::Aligned))
+                  .Default(0);
     }
-    return llvm::Attribute::getWithAllocKind(
-        Context, static_cast<llvm::AllocFnKind>(Kind));
+    return llvm::Attribute::getWithAllocKind(Context,
+                                             static_cast<AllocFnKind>(Kind));
   }
   case semir::AttributeKind::NoFPClass:
     return llvm::Attribute::getWithNoFPClass(
-        Context, static_cast<llvm::FPClassTest>(Attr.Data0));
+        Context, static_cast<FPClassTest>(Attr.Data0));
   case semir::AttributeKind::Alignment:
     return llvm::Attribute::getWithAlignment(
         Context, llvm::Align(Attr.Value ? Attr.Value : 1));
@@ -157,16 +156,16 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
     return llvm::Attribute::get(Context, llvm::Attribute::ElementType,
                                 getType(Attr.Type));
   case semir::AttributeKind::Initializes: {
-    llvm::StringRef Payload = Sem.Names.get(Attr.Text);
-    llvm::SmallVector<llvm::ConstantRange, 2> Ranges;
+    StringRef Payload = Sem.Names.get(Attr.Text);
+    SmallVector<ConstantRange, 2> Ranges;
     while (!Payload.empty()) {
       Payload = Payload.drop_front(Payload.find_first_not_of(",()"));
       if (Payload.empty())
         break;
       size_t Close = Payload.find(')');
-      llvm::StringRef RangeText = Payload.take_front(Close);
-      llvm::StringRef LowText;
-      llvm::StringRef HighText;
+      StringRef RangeText = Payload.take_front(Close);
+      StringRef LowText;
+      StringRef HighText;
       std::tie(LowText, HighText) = RangeText.split(',');
       LowText = LowText.trim();
       HighText = HighText.trim();
@@ -174,46 +173,46 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
       uint64_t High = 0;
       if (LowText.getAsInteger(10, Low) || HighText.getAsInteger(10, High))
         break;
-      Ranges.emplace_back(llvm::APInt(64, Low), llvm::APInt(64, High));
-      Payload = Close == llvm::StringRef::npos ? llvm::StringRef()
-                                               : Payload.drop_front(Close + 1);
+      Ranges.emplace_back(APInt(64, Low), APInt(64, High));
+      Payload = Close == StringRef::npos ? StringRef()
+                                         : Payload.drop_front(Close + 1);
     }
     if (Ranges.empty())
       return llvm::Attribute();
     return llvm::Attribute::get(Context, llvm::Attribute::Initializes,
-                                llvm::ArrayRef<llvm::ConstantRange>(Ranges));
+                                ArrayRef<ConstantRange>(Ranges));
   }
   case semir::AttributeKind::UWTable:
     return llvm::Attribute::getWithUWTableKind(
-        Context, static_cast<llvm::UWTableKind>(Attr.Value));
+        Context, static_cast<UWTableKind>(Attr.Value));
   case semir::AttributeKind::DenormalFPEnv: {
-    llvm::StringRef Payload = Sem.Names.get(Attr.Text);
-    auto ParseMode = [](llvm::StringRef Text) {
-      llvm::DenormalMode::DenormalModeKind Output =
-          llvm::StringSwitch<llvm::DenormalMode::DenormalModeKind>(Text)
-              .Case("ieee", llvm::DenormalMode::IEEE)
-              .Case("preservesign", llvm::DenormalMode::PreserveSign)
-              .Case("positivezero", llvm::DenormalMode::PositiveZero)
-              .Case("dynamic", llvm::DenormalMode::Dynamic)
-              .Default(llvm::DenormalMode::Invalid);
+    StringRef Payload = Sem.Names.get(Attr.Text);
+    auto ParseMode = [](StringRef Text) {
+      DenormalMode::DenormalModeKind Output =
+          StringSwitch<DenormalMode::DenormalModeKind>(Text)
+              .Case("ieee", DenormalMode::IEEE)
+              .Case("preservesign", DenormalMode::PreserveSign)
+              .Case("positivezero", DenormalMode::PositiveZero)
+              .Case("dynamic", DenormalMode::Dynamic)
+              .Default(DenormalMode::Invalid);
       return Output;
     };
-    auto ParseEntry = [&](llvm::StringRef Text) {
-      llvm::StringRef OutputText;
-      llvm::StringRef InputText;
+    auto ParseEntry = [&](StringRef Text) {
+      StringRef OutputText;
+      StringRef InputText;
       std::tie(OutputText, InputText) = Text.split('|');
       auto Output = ParseMode(OutputText.trim());
       auto Input = InputText.empty() ? Output : ParseMode(InputText.trim());
-      return llvm::DenormalMode(Output, Input);
+      return DenormalMode(Output, Input);
     };
-    llvm::SmallVector<llvm::StringRef, 2> Entries;
+    SmallVector<StringRef, 2> Entries;
     Payload.split(Entries, ',', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
-    llvm::DenormalMode DefaultMode = llvm::DenormalMode::getIEEE();
-    llvm::DenormalMode FloatMode = llvm::DenormalMode::getInvalid();
-    for (llvm::StringRef Entry : Entries) {
+    DenormalMode DefaultMode = DenormalMode::getIEEE();
+    DenormalMode FloatMode = DenormalMode::getInvalid();
+    for (StringRef Entry : Entries) {
       Entry = Entry.trim();
-      llvm::StringRef TypeText;
-      llvm::StringRef ModeText;
+      StringRef TypeText;
+      StringRef ModeText;
       std::tie(TypeText, ModeText) = Entry.split(':');
       if (!ModeText.empty())
         FloatMode = ParseEntry(ModeText);
@@ -223,39 +222,38 @@ llvm::Attribute Lowering::computeAttribute(semir::AttributeId Id) {
     return llvm::Attribute::get(
         Context, llvm::Attribute::DenormalFPEnv,
         static_cast<uint64_t>(
-            llvm::DenormalFPEnv(DefaultMode, FloatMode).toIntValue()));
+            DenormalFPEnv(DefaultMode, FloatMode).toIntValue()));
   }
   case semir::AttributeKind::DeadOnReturn:
     return llvm::Attribute::getWithDeadOnReturnInfo(
-        Context, Attr.Values.empty() ? llvm::DeadOnReturnInfo()
-                                     : llvm::DeadOnReturnInfo(Attr.Value));
+        Context, Attr.Values.empty() ? DeadOnReturnInfo()
+                                     : DeadOnReturnInfo(Attr.Value));
   }
   return llvm::Attribute();
 }
 
-llvm::AttributeSet
-Lowering::getAttributeSet(llvm::ArrayRef<semir::AttributeId> Attributes) {
-  llvm::AttrBuilder Builder(Context);
+AttributeSet
+Lowering::getAttributeSet(ArrayRef<semir::AttributeId> Attributes) {
+  AttrBuilder Builder(Context);
   for (semir::AttributeId Id : Attributes) {
     llvm::Attribute Attribute = getAttribute(Id);
     if (Attribute.isValid())
       Builder.addAttribute(Attribute);
   }
-  return llvm::AttributeSet::get(Context, Builder);
+  return AttributeSet::get(Context, Builder);
 }
 
-llvm::AttributeList
-Lowering::getAttributeList(const semir::Function &Function) {
-  llvm::SmallVector<llvm::AttributeSet, 4> Sets;
+AttributeList Lowering::getAttributeList(const semir::Function &Function) {
+  SmallVector<AttributeSet, 4> Sets;
   Sets.resize(
       std::max(Function.Params.size(), Function.ParamAttributes.size()) + 1);
-  llvm::AttrBuilder ReturnBuilder(Context);
+  AttrBuilder ReturnBuilder(Context);
   for (semir::AttributeId Id : Function.ReturnAttributes)
     if (llvm::Attribute Attr = getAttribute(Id); Attr.isValid())
       ReturnBuilder.addAttribute(Attr);
-  Sets[0] = llvm::AttributeSet::get(Context, ReturnBuilder);
+  Sets[0] = AttributeSet::get(Context, ReturnBuilder);
   for (size_t I = 0; I != Function.ParamAttributes.size(); ++I) {
-    llvm::AttrBuilder Builder(Context);
+    AttrBuilder Builder(Context);
     bool Any = false;
     for (semir::AttributeId Id : Function.ParamAttributes[I]) {
       llvm::Attribute Attr = getAttribute(Id);
@@ -265,19 +263,17 @@ Lowering::getAttributeList(const semir::Function &Function) {
       Any = true;
     }
     if (Any)
-      Sets[I + 1] = llvm::AttributeSet::get(Context, Builder);
+      Sets[I + 1] = AttributeSet::get(Context, Builder);
   }
-  llvm::AttrBuilder FunctionBuilder(Context);
+  AttrBuilder FunctionBuilder(Context);
   for (semir::AttributeId Id : Function.Attributes) {
     llvm::Attribute Attr = getAttribute(Id);
     if (Attr.isValid())
       FunctionBuilder.addAttribute(Attr);
   }
-  llvm::AttributeSet FunctionSet =
-      llvm::AttributeSet::get(Context, FunctionBuilder);
-  return llvm::AttributeList::get(
-      Context, FunctionSet, Sets[0],
-      llvm::ArrayRef<llvm::AttributeSet>(Sets).drop_front());
+  AttributeSet FunctionSet = AttributeSet::get(Context, FunctionBuilder);
+  return AttributeList::get(Context, FunctionSet, Sets[0],
+                            ArrayRef<AttributeSet>(Sets).drop_front());
 }
 
 void Lowering::applyAttributes(const semir::Function &Function,
@@ -286,15 +282,14 @@ void Lowering::applyAttributes(const semir::Function &Function,
   if (Function.Alignment)
     LlvmFn->setAlignment(llvm::Align(Function.Alignment));
   if (Function.PreferredAlignment)
-    LlvmFn->setPreferredAlignment(
-        llvm::MaybeAlign(Function.PreferredAlignment));
+    LlvmFn->setPreferredAlignment(MaybeAlign(Function.PreferredAlignment));
   // Sections are attached in lowerFunction because they are not attributes.
 }
 
-llvm::FastMathFlags Lowering::getFastMath(semir::InstId Id,
-                                          const semir::Function &Function,
-                                          bool AllowDefaults) const {
-  llvm::FastMathFlags Flags;
+FastMathFlags Lowering::getFastMath(semir::InstId Id,
+                                    const semir::Function &Function,
+                                    bool AllowDefaults) const {
+  FastMathFlags Flags;
   uint16_t Encoded = Sem.Insts.getExtra(Id).FastMathFlags;
   bool ExplicitFlags = (Sem.Insts.get(Id).Flags & (1 << 7)) != 0;
   if (!ExplicitFlags && AllowDefaults && !Function.HasFastMathDefaults &&
@@ -324,26 +319,26 @@ unsigned Lowering::getPredicate(semir::Opcode Opcode,
   return decodeICmpPredicate(Predicate);
 }
 
-llvm::AtomicOrdering Lowering::getAtomicOrdering(uint16_t Encoded) const {
+AtomicOrdering Lowering::getAtomicOrdering(uint16_t Encoded) const {
   switch (Encoded) {
   case 1:
-    return llvm::AtomicOrdering::Unordered;
+    return AtomicOrdering::Unordered;
   case 2:
-    return llvm::AtomicOrdering::Monotonic;
+    return AtomicOrdering::Monotonic;
   case 4:
-    return llvm::AtomicOrdering::Acquire;
+    return AtomicOrdering::Acquire;
   case 5:
-    return llvm::AtomicOrdering::Release;
+    return AtomicOrdering::Release;
   case 6:
-    return llvm::AtomicOrdering::AcquireRelease;
+    return AtomicOrdering::AcquireRelease;
   default:
-    return llvm::AtomicOrdering::SequentiallyConsistent;
+    return AtomicOrdering::SequentiallyConsistent;
   }
 }
 
-llvm::SyncScope::ID Lowering::getSyncScope(uint32_t Encoded) const {
+SyncScope::ID Lowering::getSyncScope(uint32_t Encoded) const {
   if (Encoded == semir::NameId::Invalid)
-    return llvm::SyncScope::System;
+    return SyncScope::System;
   return Context.getOrInsertSyncScopeID(Sem.Names.get(semir::NameId(Encoded)));
 }
 

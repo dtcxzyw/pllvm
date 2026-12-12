@@ -16,13 +16,14 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 extern "C" void pllvmMetaJitResetError();
 
 namespace pllvm::meta {
 
 llvm::Error Compiler::compile(const FunctionDefinition &Definition,
-                              llvm::ArrayRef<Value> Arguments,
-                              llvm::StringRef FunctionName,
+                              ArrayRef<Value> Arguments, StringRef FunctionName,
                               unsigned &ParameterCount, bool &VarArg) {
   CompileError.clear();
   I8 = Builder.integerType(8);
@@ -31,46 +32,45 @@ llvm::Error Compiler::compile(const FunctionDefinition &Definition,
   Ptr = Builder.pointerType();
   if (I8 == builder::InvalidHandle || I1 == builder::InvalidHandle ||
       I64 == builder::InvalidHandle || Ptr == builder::InvalidHandle)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "cannot create meta JIT types");
+    return createStringError(inconvertibleErrorCode(),
+                             "cannot create meta JIT types");
   Emitter = std::make_unique<BuilderEmitter>(RuntimeRef, Builder, I64, Ptr, I8,
                                              I1, FunctionName);
   builder::Handle FunctionType = Builder.functionType(I64, {Ptr});
   builder::Handle Function = Builder.function(FunctionType, FunctionName);
   if (Function == builder::InvalidHandle)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "cannot create meta JIT function");
+    return createStringError(inconvertibleErrorCode(),
+                             "cannot create meta JIT function");
   builder::Handle Entry = Builder.block(Function, "entry");
   if (Entry == builder::InvalidHandle)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "cannot create meta JIT entry");
+    return createStringError(inconvertibleErrorCode(),
+                             "cannot create meta JIT entry");
   auto Compiled = compileBody(Definition, Function, Entry, Arguments,
                               ParameterCount, VarArg);
   if (!Compiled) {
-    std::string Error = llvm::toString(Compiled.takeError());
+    std::string Error = toString(Compiled.takeError());
     if (!CompileError.empty())
       Error = CompileError;
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   Error.c_str());
+    return createStringError(inconvertibleErrorCode(), "%s", Error.c_str());
   }
   if (!*Compiled)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "meta function has no return");
+    return createStringError(inconvertibleErrorCode(),
+                             "meta function has no return");
   for (const DeferredPhiIncoming &Deferred : DeferredPhiIncomings) {
     auto Found = Values.find(Deferred.Name);
     if (Found == Values.end())
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "unresolved phi incoming value '" +
-                                         Deferred.Name + "'");
+      return createStringError(inconvertibleErrorCode(),
+                               "unresolved phi incoming value '" +
+                                   Deferred.Name + "'");
     if (!Builder.setPhiIncoming(Deferred.Phi, Deferred.Index, Found->second))
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "cannot resolve phi incoming value '" +
-                                         Deferred.Name + "'");
+      return createStringError(inconvertibleErrorCode(),
+                               "cannot resolve phi incoming value '" +
+                                   Deferred.Name + "'");
   }
   std::string Error;
   if (!Builder.verify(Error))
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "meta JIT verification: " + Error);
+    return createStringError(inconvertibleErrorCode(),
+                             "meta JIT verification: " + Error);
   return llvm::Error::success();
 }
 
@@ -79,15 +79,15 @@ JITExecutor::JITExecutor(Runtime &Runtime, DiagnosticEngine &Diagnostics)
   (void)Diagnostics;
 }
 
-llvm::Expected<Value> JITExecutor::execute(const FunctionDefinition &Definition,
-                                           llvm::ArrayRef<Value> Arguments) {
+Expected<Value> JITExecutor::execute(const FunctionDefinition &Definition,
+                                     ArrayRef<Value> Arguments) {
   EngineCache Cache;
   return executeWithCache(RuntimeRef, Cache, Definition, Arguments);
 }
 
-llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
-                                       const FunctionDefinition &Definition,
-                                       llvm::ArrayRef<Value> Arguments) {
+Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
+                                 const FunctionDefinition &Definition,
+                                 ArrayRef<Value> Arguments) {
   if (!Cache.Jit) {
     auto JitOrErr = JIT::create();
     if (!JitOrErr)
@@ -95,7 +95,7 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     Cache.Jit = std::move(*JitOrErr);
   }
 
-  llvm::SmallString<128> Key;
+  SmallString<128> Key;
   appendDefinitionKey(Key, Definition);
   auto Cached = Cache.Functions.find(Key);
   uint64_t Address = 0;
@@ -105,12 +105,12 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     if (Arguments.size() < Cached->second.ParameterCount ||
         (!Cached->second.VarArg &&
          Cached->second.ParameterCount != Arguments.size()))
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "meta argument count mismatch");
+      return createStringError(inconvertibleErrorCode(),
+                               "meta argument count mismatch");
     Address = Cached->second.Address;
   } else {
-    llvm::SmallString<32> SymbolName;
-    llvm::raw_svector_ostream(SymbolName)
+    SmallString<32> SymbolName;
+    raw_svector_ostream(SymbolName)
         << "__pllvm_meta_jit_" << Cache.NextFunctionId++;
     builder::Builder Builder(Cache.Jit->getContext(), "pllvm-meta");
     Compiler Compiler(Runtime, Builder);
@@ -133,7 +133,7 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
         Key, CompiledDefinition{Address, ParameterCount, VarArg});
   }
 
-  llvm::SmallVector<uint64_t, 8> Boxed;
+  SmallVector<uint64_t, 8> Boxed;
   Boxed.reserve(Arguments.size());
   for (const Value &Argument : Arguments)
     Boxed.push_back(boxValue(Argument));
@@ -145,14 +145,14 @@ llvm::Expected<Value> executeWithCache(Runtime &Runtime, EngineCache &Cache,
     return Result.takeError();
   if (std::string ErrorMessage = takePendingMetaJitError();
       !ErrorMessage.empty())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   ErrorMessage.c_str());
+    return createStringError(inconvertibleErrorCode(), "%s",
+                             ErrorMessage.c_str());
   if (Definition.ReturnKind == ValueKind::Void)
     return Value{};
   Value *MetaValue = getValue(*Result);
   if (!MetaValue)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "meta JIT returned an invalid value");
+    return createStringError(inconvertibleErrorCode(),
+                             "meta JIT returned an invalid value");
   Value ResultValue = *MetaValue;
   if (Definition.ReturnKind == ValueKind::Integer &&
       ResultValue.Kind == ValueKind::Integer && Definition.ReturnBits != 0)

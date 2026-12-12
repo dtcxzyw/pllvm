@@ -66,6 +66,8 @@
 #include <functional>
 #include <memory>
 
+using namespace llvm;
+
 namespace pllvm {
 
 enum FastMathFlag : uint16_t {
@@ -102,14 +104,14 @@ public:
       Index = End.getRawEncoding();
     return TokenIndex(Index);
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
@@ -134,7 +136,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -151,33 +153,33 @@ private:
 };
 
 bool isMetadataNodeKind(semir::MetadataKind Kind);
-void addRequiredFeature(llvm::SmallVectorImpl<llvm::StringRef> &Features,
-                        llvm::StringRef Feature);
-llvm::SmallVector<llvm::StringRef, 2>
-explicitIntrinsicFeatures(llvm::StringRef Name, llvm::StringRef Arch);
-std::string unquote(llvm::StringRef Text);
-bool isCIdentifier(llvm::StringRef Name);
-bool isCKeyword(llvm::StringRef Name);
-bool isReservedCName(llvm::StringRef Name);
-bool isValidCName(llvm::StringRef Name);
-std::string cNameKind(llvm::StringRef Attribute);
-std::string stripSigil(llvm::StringRef Text);
-llvm::StringRef stripSigilRef(llvm::StringRef Text, std::string &Storage);
-bool isIntegerTypeName(llvm::StringRef Name);
-bool isByteTypeName(llvm::StringRef Name);
-bool isFloatTypeName(llvm::StringRef Name);
-bool isKnownTemplateConstraint(llvm::StringRef Name);
+void addRequiredFeature(SmallVectorImpl<StringRef> &Features,
+                        StringRef Feature);
+SmallVector<StringRef, 2> explicitIntrinsicFeatures(StringRef Name,
+                                                    StringRef Arch);
+std::string unquote(StringRef Text);
+bool isCIdentifier(StringRef Name);
+bool isCKeyword(StringRef Name);
+bool isReservedCName(StringRef Name);
+bool isValidCName(StringRef Name);
+std::string cNameKind(StringRef Attribute);
+std::string stripSigil(StringRef Text);
+StringRef stripSigilRef(StringRef Text, std::string &Storage);
+bool isIntegerTypeName(StringRef Name);
+bool isByteTypeName(StringRef Name);
+bool isFloatTypeName(StringRef Name);
+bool isKnownTemplateConstraint(StringRef Name);
 bool isTypeStart(const Token &Token);
-bool isTypeKeyword(llvm::StringRef Spelling);
-semir::FloatKind getFloatKind(llvm::StringRef Name);
-const llvm::fltSemantics &getFloatSemantics(semir::FloatKind Kind);
-std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat);
+bool isTypeKeyword(StringRef Spelling);
+semir::FloatKind getFloatKind(StringRef Name);
+const fltSemantics &getFloatSemantics(semir::FloatKind Kind);
+std::optional<unsigned> getPredicate(StringRef Name, bool IsFloat);
 bool isValidAlignment(uint64_t Value);
 bool isIntegerIndexType(const semir::Module &Module, semir::TypeId Type);
 bool isUnresolvedNamedType(const semir::Module &Module, semir::TypeId Type);
-llvm::APInt parseMetadataInteger(llvm::StringRef Text, unsigned Width);
+APInt parseMetadataInteger(StringRef Text, unsigned Width);
 void collectChildNodes(const ParseTree &Tree, NodeId Id,
-                       llvm::SmallVectorImpl<NodeId> &Children);
+                       SmallVectorImpl<NodeId> &Children);
 
 struct Sema::Impl : codegen::CImportHooks,
                     meta::InterpreterHost,
@@ -220,13 +222,12 @@ struct Sema::Impl : codegen::CImportHooks,
 
   struct TemplateDef;
   const MetaFunctionDefinition *
-  findMetaFunction(llvm::StringRef Name) const override {
+  findMetaFunction(StringRef Name) const override {
     auto Found = MetaFunctions.find(Name);
     return Found == MetaFunctions.end() ? nullptr : &Found->second;
   }
 
-  std::optional<llvm::APInt>
-  findMetaConstant(llvm::StringRef Name) const override {
+  std::optional<APInt> findMetaConstant(StringRef Name) const override {
     const ConstValue *Binding = findLocalConst(Name);
     if (!Binding) {
       auto Found = ConstValues.find(Name);
@@ -284,7 +285,7 @@ struct Sema::Impl : codegen::CImportHooks,
       if (auto Constant = getConstValue(Name))
         return *Constant;
     }
-    llvm::APInt Value = parseMetaIntExpr(Cursor, 1024);
+    APInt Value = parseMetaIntExpr(Cursor, 1024);
     Next = Cursor.getIndex();
     unsigned Bits = 64;
     if (Type.isValid() &&
@@ -293,7 +294,7 @@ struct Sema::Impl : codegen::CImportHooks,
     bool InRange = Value.isNegative() ? Value.getSignificantBits() <= Bits
                                       : Value.getActiveBits() <= Bits;
     if (!InRange) {
-      llvm::SmallString<40> Text;
+      SmallString<40> Text;
       Value.toString(Text, 10, true);
       error(DiagnosticID::err_integer_range, Begin,
             {Text.str().str(), std::to_string(Bits)});
@@ -303,15 +304,15 @@ struct Sema::Impl : codegen::CImportHooks,
   }
   void parseAttributeRange(
       TokenIndex Begin, TokenIndex End,
-      llvm::SmallVectorImpl<semir::AttributeId> &Attributes) override {
+      SmallVectorImpl<semir::AttributeId> &Attributes) override {
     TokenCursor Cursor(this->syntax().Tokens, Begin, End);
     parseAttributes(Cursor, Attributes, false);
   }
   void reportError(DiagnosticID Id, TokenIndex Location,
-                   llvm::ArrayRef<std::string> Args) override {
+                   ArrayRef<std::string> Args) override {
     error(Id, Location, Args);
   }
-  semir::FunctionId findFunction(llvm::StringRef Name) override {
+  semir::FunctionId findFunction(StringRef Name) override {
     auto Found = FunctionNames.find(Name);
     if (Found != FunctionNames.end())
       return Found->second;
@@ -322,7 +323,7 @@ struct Sema::Impl : codegen::CImportHooks,
       return TemplateDependencyFunctions[Name];
     return semir::FunctionId();
   }
-  semir::FunctionId findOrCreateDeferredFunction(llvm::StringRef Name,
+  semir::FunctionId findOrCreateDeferredFunction(StringRef Name,
                                                  semir::TypeId ReturnType,
                                                  TokenIndex Location) override {
     auto Existing = DeferredFunctions.find(Name);
@@ -345,39 +346,38 @@ struct Sema::Impl : codegen::CImportHooks,
     DeferredLocations[Id.getRawEncoding()] = Location;
     return Id;
   }
-  const TemplateDef *findTemplateDefinition(llvm::StringRef Name);
-  bool hasTemplate(llvm::StringRef Name) override {
+  const TemplateDef *findTemplateDefinition(StringRef Name);
+  bool hasTemplate(StringRef Name) override {
     return findTemplateDefinition(Name) != nullptr;
   }
-  bool templateParamIsType(llvm::StringRef Name, size_t Index) override {
+  bool templateParamIsType(StringRef Name, size_t Index) override {
     const TemplateDef *Definition = findTemplateDefinition(Name);
     if (!Definition || Index >= Definition->Params.size())
       return false;
     return Definition->Params[Index].ParamKind == TemplateParam::Kind::Type;
   }
-  semir::TypeId templateParamType(llvm::StringRef Name, size_t Index) override {
+  semir::TypeId templateParamType(StringRef Name, size_t Index) override {
     const TemplateDef *Definition = findTemplateDefinition(Name);
     if (!Definition || Index >= Definition->Params.size())
       return semir::TypeId();
     return Definition->Params[Index].Type;
   }
-  semir::FunctionId
-  instantiateTemplate(llvm::StringRef Name,
-                      llvm::ArrayRef<semir::TypeId> TypeArgs,
-                      llvm::ArrayRef<semir::ConstantId> ValueArgs,
-                      TokenIndex Location) override {
+  semir::FunctionId instantiateTemplate(StringRef Name,
+                                        ArrayRef<semir::TypeId> TypeArgs,
+                                        ArrayRef<semir::ConstantId> ValueArgs,
+                                        TokenIndex Location) override {
     const TemplateDef *Definition = findTemplateDefinition(Name);
     if (!Definition)
       return semir::FunctionId();
     return instantiateTemplate(*Definition, TypeArgs, ValueArgs, Location);
   }
-  llvm::StringRef functionTargetCPU() override {
+  StringRef functionTargetCPU() override {
     return ActiveFunctionInfo ? getFunctionTargetCPU(*ActiveFunctionInfo)
-                              : llvm::StringRef();
+                              : StringRef();
   }
-  llvm::StringRef functionTargetFeatures() override {
+  StringRef functionTargetFeatures() override {
     return ActiveFunctionInfo ? getFunctionTargetFeatures(*ActiveFunctionInfo)
-                              : llvm::StringRef();
+                              : StringRef();
   }
   semir::ValueId emitInstruction(const InstructionEmission &Emission) override {
     ParseTree &Tree = this->syntax().Tree;
@@ -483,7 +483,7 @@ struct Sema::Impl : codegen::CImportHooks,
                            : Location);
     for (size_t ArgumentIndex = 0;
          ArgumentIndex != Emission.ArgumentAttributes.size(); ++ArgumentIndex) {
-      llvm::ArrayRef<semir::AttributeId> Argument =
+      ArrayRef<semir::AttributeId> Argument =
           Emission.ArgumentAttributes[ArgumentIndex];
       for (size_t I = 0; I != Argument.size(); ++I) {
         bool HasRange =
@@ -588,30 +588,30 @@ struct Sema::Impl : codegen::CImportHooks,
     return semir::ValueId();
   }
 
-  bool hasFunction(llvm::StringRef Name) const override {
+  bool hasFunction(StringRef Name) const override {
     return FunctionNames.count(Name) != 0;
   }
-  void addFunction(llvm::StringRef Name, semir::FunctionId Id) override {
+  void addFunction(StringRef Name, semir::FunctionId Id) override {
     FunctionNames[Name] = Id;
     if (CurrentCImportPublic)
       Module.Functions[Id.getRawEncoding()].IsExported = true;
   }
-  bool hasGlobal(llvm::StringRef Name) const override {
+  bool hasGlobal(StringRef Name) const override {
     return GlobalNames.count(Name) != 0;
   }
-  void addGlobal(llvm::StringRef Name, semir::GlobalId Id) override {
+  void addGlobal(StringRef Name, semir::GlobalId Id) override {
     GlobalNames[Name] = Id;
     if (CurrentCImportPublic)
       Module.Globals[Id.getRawEncoding()].IsExported = true;
   }
-  bool hasConstant(llvm::StringRef Name) const override {
+  bool hasConstant(StringRef Name) const override {
     return findLocalConst(Name) || ConstValues.count(Name) != 0;
   }
-  void addConstant(llvm::StringRef Name, semir::TypeId Type,
+  void addConstant(StringRef Name, semir::TypeId Type,
                    semir::ConstantId Value) override {
     storeConstant(Name, ConstValue{Type, Value}, TokenIndex());
   }
-  void addNamedType(llvm::StringRef Name, semir::TypeId Type) override {
+  void addNamedType(StringRef Name, semir::TypeId Type) override {
     NamedTypes[Name] = Type;
     if (!CurrentCImportPublic)
       return;
@@ -636,34 +636,33 @@ struct Sema::Impl : codegen::CImportHooks,
     /// Module that defined an imported inline function, used to resolve
     /// declarations the body references.
     const semir::Module *SourceModule = nullptr;
-    llvm::StringMap<semir::MetadataId> MetadataDefs;
-    llvm::SmallVector<std::string, 0> ParamNames;
+    StringMap<semir::MetadataId> MetadataDefs;
+    SmallVector<std::string, 0> ParamNames;
   };
 
-  llvm::SmallVector<FunctionInfo, 0> FunctionInfos;
-  llvm::SmallVector<NodeId, 0> TypeDefinitionNodes;
-  llvm::StringMap<NodeId> TypeDefinitionNodesByName;
-  llvm::StringSet<> ParsedTypeBodies;
-  llvm::StringSet<> TypeBodiesInProgress;
-  llvm::StringMap<NodeId> ConstDefinitionNodes;
-  llvm::StringSet<> ConstsInProgress;
-  llvm::DenseMap<unsigned, llvm::SmallVector<semir::AttributeId, 0>>
-      AttributeGroups;
-  llvm::StringMap<semir::TypeId> NamedTypes;
-  llvm::StringMap<semir::FunctionId> FunctionNames;
-  llvm::StringMap<semir::GlobalId> GlobalNames;
-  llvm::StringSet<> AliasNames;
-  llvm::StringMap<semir::AliasId> AliasIds;
-  llvm::StringSet<> ImportedSymbols;
-  llvm::StringSet<> UsedImportedSymbols;
-  llvm::StringMap<semir::ValueId> NamedValues;
+  SmallVector<FunctionInfo, 0> FunctionInfos;
+  SmallVector<NodeId, 0> TypeDefinitionNodes;
+  StringMap<NodeId> TypeDefinitionNodesByName;
+  StringSet<> ParsedTypeBodies;
+  StringSet<> TypeBodiesInProgress;
+  StringMap<NodeId> ConstDefinitionNodes;
+  StringSet<> ConstsInProgress;
+  DenseMap<unsigned, SmallVector<semir::AttributeId, 0>> AttributeGroups;
+  StringMap<semir::TypeId> NamedTypes;
+  StringMap<semir::FunctionId> FunctionNames;
+  StringMap<semir::GlobalId> GlobalNames;
+  StringSet<> AliasNames;
+  StringMap<semir::AliasId> AliasIds;
+  StringSet<> ImportedSymbols;
+  StringSet<> UsedImportedSymbols;
+  StringMap<semir::ValueId> NamedValues;
   /// Block labels are looked up for every branch and, unlike named values,
   /// their keys are not needed after the function body is lowered.  Keep the
   /// owning label strings in a vector that is reserved up front and use a dense
   /// map from those stable views to block ids, so registering a block does not
   /// allocate a hash-map entry.
   std::vector<std::string> NamedBlockLabels;
-  llvm::DenseMap<llvm::StringRef, semir::BlockId> NamedBlocks;
+  DenseMap<StringRef, semir::BlockId> NamedBlocks;
   struct DeferredLocalUse {
     semir::ValueId Placeholder;
     TokenIndex Location;
@@ -671,11 +670,10 @@ struct Sema::Impl : codegen::CImportHooks,
   /// Phi operands may refer to values defined later in the textual function
   /// body, as long as the definition dominates the incoming edge.  Keep one
   /// placeholder per unresolved use, grouped by function and symbol.
-  llvm::DenseMap<uint32_t,
-                 llvm::StringMap<llvm::SmallVector<DeferredLocalUse, 2>>>
+  DenseMap<uint32_t, StringMap<SmallVector<DeferredLocalUse, 2>>>
       DeferredLocalUses;
   semir::FunctionId CurrentFunction;
-  llvm::StringMap<semir::ComdatId> Comdats;
+  StringMap<semir::ComdatId> Comdats;
   std::unique_ptr<codegen::CImporter> CImporterState;
   /// Set while importing the declarations of a `pub importC` statement.
   bool CurrentCImportPublic = false;
@@ -695,7 +693,7 @@ struct Sema::Impl : codegen::CImportHooks,
     std::string Target;
     bool Union = false;
     bool Packed = false;
-    llvm::SmallVector<CFieldInfo, 0> Fields;
+    SmallVector<CFieldInfo, 0> Fields;
   };
   struct CEnumMember {
     std::string Name;
@@ -705,7 +703,7 @@ struct Sema::Impl : codegen::CImportHooks,
     NodeId Node;
     std::string Name;
     std::string Target;
-    llvm::SmallVector<CEnumMember, 0> Members;
+    SmallVector<CEnumMember, 0> Members;
   };
   struct CTypedefInfo {
     NodeId Node;
@@ -713,21 +711,21 @@ struct Sema::Impl : codegen::CImportHooks,
     std::string Target;
     CFieldInfo Type;
   };
-  llvm::SmallVector<CRecordInfo, 0> CRecords;
-  llvm::SmallVector<CEnumInfo, 0> CEnums;
-  llvm::SmallVector<CTypedefInfo, 0> CTypedefs;
-  llvm::StringMap<std::string> CLinkNames;
-  llvm::StringMap<std::string> CIdentifierNames;
-  llvm::StringMap<semir::MetadataId> MetadataDefs;
+  SmallVector<CRecordInfo, 0> CRecords;
+  SmallVector<CEnumInfo, 0> CEnums;
+  SmallVector<CTypedefInfo, 0> CTypedefs;
+  StringMap<std::string> CLinkNames;
+  StringMap<std::string> CIdentifierNames;
+  StringMap<semir::MetadataId> MetadataDefs;
   struct ConstValue {
     semir::TypeId Type;
     semir::ConstantId Value;
   };
   struct ConstScope {
-    llvm::StringMap<ConstValue> Values;
+    StringMap<ConstValue> Values;
   };
-  llvm::StringMap<ConstValue> ConstValues;
-  llvm::SmallVector<ConstScope, 4> LocalConstScopes;
+  StringMap<ConstValue> ConstValues;
+  SmallVector<ConstScope, 4> LocalConstScopes;
 
   struct TemplateParam {
     enum class Kind { Type, Integer, Float, String } ParamKind = Kind::Type;
@@ -748,26 +746,26 @@ struct Sema::Impl : codegen::CImportHooks,
     TokenIndex ParamsEnd;
     TokenIndex BodyOpen;
     TokenIndex BodyClose;
-    llvm::SmallVector<TemplateParam, 0> Params;
-    llvm::SmallVector<semir::AttributeId, 0> Attributes;
+    SmallVector<TemplateParam, 0> Params;
+    SmallVector<semir::AttributeId, 0> Attributes;
     bool HasFastMathDefaults = false;
     uint16_t FastMathFlags = 0;
     semir::NameId TargetCpu;
     semir::NameId TargetFeatures;
     semir::NameId TuneCpu;
-    llvm::StringMap<semir::MetadataId> MetadataDefs;
+    StringMap<semir::MetadataId> MetadataDefs;
   };
-  llvm::StringMap<TemplateDef> Templates;
+  StringMap<TemplateDef> Templates;
   const semir::Module *ActiveTemplateModule = nullptr;
-  llvm::StringMap<semir::TypeId> TemplateDependencyTypes;
-  llvm::StringMap<semir::ConstantId> TemplateDependencyConstants;
-  llvm::StringMap<semir::FunctionId> TemplateDependencyFunctions;
-  llvm::StringMap<semir::FunctionId> DeferredFunctions;
-  llvm::DenseMap<uint32_t, TokenIndex> DeferredLocations;
-  llvm::StringSet<> TemplateDependencyTemplates;
-  llvm::DenseMap<uint32_t, semir::TypeId> TemplateTypeImportCache;
-  llvm::DenseMap<uint32_t, semir::ConstantId> TemplateConstantImportCache;
-  llvm::SmallVector<std::unique_ptr<ParsedFile>, 0> ImportedFiles;
+  StringMap<semir::TypeId> TemplateDependencyTypes;
+  StringMap<semir::ConstantId> TemplateDependencyConstants;
+  StringMap<semir::FunctionId> TemplateDependencyFunctions;
+  StringMap<semir::FunctionId> DeferredFunctions;
+  DenseMap<uint32_t, TokenIndex> DeferredLocations;
+  StringSet<> TemplateDependencyTemplates;
+  DenseMap<uint32_t, semir::TypeId> TemplateTypeImportCache;
+  DenseMap<uint32_t, semir::ConstantId> TemplateConstantImportCache;
+  SmallVector<std::unique_ptr<ParsedFile>, 0> ImportedFiles;
   const ParseTree *TypeIndexTree = nullptr;
   size_t TypeIndexSize = 0;
   /// Type node with the widest token range that starts at each token, indexed
@@ -777,7 +775,7 @@ struct Sema::Impl : codegen::CImportHooks,
   /// sharing a start token is always indexed after the narrower ones.
   /// Narrower nodes that start at the same token are descendants of this node
   /// and are found in its subtree when a cursor ends inside it.
-  llvm::SmallVector<uint32_t, 0> WidestTypeNodeAt;
+  SmallVector<uint32_t, 0> WidestTypeNodeAt;
 
   struct ProcValue {
     enum class Kind {
@@ -801,11 +799,11 @@ struct Sema::Impl : codegen::CImportHooks,
       Code,
     } ValueKind = Kind::Invalid;
     uint64_t ID = 0;
-    llvm::APInt Integer{64, 0};
-    llvm::APFloat Float{llvm::APFloat::IEEEdouble()};
+    APInt Integer{64, 0};
+    APFloat Float{APFloat::IEEEdouble()};
     std::string Text;
-    llvm::SmallVector<uint64_t, 0> Elements;
-    llvm::SmallVector<Kind, 0> ElementKinds;
+    SmallVector<uint64_t, 0> Elements;
+    SmallVector<Kind, 0> ElementKinds;
     std::shared_ptr<const meta::CodeFragment> Fragment;
   };
   static uint64_t procInt(const ProcValue &Value) {
@@ -813,9 +811,9 @@ struct Sema::Impl : codegen::CImportHooks,
   }
   using ProcMacroDef = ProcMacroDefinition;
   using MetaFunctionDef = MetaFunctionDefinition;
-  llvm::StringMap<ProcMacroDef> ProcMacros;
-  llvm::StringMap<MetaFunctionDef> MetaFunctions;
-  llvm::StringMap<meta::Value> MetaFunctionCache;
+  StringMap<ProcMacroDef> ProcMacros;
+  StringMap<MetaFunctionDef> MetaFunctions;
+  StringMap<meta::Value> MetaFunctionCache;
   semir::BlockId ActiveProcBlock;
   uint32_t ActiveProcInsertionPoint = ~0u;
   TokenIndex ActiveProcInvocation;
@@ -823,7 +821,7 @@ struct Sema::Impl : codegen::CImportHooks,
     semir::BlockId Block;
     size_t Index = 0;
   };
-  llvm::SmallVector<InsertionPoint, 8> InsertionPoints;
+  SmallVector<InsertionPoint, 8> InsertionPoints;
   semir::BlockId ActiveSplitContinuation;
   uint32_t CurrentInsertionPoint = ~0u;
   bool RanProcMacro = false;
@@ -836,7 +834,7 @@ struct Sema::Impl : codegen::CImportHooks,
     const TokenizedBuffer *Tokens = nullptr;
     TokenIndex Invocation;
   };
-  llvm::SmallVector<ExecutionScopeState, 4> ExecutionScopes;
+  SmallVector<ExecutionScopeState, 4> ExecutionScopes;
 
   TokenIndex normalizeExecutionLocation(TokenIndex Location) const {
     if (ExecutionScopes.empty())
@@ -865,40 +863,36 @@ struct Sema::Impl : codegen::CImportHooks,
     bool AllowBuilder;
     CompileTimeRuntime(Impl &Self, bool AllowBuilder)
         : Self(Self), AllowBuilder(AllowBuilder) {}
-    llvm::Expected<meta::Value> findConstant(llvm::StringRef Name) override {
+    Expected<meta::Value> findConstant(StringRef Name) override {
       return Self.findMetaConstantValue(Name);
     }
-    llvm::Expected<meta::Value> call(llvm::StringRef Callee,
-                                     llvm::ArrayRef<meta::Value> Arguments,
-                                     TokenIndex Location) override {
+    Expected<meta::Value> call(StringRef Callee,
+                               ArrayRef<meta::Value> Arguments,
+                               TokenIndex Location) override {
       return Self.callCompileTime(Callee, Arguments, Location, AllowBuilder);
     }
-    llvm::Expected<meta::Value> resolveType(llvm::StringRef Spelling,
-                                            TokenIndex Location) override {
+    Expected<meta::Value> resolveType(StringRef Spelling,
+                                      TokenIndex Location) override {
       return Self.resolveTypeValue(Spelling, Location);
     }
-    llvm::StringRef dataLayout() const override {
-      return Self.Options.DataLayout;
-    }
-    llvm::Expected<meta::Value>
-    evaluatePredicate(llvm::StringRef Expression,
-                      TokenIndex Location) override {
+    StringRef dataLayout() const override { return Self.Options.DataLayout; }
+    Expected<meta::Value> evaluatePredicate(StringRef Expression,
+                                            TokenIndex Location) override {
       (void)Location;
       return meta::Value::integer(
-          llvm::APInt(1, Self.ConfigData.evaluate(Expression) ? 1 : 0));
+          APInt(1, Self.ConfigData.evaluate(Expression) ? 1 : 0));
     }
     bool allowsBuilderCalls() const override { return AllowBuilder; }
   };
-  llvm::StringSet<> ActiveMetaCalls;
+  StringSet<> ActiveMetaCalls;
 
-  llvm::StringMap<semir::TypeId> TypeBindings;
-  llvm::StringMap<semir::ConstantId> ConstBindings;
-  llvm::StringMap<semir::FunctionId> InstantiationCache;
+  StringMap<semir::TypeId> TypeBindings;
+  StringMap<semir::ConstantId> ConstBindings;
+  StringMap<semir::FunctionId> InstantiationCache;
   unsigned InstantiationDepth = 0;
   TokenIndex ActiveInstantiationLocation;
   std::string ActiveInstantiationArguments;
-  llvm::SmallVector<std::pair<SourceLocation, std::string>, 0>
-      InstantiationStack;
+  SmallVector<std::pair<SourceLocation, std::string>, 0> InstantiationStack;
   TokenIndex DiagnosticToken;
   /// Message stored by the last failed procedural-macro builder operation and
   /// read back through `@pllvm.last_error`.
@@ -919,21 +913,20 @@ struct Sema::Impl : codegen::CImportHooks,
   SourceRange range(NodeId Node) const {
     return this->syntax().Tree.getSourceRange(this->syntax().Tokens, Node);
   }
-  llvm::StringRef spelling(TokenIndex Index) const {
+  StringRef spelling(TokenIndex Index) const {
     return this->syntax().Tokens.getSpelling(Index);
   }
 
   void error(DiagnosticID Id, TokenIndex Index,
-             llvm::ArrayRef<std::string> Args = {}) {
+             ArrayRef<std::string> Args = {}) {
     Diagnostics.report(Id, location(Index), Args);
   }
-  void error(DiagnosticID Id, NodeId Node,
-             llvm::ArrayRef<std::string> Args = {}) {
+  void error(DiagnosticID Id, NodeId Node, ArrayRef<std::string> Args = {}) {
     Diagnostics.report(
         Id, this->syntax().Tree.getLocation(this->syntax().Tokens, Node), Args);
   }
 
-  bool expect(TokenCursor &Cursor, TokenKind Kind, llvm::StringRef What) {
+  bool expect(TokenCursor &Cursor, TokenKind Kind, StringRef What) {
     if (Cursor.consume(Kind))
       return true;
     Diagnostics.report(DiagnosticID::err_expected_token,
@@ -945,7 +938,7 @@ struct Sema::Impl : codegen::CImportHooks,
   void run();
   void prepareTypes();
   enum class AttributePosition { Return, Parameter, Function };
-  bool validateAttributePlacement(llvm::ArrayRef<semir::AttributeId> Attributes,
+  bool validateAttributePlacement(ArrayRef<semir::AttributeId> Attributes,
                                   AttributePosition Position,
                                   TokenIndex Location);
   void validateSourceAttributes();
@@ -954,10 +947,9 @@ struct Sema::Impl : codegen::CImportHooks,
   void prepareAttributeGroups();
   void collectCDeclarations();
   void validateCApi();
-  llvm::Type *getCDataLLVMType(semir::TypeId Type, llvm::LLVMContext &Context,
-                               llvm::DenseMap<uint32_t, llvm::Type *> &Cache,
-                               llvm::DenseSet<uint32_t> &Active,
-                               std::string &Error);
+  llvm::Type *getCDataLLVMType(semir::TypeId Type, LLVMContext &Context,
+                               DenseMap<uint32_t, llvm::Type *> &Cache,
+                               DenseSet<uint32_t> &Active, std::string &Error);
   llvm::Error validateCGlobalType(semir::TypeId Type, NodeId Node);
   void prepareGlobals();
   void prepareBuiltinGlobals();
@@ -971,89 +963,84 @@ struct Sema::Impl : codegen::CImportHooks,
   void importMetaDefinitions();
   void importInlineDefinitions();
   void parseMetaFunction(NodeId Node);
-  llvm::Expected<meta::Value>
-  evaluateMetaFunctionValue(llvm::StringRef Name,
-                            llvm::ArrayRef<meta::Value> Args,
-                            TokenIndex Location);
+  Expected<meta::Value> evaluateMetaFunctionValue(StringRef Name,
+                                                  ArrayRef<meta::Value> Args,
+                                                  TokenIndex Location);
   void parseProcMacroDefinition(NodeId Node);
-  bool parseProcMacroArguments(llvm::StringRef Name, TokenCursor &Invocation,
+  bool parseProcMacroArguments(StringRef Name, TokenCursor &Invocation,
                                TokenIndex Location,
-                               llvm::SmallVectorImpl<meta::Value> &Arguments);
-  void executeProcMacroWithArguments(llvm::StringRef Name,
-                                     llvm::ArrayRef<meta::Value> Arguments,
+                               SmallVectorImpl<meta::Value> &Arguments);
+  void executeProcMacroWithArguments(StringRef Name,
+                                     ArrayRef<meta::Value> Arguments,
                                      semir::BlockId CurrentBlock,
                                      size_t InsertIndex, TokenIndex Location);
-  void executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
+  void executeProcMacro(StringRef Name, TokenCursor &Invocation,
                         semir::BlockId CurrentBlock, TokenIndex Location);
   struct ProcMacroContext;
 
   ProcValue evalProcArg(TokenCursor &Cursor);
-  ProcValue evalProcCallValues(llvm::StringRef Name,
-                               llvm::ArrayRef<ProcValue> Args,
+  ProcValue evalProcCallValues(StringRef Name, ArrayRef<ProcValue> Args,
                                TokenIndex Location);
   std::optional<ProcValue> evalProcDebugCall(ProcMacroContext &Context,
-                                             llvm::StringRef Callee);
+                                             StringRef Callee);
   std::optional<ProcValue> evalProcAliasCall(ProcMacroContext &Context,
-                                             llvm::StringRef Callee);
+                                             StringRef Callee);
   std::optional<ProcValue>
-  evalProcTypeConstructorCall(ProcMacroContext &Context,
-                              llvm::StringRef Callee);
+  evalProcTypeConstructorCall(ProcMacroContext &Context, StringRef Callee);
   std::optional<ProcValue> evalProcPropertyCall(ProcMacroContext &Context,
-                                                llvm::StringRef Callee);
+                                                StringRef Callee);
   std::optional<ProcValue> evalProcConstantCall(ProcMacroContext &Context,
-                                                llvm::StringRef Callee);
+                                                StringRef Callee);
   std::optional<ProcValue> evalProcBlockCall(ProcMacroContext &Context,
-                                             llvm::StringRef Callee);
+                                             StringRef Callee);
   std::optional<ProcValue> evalProcInstructionCall(ProcMacroContext &Context,
-                                                   llvm::StringRef Callee);
+                                                   StringRef Callee);
   std::optional<ProcValue> evalProcModuleQueryCall(ProcMacroContext &Context,
-                                                   llvm::StringRef Callee);
+                                                   StringRef Callee);
   std::optional<ProcValue> evalProcTypeDefinitionCall(ProcMacroContext &Context,
-                                                      llvm::StringRef Callee);
+                                                      StringRef Callee);
   std::optional<ProcValue> evalProcMetadataCall(ProcMacroContext &Context,
-                                                llvm::StringRef Callee);
+                                                StringRef Callee);
   std::optional<ProcValue>
-  evalProcGenericInstructionCall(ProcMacroContext &Context,
-                                 llvm::StringRef Callee);
+  evalProcGenericInstructionCall(ProcMacroContext &Context, StringRef Callee);
   /// Records a failed builder operation for `@pllvm.last_error` and reports
   /// the failure.
-  void reportBuilderError(TokenIndex Location,
-                          llvm::ArrayRef<std::string> Args);
+  void reportBuilderError(TokenIndex Location, ArrayRef<std::string> Args);
   ProcValue emitProcInstruction(uint32_t InsertionPointId, semir::Opcode Kind,
                                 semir::TypeId Type,
-                                llvm::ArrayRef<semir::ValueId> Operands,
+                                ArrayRef<semir::ValueId> Operands,
                                 TokenIndex Location, uint16_t Flags = 0,
                                 uint32_t Alignment = 0, uint16_t Predicate = 0,
                                 uint32_t Extra0 = 0, uint32_t Extra1 = 0,
                                 uint32_t Extra2 = 0, uint8_t Tail = 0,
                                 uint16_t CallingConv = 0, uint16_t FastMath = 0,
-                                llvm::StringRef Name = {});
+                                StringRef Name = {});
   ProcValue toHandle(semir::TypeId Type);
   meta::Value toMetaValue(const ProcValue &Value) const;
   ProcValue fromMetaValue(const meta::Value &Value) const;
   meta::Value procSpanValue(meta::ValueKind Kind, uint64_t Handle,
                             TokenIndex Begin, TokenIndex End);
-  llvm::Expected<meta::Value> findMetaConstantValue(llvm::StringRef Name);
-  llvm::Expected<meta::Value> resolveTypeValue(llvm::StringRef Spelling,
-                                               TokenIndex Location);
-  llvm::Expected<meta::Value> callCompileTime(llvm::StringRef Callee,
-                                              llvm::ArrayRef<meta::Value> Args,
-                                              TokenIndex Location,
-                                              bool AllowBuilder);
+  Expected<meta::Value> findMetaConstantValue(StringRef Name);
+  Expected<meta::Value> resolveTypeValue(StringRef Spelling,
+                                         TokenIndex Location);
+  Expected<meta::Value> callCompileTime(StringRef Callee,
+                                        ArrayRef<meta::Value> Args,
+                                        TokenIndex Location, bool AllowBuilder);
 
-  semir::FunctionId instantiateTemplate(
-      const TemplateDef &Definition, llvm::ArrayRef<semir::TypeId> TypeArgs,
-      llvm::ArrayRef<semir::ConstantId> ValueArgs, TokenIndex UseLocation);
+  semir::FunctionId instantiateTemplate(const TemplateDef &Definition,
+                                        ArrayRef<semir::TypeId> TypeArgs,
+                                        ArrayRef<semir::ConstantId> ValueArgs,
+                                        TokenIndex UseLocation);
   void parseTemplateBody(const TemplateDef &Definition,
                          semir::FunctionId FunctionId,
-                         llvm::ArrayRef<std::string> ParamNames);
+                         ArrayRef<std::string> ParamNames);
   std::string typeMangling(semir::TypeId Type) const;
   std::string templateMangling(const TemplateDef &Definition,
-                               llvm::ArrayRef<semir::TypeId> TypeArgs,
-                               llvm::ArrayRef<semir::ConstantId> ValueArgs);
+                               ArrayRef<semir::TypeId> TypeArgs,
+                               ArrayRef<semir::ConstantId> ValueArgs);
 
   void parseTypeBody(NodeId Node);
-  void ensureTypeBody(llvm::StringRef Name);
+  void ensureTypeBody(StringRef Name);
   void parseGlobal(NodeId Node);
   void parseFunctionBody(FunctionInfo &Info);
   void parseFunctionHeader(NodeId Node, FunctionInfo &Info);
@@ -1062,15 +1049,14 @@ struct Sema::Impl : codegen::CImportHooks,
 
   semir::TypeId parseType(TokenCursor &Cursor, unsigned Depth = 0);
   void refreshTypeIndex();
-  semir::TypeId lookupNamedType(llvm::StringRef Name,
-                                TokenIndex Location) override;
-  semir::TypeId lookupTypeBinding(llvm::StringRef Name) override;
-  bool lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) override;
-  semir::TypeId evaluateMetaTypeCall(llvm::StringRef Name,
-                                     TokenIndex NameLocation, TokenIndex Open,
+  semir::TypeId lookupNamedType(StringRef Name, TokenIndex Location) override;
+  semir::TypeId lookupTypeBinding(StringRef Name) override;
+  bool lookupMetaInteger(StringRef Name, uint64_t &Value) override;
+  semir::TypeId evaluateMetaTypeCall(StringRef Name, TokenIndex NameLocation,
+                                     TokenIndex Open,
                                      TokenIndex Close) override;
   void reportTypeError(DiagnosticID Id, TokenIndex Location,
-                       llvm::ArrayRef<std::string> Args) override;
+                       ArrayRef<std::string> Args) override;
   semir::ConstantId parseConstant(semir::TypeId Type, TokenCursor &Cursor,
                                   unsigned Depth = 0);
   semir::ConstantId parseTemplateReference(semir::TypeId Expected,
@@ -1086,20 +1072,20 @@ struct Sema::Impl : codegen::CImportHooks,
                                          unsigned Depth = 0);
   bool parseMetadataAttachment(
       TokenCursor &Cursor,
-      llvm::SmallVectorImpl<semir::MetadataAttachment> &Attachments);
+      SmallVectorImpl<semir::MetadataAttachment> &Attachments);
   semir::ValueId makeConstantValue(semir::TypeId Type,
                                    semir::ConstantId Constant) override;
   semir::ValueId makeBlockValue(semir::BlockId Block);
-  semir::ValueId lookupValue(llvm::StringRef Name, TokenIndex Index,
+  semir::ValueId lookupValue(StringRef Name, TokenIndex Index,
                              semir::TypeId Expected) override;
-  void resolveDeferredLocal(semir::FunctionId Function, llvm::StringRef Name,
+  void resolveDeferredLocal(semir::FunctionId Function, StringRef Name,
                             semir::ValueId Definition);
   void reportUnresolvedDeferredLocals();
   std::string typeSpelling(semir::TypeId Type) const;
-  semir::ValueId lookupGlobal(llvm::StringRef Name, TokenIndex Index,
+  semir::ValueId lookupGlobal(StringRef Name, TokenIndex Index,
                               semir::TypeId Expected);
   void parseAttributes(TokenCursor &Cursor,
-                       llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
+                       SmallVectorImpl<semir::AttributeId> &Attrs,
                        bool StopAtBrace);
   semir::AttributeId parseSingleAttribute(TokenCursor &Cursor);
   void parseLinkageAndVisibility(TokenCursor &Cursor, semir::Linkage &Linkage,
@@ -1116,7 +1102,7 @@ struct Sema::Impl : codegen::CImportHooks,
   std::string templateSourceText(const TemplateDef &Definition);
   bool isCompileTimeOnlyType(semir::TypeId Type) const;
   bool isCompileTimeOnlyType(semir::TypeId Type,
-                             llvm::SmallDenseSet<uint32_t, 8> &Visited) const;
+                             SmallDenseSet<uint32_t, 8> &Visited) const;
   /// A position in LLVM's type system. LLVM accepts different types in
   /// different positions; FunctionType and the aggregate type constructors
   /// reject the rest.
@@ -1129,100 +1115,95 @@ struct Sema::Impl : codegen::CImportHooks,
     VectorElement,
   };
   bool isValidTypePosition(semir::TypeId Type, TypePosition Position,
-                           llvm::SmallDenseSet<uint32_t, 8> &Active) const;
+                           SmallDenseSet<uint32_t, 8> &Active) const;
   bool isValidTypePosition(semir::TypeId Type, TypePosition Position) const;
   bool validateTypePosition(semir::TypeId Type, TypePosition Position,
                             TokenIndex Location);
   bool typeContainsX86AMX(semir::TypeId Type) const;
   bool typeReferences(semir::TypeId Type, semir::TypeId Target,
-                      llvm::SmallDenseSet<uint32_t, 8> &Visited) const;
-  llvm::Expected<meta::Value> evaluateInlineMetaBlock(TokenIndex Open,
-                                                      TokenIndex Close,
-                                                      semir::TypeId ResultType);
+                      SmallDenseSet<uint32_t, 8> &Visited) const;
+  Expected<meta::Value> evaluateInlineMetaBlock(TokenIndex Open,
+                                                TokenIndex Close,
+                                                semir::TypeId ResultType);
   semir::ConstantId materializeMetaConstant(semir::TypeId Type,
                                             const meta::Value &Value,
                                             TokenIndex Location);
   void validateRuntimeType(semir::TypeId Type, TokenIndex Location);
   semir::ConstantId parseIntegerConstant(semir::TypeId Type,
-                                         llvm::StringRef Spelling);
-  semir::ConstantId parseFloatConstant(semir::TypeId Type,
-                                       llvm::StringRef Spelling);
-  semir::Opcode parseOpcode(llvm::StringRef Spelling) const;
+                                         StringRef Spelling);
+  semir::ConstantId parseFloatConstant(semir::TypeId Type, StringRef Spelling);
+  semir::Opcode parseOpcode(StringRef Spelling) const;
   void prepareConstants();
   void prepareMetadata();
   void importDeclarations();
   void importCHeaders();
   void createCExportWrappers();
   semir::TypeId importType(const semir::Module &Source, semir::TypeId Type,
-                           llvm::DenseMap<uint32_t, semir::TypeId> &Cache);
+                           DenseMap<uint32_t, semir::TypeId> &Cache);
   semir::AttributeId
   importAttribute(const semir::Module &Source, semir::AttributeId Id,
-                  llvm::DenseMap<uint32_t, semir::TypeId> &TypeCache);
+                  DenseMap<uint32_t, semir::TypeId> &TypeCache);
   semir::ConstantId
   importConstant(const semir::Module &Source, semir::ConstantId Constant,
-                 llvm::DenseMap<uint32_t, semir::ConstantId> &Cache,
-                 llvm::DenseMap<uint32_t, semir::TypeId> &TypeCache);
-  const ConstValue *findLocalConst(llvm::StringRef Name) const;
-  void storeConstant(llvm::StringRef Name, ConstValue Value,
-                     TokenIndex Location);
+                 DenseMap<uint32_t, semir::ConstantId> &Cache,
+                 DenseMap<uint32_t, semir::TypeId> &TypeCache);
+  const ConstValue *findLocalConst(StringRef Name) const;
+  void storeConstant(StringRef Name, ConstValue Value, TokenIndex Location);
   void evaluateFunctionConstants(const FunctionInfo &Info);
   void parseConst(NodeId Node);
-  bool ensureConstParsed(llvm::StringRef Name);
+  bool ensureConstParsed(StringRef Name);
   void parseStaticAssert(NodeId Node);
-  void reportStaticAssertFailure(NodeId Node, llvm::StringRef Message);
+  void reportStaticAssertFailure(NodeId Node, StringRef Message);
   bool parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
                          bool AllowBuilder = false);
   bool parseMetaArguments(TokenCursor &Cursor,
-                          llvm::SmallVectorImpl<meta::Value> &Arguments,
+                          SmallVectorImpl<meta::Value> &Arguments,
                           bool AllowBuilder = false);
   unsigned getPointerWidth() const;
   uint64_t getTypeSize(semir::TypeId Type) const;
   uint64_t getTypeAlign(semir::TypeId Type) const;
-  bool evaluateMetaPredicate(llvm::StringRef Function, TokenCursor &Cursor,
+  bool evaluateMetaPredicate(StringRef Function, TokenCursor &Cursor,
                              bool &Condition);
-  llvm::APInt parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
-                               unsigned MinPrecedence = 0, unsigned Depth = 0);
-  std::optional<semir::ConstantId> getConstValue(llvm::StringRef Name);
+  APInt parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
+                         unsigned MinPrecedence = 0, unsigned Depth = 0);
+  std::optional<semir::ConstantId> getConstValue(StringRef Name);
   bool sameType(semir::TypeId Lhs, semir::TypeId Rhs) const;
-  bool importTemplateDependencyType(llvm::StringRef Name);
-  bool importTemplateDependencyConstant(llvm::StringRef Name);
-  bool importTemplateDependencyFunction(llvm::StringRef Name);
-  bool importTemplateDependencyTemplate(llvm::StringRef Name);
-  std::string dependencyTemplateKey(llvm::StringRef Name);
+  bool importTemplateDependencyType(StringRef Name);
+  bool importTemplateDependencyConstant(StringRef Name);
+  bool importTemplateDependencyFunction(StringRef Name);
+  bool importTemplateDependencyTemplate(StringRef Name);
+  std::string dependencyTemplateKey(StringRef Name);
   bool isTerminatorNode(NodeId Node) const {
     return this->syntax().Tree.getNodeKind(Node) == NodeKind::Terminator;
   }
-  void reportUnknownType(TokenIndex Index, llvm::StringRef Name) {
+  void reportUnknownType(TokenIndex Index, StringRef Name) {
     error(DiagnosticID::err_unknown_type, Index, {Name.str()});
   }
-  bool isAttributeKeyword(llvm::StringRef Spelling) const;
+  bool isAttributeKeyword(StringRef Spelling) const;
   bool isEnabled(NodeId Item) const;
   bool isInstructionEnabled(NodeId Item) const;
-  bool hasAttribute(NodeId Item, llvm::StringRef Name) const;
-  std::string getAttributeString(NodeId Item, llvm::StringRef Name) const;
-  llvm::SmallVector<std::string, 0>
-  getAttributeStrings(NodeId Item, llvm::StringRef Name) const;
+  bool hasAttribute(NodeId Item, StringRef Name) const;
+  std::string getAttributeString(NodeId Item, StringRef Name) const;
+  SmallVector<std::string, 0> getAttributeStrings(NodeId Item,
+                                                  StringRef Name) const;
   void parseTargetAttribute(NodeId Item, semir::Function &Function);
   void applyLLVMTargetAttributes(semir::Function &Function);
   void validateTargetSettings(NodeId Item, const semir::Function &Function);
-  void
-  validateTargetAttributeTargets(llvm::ArrayRef<semir::AttributeId> Attributes,
-                                 TokenIndex Location);
-  bool validateInlineAsm(semir::TypeId FunctionType,
-                         llvm::StringRef Constraints,
+  void validateTargetAttributeTargets(ArrayRef<semir::AttributeId> Attributes,
+                                      TokenIndex Location);
+  bool validateInlineAsm(semir::TypeId FunctionType, StringRef Constraints,
                          TokenIndex Location) override;
-  bool validateInlineAsmTarget(llvm::StringRef Constraints,
-                               TokenIndex Location);
-  void validateIntrinsicSignature(semir::TypeId FunctionType,
-                                  llvm::StringRef Name, TokenIndex Location);
-  void validateIntrinsicTarget(llvm::StringRef Name, llvm::StringRef TargetCpu,
-                               llvm::StringRef TargetFeatures,
+  bool validateInlineAsmTarget(StringRef Constraints, TokenIndex Location);
+  void validateIntrinsicSignature(semir::TypeId FunctionType, StringRef Name,
+                                  TokenIndex Location);
+  void validateIntrinsicTarget(StringRef Name, StringRef TargetCpu,
+                               StringRef TargetFeatures,
                                TokenIndex Location) override;
   std::string getEffectiveTriple() const;
-  llvm::StringRef getFunctionTargetFeatures(const FunctionInfo &Info) const;
-  llvm::StringRef getFunctionTargetCPU(const FunctionInfo &Info) const;
+  StringRef getFunctionTargetFeatures(const FunctionInfo &Info) const;
+  StringRef getFunctionTargetCPU(const FunctionInfo &Info) const;
   bool evaluateAttributeRange(TokenIndex Begin, TokenIndex End) const;
-  bool isTypeKeyword(llvm::StringRef Spelling) const;
+  bool isTypeKeyword(StringRef Spelling) const;
   void applyDefaultAttributes(semir::Function &Function, bool CImport = false);
 };
 

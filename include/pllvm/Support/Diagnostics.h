@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 enum class Severity : uint8_t { Note, Warning, Error, Fatal };
@@ -34,8 +36,8 @@ enum class DiagnosticID : uint16_t {
   Last
 };
 
-llvm::StringRef getDiagnosticName(DiagnosticID Id);
-llvm::StringRef getDiagnosticMessage(DiagnosticID Id);
+StringRef getDiagnosticName(DiagnosticID Id);
+StringRef getDiagnosticMessage(DiagnosticID Id);
 Severity getDiagnosticSeverity(DiagnosticID Id);
 DiagnosticLevel getDiagnosticLevel(DiagnosticID Id);
 
@@ -57,8 +59,8 @@ struct Diagnostic {
   /// Location, so the JSON end_offset equals the start offset.
   SourceRange Range;
   std::string Message;
-  llvm::SmallVector<Note, 1> Notes;
-  llvm::SmallVector<FixIt, 1> FixIts;
+  SmallVector<Note, 1> Notes;
+  SmallVector<FixIt, 1> FixIts;
 };
 
 class DiagnosticEngine;
@@ -75,8 +77,8 @@ public:
   DiagnosticBuilder &operator=(DiagnosticBuilder &&Other) noexcept;
   ~DiagnosticBuilder() = default;
 
-  DiagnosticBuilder &addNote(SourceLocation Location, llvm::Twine Message);
-  DiagnosticBuilder &addFixIt(SourceRange Range, llvm::StringRef Replacement);
+  DiagnosticBuilder &addNote(SourceLocation Location, Twine Message);
+  DiagnosticBuilder &addFixIt(SourceRange Range, StringRef Replacement);
 
 private:
   DiagnosticEngine *Engine = nullptr;
@@ -95,7 +97,7 @@ public:
     return report(Id, Range.getBegin(), {}, Range);
   }
   DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location,
-                           llvm::ArrayRef<std::string> Args) {
+                           ArrayRef<std::string> Args) {
     return report(Id, Location, Args, SourceRange(Location, Location));
   }
 
@@ -114,14 +116,14 @@ public:
   void setFormat(DiagnosticFormat NewFormat) { Format = NewFormat; }
   DiagnosticFormat getFormat() const { return Format; }
 
-  llvm::ArrayRef<Diagnostic> getDiagnostics() const { return Diagnostics; }
+  ArrayRef<Diagnostic> getDiagnostics() const { return Diagnostics; }
 
   /// Sorts diagnostics by source location and ID for deterministic output.
   /// Notes and fix-its keep their attachment order.
   void finalize();
 
   /// Prints diagnostics in a stable order.
-  void print(llvm::raw_ostream &Os);
+  void print(raw_ostream &Os);
 
   void clear();
 
@@ -131,11 +133,11 @@ private:
   friend class DiagnosticBuilder;
 
   DiagnosticBuilder report(DiagnosticID Id, SourceLocation Location,
-                           llvm::ArrayRef<std::string> Args, SourceRange Range);
+                           ArrayRef<std::string> Args, SourceRange Range);
   bool shouldEmit(Severity Level);
 
   SourceManager *SourceManagerRef;
-  llvm::SmallVector<Diagnostic, 16> Diagnostics;
+  SmallVector<Diagnostic, 16> Diagnostics;
   unsigned ErrorLimit = 20;
   unsigned ErrorCount = 0;
   unsigned WarningCount = 0;
@@ -147,7 +149,7 @@ private:
 };
 
 /// Renders a source line with a caret and prints one diagnostic.
-void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
+void printDiagnostic(raw_ostream &Os, const SourceManager &SourceManager,
                      const Diagnostic &Diagnostic);
 
 } // namespace pllvm

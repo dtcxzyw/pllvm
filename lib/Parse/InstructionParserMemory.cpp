@@ -5,6 +5,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 bool InstructionParserImpl::parseMemory() {
   if (OpcodeName == "alloca") {
@@ -18,7 +20,7 @@ bool InstructionParserImpl::parseMemory() {
                                {"alloca requires a sized type"});
       return true;
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     uint32_t ExtraAlignment = 0;
     bool HasAlignment = false;
     unsigned AddressSpace = 0;
@@ -217,7 +219,7 @@ bool InstructionParserImpl::parseMemory() {
     semir::TypeId SourceType = parseInstructionType();
     Cursor.consume(TokenKind::Comma);
     semir::TypeId PointerType = parseInstructionType();
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     Operands.push_back(parseInstructionValue(PointerType));
     semir::TypeId CurrentType = SourceType;
     bool FirstIndex = true;
@@ -300,7 +302,7 @@ bool InstructionParserImpl::parseMemory() {
       HasFastMath = true;
     }
     semir::TypeId Type = parseInstructionType();
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     while (Cursor.consume(TokenKind::LBracket)) {
       semir::ValueId Incoming = parseInstructionValue(Type);
       Cursor.consume(TokenKind::Comma);

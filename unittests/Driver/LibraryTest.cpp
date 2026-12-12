@@ -11,20 +11,22 @@
 
 #include <string>
 
+using namespace llvm;
+
 using namespace pllvm;
 
-static void writeFile(llvm::StringRef Path, llvm::StringRef Contents) {
-  llvm::SmallString<128> Parent(Path);
-  llvm::sys::path::remove_filename(Parent);
-  ASSERT_FALSE(llvm::sys::fs::create_directories(Parent));
+static void writeFile(StringRef Path, StringRef Contents) {
+  SmallString<128> Parent(Path);
+  sys::path::remove_filename(Parent);
+  ASSERT_FALSE(sys::fs::create_directories(Parent));
   std::error_code Error;
-  llvm::raw_fd_ostream Stream(Path, Error);
+  raw_fd_ostream Stream(Path, Error);
   ASSERT_FALSE(Error);
   Stream << Contents;
 }
 
-static std::string lookup(llvm::StringRef ModulePath) {
-  llvm::StringRef Source;
+static std::string lookup(StringRef ModulePath) {
+  StringRef Source;
   std::string DisplayPath;
   EXPECT_TRUE(library::lookupLibrarySource(ModulePath, Source, DisplayPath))
       << ModulePath.str();
@@ -43,7 +45,7 @@ TEST(Library, RecognizesBundledModulePaths) {
 }
 
 TEST(Library, RequiresLibraryDirectory) {
-  llvm::StringRef Source;
+  StringRef Source;
   std::string DisplayPath;
   library::setLibraryDirectory("");
   EXPECT_FALSE(
@@ -53,36 +55,34 @@ TEST(Library, RequiresLibraryDirectory) {
 }
 
 TEST(Library, RejectsUnknownModule) {
-  llvm::SmallString<128> Directory;
-  ASSERT_FALSE(
-      llvm::sys::fs::createUniqueDirectory("pllvm-library-test", Directory));
+  SmallString<128> Directory;
+  ASSERT_FALSE(sys::fs::createUniqueDirectory("pllvm-library-test", Directory));
   library::setLibraryDirectory(Directory);
-  llvm::StringRef Source;
+  StringRef Source;
   std::string DisplayPath;
   EXPECT_FALSE(
       library::lookupLibrarySource("pllvm.libc.unknown", Source, DisplayPath));
   EXPECT_FALSE(
       library::lookupLibrarySource("pllvm.meta.size_le", Source, DisplayPath));
   library::setLibraryDirectory("");
-  llvm::sys::fs::remove_directories(Directory);
+  sys::fs::remove_directories(Directory);
 }
 
 TEST(Library, LoadsInstalledSources) {
-  llvm::SmallString<128> Directory;
-  ASSERT_FALSE(
-      llvm::sys::fs::createUniqueDirectory("pllvm-library-test", Directory));
+  SmallString<128> Directory;
+  ASSERT_FALSE(sys::fs::createUniqueDirectory("pllvm-library-test", Directory));
 
-  llvm::SmallString<128> File(Directory);
-  llvm::sys::path::append(File, "libc", "string.pll");
+  SmallString<128> File(Directory);
+  sys::path::append(File, "libc", "string.pll");
   writeFile(File, "installed string");
   File = Directory;
-  llvm::sys::path::append(File, "alloc.pll");
+  sys::path::append(File, "alloc.pll");
   writeFile(File, "installed alloc");
   File = Directory;
-  llvm::sys::path::append(File, "collections", "vector.pll");
+  sys::path::append(File, "collections", "vector.pll");
   writeFile(File, "installed vector");
   File = Directory;
-  llvm::sys::path::append(File, "lib.pll");
+  sys::path::append(File, "lib.pll");
   writeFile(File, "installed root");
 
   library::setLibraryDirectory(Directory);
@@ -91,7 +91,7 @@ TEST(Library, LoadsInstalledSources) {
   EXPECT_EQ(lookup("pllvm.collections.vector"), "installed vector");
   EXPECT_EQ(lookup("pllvm"), "installed root");
 
-  llvm::StringRef Source;
+  StringRef Source;
   std::string DisplayPath;
   EXPECT_FALSE(
       library::lookupLibrarySource("pllvm.libc.stdlib", Source, DisplayPath));
@@ -100,5 +100,5 @@ TEST(Library, LoadsInstalledSources) {
   EXPECT_FALSE(
       library::lookupLibrarySource("pllvm.libc.string", Source, DisplayPath));
 
-  llvm::sys::fs::remove_directories(Directory);
+  sys::fs::remove_directories(Directory);
 }

@@ -11,11 +11,13 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
 
+using namespace llvm;
+
 namespace pllvm::builder {
 
 static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
                                   const InstructionFacts &Facts) {
-  if (auto *Binary = llvm::dyn_cast<llvm::BinaryOperator>(Inst)) {
+  if (auto *Binary = dyn_cast<BinaryOperator>(Inst)) {
     if (Facts.Flags & 1)
       Binary->setHasNoUnsignedWrap(true);
     if (Facts.Flags & 2)
@@ -23,30 +25,28 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Flags & 4)
       Binary->setIsExact(true);
   }
-  if (auto *Disjoint = llvm::dyn_cast<llvm::PossiblyDisjointInst>(Inst)) {
+  if (auto *Disjoint = dyn_cast<PossiblyDisjointInst>(Inst)) {
     if (Facts.Flags & (1u << 11))
       Disjoint->setIsDisjoint(true);
   }
   if (Facts.Flags & (1u << 10)) {
-    if (llvm::isa<llvm::PossiblyNonNegInst>(Inst))
+    if (isa<PossiblyNonNegInst>(Inst))
       Inst->setNonNeg(true);
   }
-  if (auto *Trunc = llvm::dyn_cast<llvm::TruncInst>(Inst)) {
+  if (auto *Trunc = dyn_cast<TruncInst>(Inst)) {
     if (Facts.Flags & 1)
       Trunc->setHasNoUnsignedWrap(true);
     if (Facts.Flags & 2)
       Trunc->setHasNoSignedWrap(true);
   }
-  if (auto *Compare = llvm::dyn_cast<llvm::ICmpInst>(Inst)) {
-    Compare->setPredicate(
-        static_cast<llvm::CmpInst::Predicate>(Facts.Predicate));
+  if (auto *Compare = dyn_cast<ICmpInst>(Inst)) {
+    Compare->setPredicate(static_cast<CmpInst::Predicate>(Facts.Predicate));
     if (Facts.Flags & (1u << 12))
       Compare->setSameSign(true);
-  } else if (auto *Compare = llvm::dyn_cast<llvm::FCmpInst>(Inst)) {
-    Compare->setPredicate(
-        static_cast<llvm::CmpInst::Predicate>(Facts.Predicate));
+  } else if (auto *Compare = dyn_cast<FCmpInst>(Inst)) {
+    Compare->setPredicate(static_cast<CmpInst::Predicate>(Facts.Predicate));
   }
-  llvm::FastMathFlags FastMath;
+  FastMathFlags FastMath;
   if (Facts.FastMathFlags & 1)
     FastMath.setAllowReassoc(true);
   if (Facts.FastMathFlags & (1 << 1))
@@ -61,9 +61,9 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     FastMath.setAllowContract(true);
   if (Facts.FastMathFlags & (1 << 6))
     FastMath.setApproxFunc(true);
-  if (llvm::isa<llvm::FPMathOperator>(Inst))
+  if (isa<FPMathOperator>(Inst))
     Inst->setFastMathFlags(FastMath);
-  if (auto *Gep = llvm::dyn_cast<llvm::GetElementPtrInst>(Inst)) {
+  if (auto *Gep = dyn_cast<GetElementPtrInst>(Inst)) {
     unsigned Raw = 0;
     if (Facts.Flags & 8)
       Raw |= 1 | 2;
@@ -72,9 +72,9 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     if (Facts.Flags & 1)
       Raw |= 4;
     if (Raw)
-      Gep->setNoWrapFlags(llvm::GEPNoWrapFlags::fromRaw(Raw));
+      Gep->setNoWrapFlags(GEPNoWrapFlags::fromRaw(Raw));
   }
-  if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(Inst)) {
+  if (auto *Load = dyn_cast<LoadInst>(Inst)) {
     if (Facts.Alignment)
       Load->setAlignment(llvm::Align(Facts.Alignment));
     Load->setVolatile((Facts.Flags & 16) != 0);
@@ -82,12 +82,12 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     Load->setElementwise((Facts.Flags & (1u << 13)) != 0);
 #endif
     if (Facts.Flags & 32)
-      Load->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
+      Load->setAtomic(static_cast<AtomicOrdering>(Facts.Predicate),
                       Facts.SyncScope == ~0u
-                          ? llvm::SyncScope::System
-                          : static_cast<llvm::SyncScope::ID>(Facts.SyncScope));
+                          ? SyncScope::System
+                          : static_cast<SyncScope::ID>(Facts.SyncScope));
   }
-  if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(Inst)) {
+  if (auto *Store = dyn_cast<StoreInst>(Inst)) {
     if (Facts.Alignment)
       Store->setAlignment(llvm::Align(Facts.Alignment));
     Store->setVolatile((Facts.Flags & 16) != 0);
@@ -95,14 +95,14 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     Store->setElementwise((Facts.Flags & (1u << 13)) != 0);
 #endif
     if (Facts.Flags & 32)
-      Store->setAtomic(static_cast<llvm::AtomicOrdering>(Facts.Predicate),
+      Store->setAtomic(static_cast<AtomicOrdering>(Facts.Predicate),
                        Facts.SyncScope == ~0u
-                           ? llvm::SyncScope::System
-                           : static_cast<llvm::SyncScope::ID>(Facts.SyncScope));
+                           ? SyncScope::System
+                           : static_cast<SyncScope::ID>(Facts.SyncScope));
   }
-  if (auto *Call = llvm::dyn_cast<llvm::CallBase>(Inst)) {
+  if (auto *Call = dyn_cast<CallBase>(Inst)) {
     Call->setCallingConv(static_cast<llvm::CallingConv::ID>(Facts.CallingConv));
-    if (auto *CallInst = llvm::dyn_cast<llvm::CallInst>(Inst))
+    if (auto *CallInst = dyn_cast<llvm::CallInst>(Inst))
       CallInst->setTailCallKind(
           static_cast<llvm::CallInst::TailCallKind>(Facts.TailCallKind));
     if (Facts.AddressSpace != ~0u) {
@@ -110,27 +110,25 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
       llvm::Type *Target =
           llvm::PointerType::get(Module.getContext(), Facts.AddressSpace);
       if (Callee->getType() != Target) {
-        llvm::IRBuilder<> Builder(Call);
+        IRBuilder<> Builder(Call);
         Call->setCalledOperand(Builder.CreateAddrSpaceCast(Callee, Target));
       }
     }
   }
-  if (auto *Atomic = llvm::dyn_cast<llvm::AtomicRMWInst>(Inst)) {
+  if (auto *Atomic = dyn_cast<AtomicRMWInst>(Inst)) {
     if (Facts.Alignment)
       Atomic->setAlignment(llvm::Align(Facts.Alignment));
-    Atomic->setOrdering(static_cast<llvm::AtomicOrdering>(Facts.Predicate));
+    Atomic->setOrdering(static_cast<AtomicOrdering>(Facts.Predicate));
     Atomic->setVolatile((Facts.Flags & 16) != 0);
     Atomic->setElementwise((Facts.Flags & (1u << 13)) != 0);
     if (Facts.SyncScope != ~0u)
       Atomic->setSyncScopeID(Facts.SyncScope);
   }
-  if (auto *Cmpxchg = llvm::dyn_cast<llvm::AtomicCmpXchgInst>(Inst)) {
+  if (auto *Cmpxchg = dyn_cast<AtomicCmpXchgInst>(Inst)) {
     if (Facts.Alignment)
       Cmpxchg->setAlignment(llvm::Align(Facts.Alignment));
-    Cmpxchg->setSuccessOrdering(
-        static_cast<llvm::AtomicOrdering>(Facts.Predicate));
-    Cmpxchg->setFailureOrdering(
-        static_cast<llvm::AtomicOrdering>(Facts.Extra0));
+    Cmpxchg->setSuccessOrdering(static_cast<AtomicOrdering>(Facts.Predicate));
+    Cmpxchg->setFailureOrdering(static_cast<AtomicOrdering>(Facts.Extra0));
     Cmpxchg->setVolatile((Facts.Flags & 16) != 0);
     if (Facts.SyncScope != ~0u)
       Cmpxchg->setSyncScopeID(Facts.SyncScope);
@@ -150,7 +148,7 @@ static bool isConditionType(llvm::Type *Type) {
 }
 
 static bool validateCallArguments(llvm::FunctionType *FunctionType,
-                                  llvm::ArrayRef<llvm::Value *> Arguments,
+                                  ArrayRef<llvm::Value *> Arguments,
                                   std::string &Error) {
   if (!FunctionType) {
     Error = "callee does not have a function type";
@@ -164,9 +162,9 @@ static bool validateCallArguments(llvm::FunctionType *FunctionType,
   size_t Fixed = FunctionType->getNumParams();
   for (size_t I = 0; I != Arguments.size() && I < Fixed; ++I) {
     if (Arguments[I]->getType() != FunctionType->getParamType(I)) {
-      Error = ("call argument " + llvm::Twine(I) +
-               " does not match the function type")
-                  .str();
+      Error =
+          ("call argument " + Twine(I) + " does not match the function type")
+              .str();
       return false;
     }
   }
@@ -174,21 +172,20 @@ static bool validateCallArguments(llvm::FunctionType *FunctionType,
 }
 
 static bool validateInstructionOperands(unsigned Opcode,
-                                        llvm::ArrayRef<llvm::Value *> Values,
+                                        ArrayRef<llvm::Value *> Values,
                                         llvm::Type *ResultType,
-                                        llvm::BasicBlock *Block,
-                                        std::string &Error) {
-  auto Fail = [&](const llvm::Twine &Message) {
-    Error = ("invalid operand for '" +
-             llvm::StringRef(llvm::Instruction::getOpcodeName(Opcode)) +
-             "': " + Message)
-                .str();
+                                        BasicBlock *Block, std::string &Error) {
+  auto Fail = [&](const Twine &Message) {
+    Error =
+        ("invalid operand for '" +
+         StringRef(llvm::Instruction::getOpcodeName(Opcode)) + "': " + Message)
+            .str();
     return false;
   };
   auto Require = [&](size_t Count) {
     if (Values.size() != Count)
-      return Fail("expected " + llvm::Twine(Count) + " operands, got " +
-                  llvm::Twine(Values.size()));
+      return Fail("expected " + Twine(Count) + " operands, got " +
+                  Twine(Values.size()));
     return true;
   };
   switch (Opcode) {
@@ -263,7 +260,7 @@ static bool validateInstructionOperands(unsigned Opcode,
   case llvm::Instruction::UncondBr:
     if (!Require(1))
       return false;
-    if (!llvm::isa<llvm::BasicBlock>(Values[0]))
+    if (!isa<BasicBlock>(Values[0]))
       return Fail("the target must be a basic block");
     return true;
   case llvm::Instruction::CondBr:
@@ -271,8 +268,7 @@ static bool validateInstructionOperands(unsigned Opcode,
       return false;
     if (!isConditionType(Values[0]->getType()))
       return Fail("the condition must be i1 or a vector of i1");
-    if (!llvm::isa<llvm::BasicBlock>(Values[1]) ||
-        !llvm::isa<llvm::BasicBlock>(Values[2]))
+    if (!isa<BasicBlock>(Values[1]) || !isa<BasicBlock>(Values[2]))
       return Fail("branch targets must be basic blocks");
     return true;
   case llvm::Instruction::Ret: {
@@ -298,18 +294,17 @@ static bool validateInstructionOperands(unsigned Opcode,
       return false;
     if (!ResultType)
       return Fail("a cast requires a result type");
-    if (!llvm::CastInst::castIsValid(
-            static_cast<llvm::Instruction::CastOps>(Opcode), Values[0],
-            ResultType))
+    if (!CastInst::castIsValid(static_cast<llvm::Instruction::CastOps>(Opcode),
+                               Values[0], ResultType))
       return Fail("the source and destination types are not cast-compatible");
     return true;
   case llvm::Instruction::Call: {
     if (Values.empty())
       return Fail("a call requires a callee");
-    auto *Function = llvm::dyn_cast<llvm::Function>(Values[0]);
+    auto *Function = dyn_cast<llvm::Function>(Values[0]);
     if (!Function)
       return Fail("the generic call instruction requires a direct function");
-    llvm::ArrayRef<llvm::Value *> Arguments(Values.begin() + 1, Values.end());
+    ArrayRef<llvm::Value *> Arguments(Values.begin() + 1, Values.end());
     std::string Message;
     if (!validateCallArguments(Function->getFunctionType(), Arguments, Message))
       return Fail(Message);
@@ -320,15 +315,14 @@ static bool validateInstructionOperands(unsigned Opcode,
   }
 }
 
-bool Builder::addOperandBundle(Handle CallHandle, llvm::StringRef Tag,
-                               llvm::ArrayRef<Handle> Inputs) {
-  auto *Call =
-      llvm::dyn_cast_or_null<llvm::CallBase>(P->Store.value(CallHandle));
+bool Builder::addOperandBundle(Handle CallHandle, StringRef Tag,
+                               ArrayRef<Handle> Inputs) {
+  auto *Call = dyn_cast_or_null<CallBase>(P->Store.value(CallHandle));
   if (!Call) {
     P->setError("operand bundle requires a call");
     return false;
   }
-  llvm::SmallVector<llvm::Value *, 4> Values;
+  SmallVector<llvm::Value *, 4> Values;
   for (Handle Input : Inputs) {
     llvm::Value *Value = P->Store.value(Input);
     if (!Value) {
@@ -339,22 +333,22 @@ bool Builder::addOperandBundle(Handle CallHandle, llvm::StringRef Tag,
   }
   unsigned Id = 0;
   if (Tag == "deopt")
-    Id = llvm::LLVMContext::OB_deopt;
+    Id = LLVMContext::OB_deopt;
   else if (Tag == "funclet")
-    Id = llvm::LLVMContext::OB_funclet;
+    Id = LLVMContext::OB_funclet;
   else if (Tag == "clang.arc.attachedcall")
-    Id = llvm::LLVMContext::OB_clang_arc_attachedcall;
+    Id = LLVMContext::OB_clang_arc_attachedcall;
   else if (Tag == "ptrauth")
-    Id = llvm::LLVMContext::OB_ptrauth;
+    Id = LLVMContext::OB_ptrauth;
   else if (Tag == "kcfi")
-    Id = llvm::LLVMContext::OB_kcfi;
+    Id = LLVMContext::OB_kcfi;
   else {
     P->setError("unknown operand bundle tag");
     return false;
   }
-  llvm::OperandBundleDef Bundle(Tag.str(), Values);
-  llvm::CallBase *Replacement =
-      llvm::CallBase::addOperandBundle(Call, Id, Bundle, Call->getIterator());
+  OperandBundleDef Bundle(Tag.str(), Values);
+  CallBase *Replacement =
+      CallBase::addOperandBundle(Call, Id, Bundle, Call->getIterator());
   Call->replaceAllUsesWith(Replacement);
   for (size_t I = 0; I != P->Store.values().size(); ++I)
     if (P->Store.values()[I] == Call)
@@ -364,33 +358,33 @@ bool Builder::addOperandBundle(Handle CallHandle, llvm::StringRef Tag,
 }
 
 unsigned Builder::instructionOperandCount(Handle InstructionHandle) const {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   return Instruction ? Instruction->getNumOperands() : 0;
 }
 
 Handle Builder::instructionOperand(Handle InstructionHandle,
                                    unsigned Index) const {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   if (!Instruction || Index >= Instruction->getNumOperands())
     return InvalidHandle;
   return P->Store.addValue(Instruction->getOperand(Index));
 }
 
 unsigned Builder::instructionOpcode(Handle InstructionHandle) const {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   return Instruction ? Instruction->getOpcode() : ~0u;
 }
 
 uint16_t Builder::instructionFlags(Handle InstructionHandle) const {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   if (!Instruction)
     return 0;
   uint16_t Flags = 0;
-  if (auto *Binary = llvm::dyn_cast<llvm::BinaryOperator>(Instruction)) {
+  if (auto *Binary = dyn_cast<BinaryOperator>(Instruction)) {
     if (Binary->hasNoUnsignedWrap())
       Flags |= 1;
     if (Binary->hasNoSignedWrap())
@@ -398,17 +392,17 @@ uint16_t Builder::instructionFlags(Handle InstructionHandle) const {
     if (Binary->isExact())
       Flags |= 4;
   }
-  if (auto *Gep = llvm::dyn_cast<llvm::GetElementPtrInst>(Instruction)) {
+  if (auto *Gep = dyn_cast<GetElementPtrInst>(Instruction)) {
     if (Gep->isInBounds())
       Flags |= 8;
   }
-  if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(Instruction)) {
+  if (auto *Load = dyn_cast<LoadInst>(Instruction)) {
     if (Load->isVolatile())
       Flags |= 16;
     if (Load->isAtomic())
       Flags |= 32;
   }
-  if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(Instruction)) {
+  if (auto *Store = dyn_cast<StoreInst>(Instruction)) {
     if (Store->isVolatile())
       Flags |= 16;
     if (Store->isAtomic())
@@ -418,22 +412,22 @@ uint16_t Builder::instructionFlags(Handle InstructionHandle) const {
 }
 
 Handle Builder::instructionResultType(Handle InstructionHandle) const {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   if (!Instruction || Instruction->getType()->isVoidTy())
     return InvalidHandle;
   return P->Store.addType(Instruction->getType());
 }
 
 Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
-                            llvm::ArrayRef<Handle> Operands, Handle ResultType,
-                            llvm::StringRef Name) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                            ArrayRef<Handle> Operands, Handle ResultType,
+                            StringRef Name) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   if (!Block) {
     P->setError("invalid block handle");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Operand : Operands) {
     llvm::Value *Value = P->Store.value(Operand);
     if (!Value) {
@@ -498,7 +492,7 @@ Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
     P->setError(OperandError);
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   llvm::Value *Result = nullptr;
   switch (Opcode) {
   case llvm::Instruction::Add:
@@ -590,12 +584,11 @@ Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
         Values.empty() ? Builder.CreateRetVoid() : Builder.CreateRet(Values[0]);
     break;
   case llvm::Instruction::UncondBr:
-    Result = Builder.CreateBr(llvm::cast<llvm::BasicBlock>(Values[0]));
+    Result = Builder.CreateBr(llvm::cast<BasicBlock>(Values[0]));
     break;
   case llvm::Instruction::CondBr:
-    Result =
-        Builder.CreateCondBr(Values[0], llvm::cast<llvm::BasicBlock>(Values[1]),
-                             llvm::cast<llvm::BasicBlock>(Values[2]));
+    Result = Builder.CreateCondBr(Values[0], llvm::cast<BasicBlock>(Values[1]),
+                                  llvm::cast<BasicBlock>(Values[2]));
     break;
   case llvm::Instruction::Call: {
     if (Values.empty()) {
@@ -604,14 +597,13 @@ Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
     }
     llvm::Value *Callee = Values[0];
     llvm::FunctionType *FunctionType = nullptr;
-    if (auto *Function = llvm::dyn_cast<llvm::Function>(Callee))
+    if (auto *Function = dyn_cast<llvm::Function>(Callee))
       FunctionType = Function->getFunctionType();
     if (!FunctionType) {
       P->setError("call callee has no function type");
       return InvalidHandle;
     }
-    llvm::SmallVector<llvm::Value *, 8> Arguments(Values.begin() + 1,
-                                                  Values.end());
+    SmallVector<llvm::Value *, 8> Arguments(Values.begin() + 1, Values.end());
     Result = Builder.CreateCall(FunctionType, Callee, Arguments, Name);
     break;
   }
@@ -621,16 +613,15 @@ Handle Builder::instruction(unsigned Opcode, Handle BlockHandle,
   }
   if (!Result)
     return InvalidHandle;
-  P->LastInstruction = llvm::dyn_cast<llvm::Instruction>(Result);
-  if (llvm::isa<llvm::Instruction>(Result) && Result->getType()->isVoidTy())
+  P->LastInstruction = dyn_cast<llvm::Instruction>(Result);
+  if (isa<llvm::Instruction>(Result) && Result->getType()->isVoidTy())
     return InvalidHandle;
   return P->Store.addValue(Result);
 }
 
 Handle Builder::instruction(unsigned Opcode, Handle Block,
-                            llvm::ArrayRef<Handle> Operands, Handle ResultType,
-                            llvm::StringRef Name,
-                            const InstructionFacts &Facts) {
+                            ArrayRef<Handle> Operands, Handle ResultType,
+                            StringRef Name, const InstructionFacts &Facts) {
 #if LLVM_VERSION_MAJOR < 24
   if ((Opcode == llvm::Instruction::Load ||
        Opcode == llvm::Instruction::Store) &&
@@ -643,7 +634,7 @@ Handle Builder::instruction(unsigned Opcode, Handle Block,
   llvm::Instruction *Instruction = P->LastInstruction;
   if (!Instruction) {
     llvm::Value *Value = P->Store.value(Handle);
-    Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(Value);
+    Instruction = dyn_cast_or_null<llvm::Instruction>(Value);
   }
   if (Instruction)
     applyInstructionFacts(*Module, Instruction, Facts);
@@ -652,14 +643,14 @@ Handle Builder::instruction(unsigned Opcode, Handle Block,
 
 Handle Builder::ret(Handle BlockHandle, Handle Value) {
   return instruction(llvm::Instruction::Ret, BlockHandle,
-                     Value == InvalidHandle ? llvm::ArrayRef<Handle>()
-                                            : llvm::ArrayRef<Handle>(&Value, 1),
+                     Value == InvalidHandle ? ArrayRef<Handle>()
+                                            : ArrayRef<Handle>(&Value, 1),
                      InvalidHandle);
 }
 
 Handle Builder::br(Handle BlockHandle, Handle Target) {
   return instruction(llvm::Instruction::UncondBr, BlockHandle,
-                     llvm::ArrayRef<Handle>(&Target, 1), InvalidHandle);
+                     ArrayRef<Handle>(&Target, 1), InvalidHandle);
 }
 
 Handle Builder::condBr(Handle BlockHandle, Handle Condition, Handle TrueTarget,
@@ -669,7 +660,7 @@ Handle Builder::condBr(Handle BlockHandle, Handle Condition, Handle TrueTarget,
                      InvalidHandle);
 }
 
-Handle Builder::add(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
+Handle Builder::add(Handle Block, Handle Lhs, Handle Rhs, StringRef Name,
                     uint16_t Flags) {
   Handle Operands[] = {Lhs, Rhs};
   InstructionFacts Facts;
@@ -678,7 +669,7 @@ Handle Builder::add(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
                      Name, Facts);
 }
 
-Handle Builder::sub(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
+Handle Builder::sub(Handle Block, Handle Lhs, Handle Rhs, StringRef Name,
                     uint16_t Flags) {
   Handle Operands[] = {Lhs, Rhs};
   InstructionFacts Facts;
@@ -687,7 +678,7 @@ Handle Builder::sub(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
                      Name, Facts);
 }
 
-Handle Builder::mul(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
+Handle Builder::mul(Handle Block, Handle Lhs, Handle Rhs, StringRef Name,
                     uint16_t Flags) {
   Handle Operands[] = {Lhs, Rhs};
   InstructionFacts Facts;
@@ -698,15 +689,15 @@ Handle Builder::mul(Handle Block, Handle Lhs, Handle Rhs, llvm::StringRef Name,
 
 Handle Builder::icmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
                      Handle Rhs) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Left = P->Store.value(Lhs);
   llvm::Value *Right = P->Store.value(Rhs);
   if (!Block || !Left || !Right) {
     P->setError("invalid icmp operand");
     return InvalidHandle;
   }
-  auto PredicateValue = static_cast<llvm::CmpInst::Predicate>(Predicate);
-  if (!llvm::CmpInst::isIntPredicate(PredicateValue)) {
+  auto PredicateValue = static_cast<CmpInst::Predicate>(Predicate);
+  if (!CmpInst::isIntPredicate(PredicateValue)) {
     P->setError("invalid integer comparison predicate");
     return InvalidHandle;
   }
@@ -716,13 +707,13 @@ Handle Builder::icmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
     P->setError("icmp operands must have the same integer or pointer type");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateICmp(PredicateValue, Left, Right));
 }
 
-Handle Builder::call(Handle Block, Handle Callee,
-                     llvm::ArrayRef<Handle> Arguments, llvm::StringRef Name) {
-  llvm::SmallVector<Handle, 8> Operands;
+Handle Builder::call(Handle Block, Handle Callee, ArrayRef<Handle> Arguments,
+                     StringRef Name) {
+  SmallVector<Handle, 8> Operands;
   Operands.push_back(Callee);
   Operands.append(Arguments.begin(), Arguments.end());
   return instruction(llvm::Instruction::Call, Block, Operands, InvalidHandle,
@@ -730,16 +721,15 @@ Handle Builder::call(Handle Block, Handle Callee,
 }
 
 Handle Builder::callWithFacts(Handle BlockHandle, Handle Callee,
-                              llvm::ArrayRef<Handle> Arguments,
-                              const InstructionFacts &Facts,
-                              llvm::StringRef Name) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                              ArrayRef<Handle> Arguments,
+                              const InstructionFacts &Facts, StringRef Name) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *CalleeValue = P->Store.value(Callee);
   if (!Block || !CalleeValue) {
     P->setError("invalid call operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Argument : Arguments) {
     llvm::Value *Value = P->Store.value(Argument);
     if (!Value) {
@@ -749,11 +739,11 @@ Handle Builder::callWithFacts(Handle BlockHandle, Handle Callee,
     Values.push_back(Value);
   }
   llvm::FunctionType *FunctionType = nullptr;
-  if (auto *Function = llvm::dyn_cast<llvm::Function>(CalleeValue))
+  if (auto *Function = dyn_cast<llvm::Function>(CalleeValue))
     FunctionType = Function->getFunctionType();
   else if (Facts.Extra0 != 0)
     FunctionType =
-        llvm::dyn_cast_or_null<llvm::FunctionType>(P->Store.type(Facts.Extra0));
+        dyn_cast_or_null<llvm::FunctionType>(P->Store.type(Facts.Extra0));
   if (!FunctionType) {
     P->setError("call needs a direct function or a function type");
     return InvalidHandle;
@@ -763,7 +753,7 @@ Handle Builder::callWithFacts(Handle BlockHandle, Handle Callee,
     P->setError(ArgumentError);
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   llvm::CallInst *Call =
       Builder.CreateCall(FunctionType, CalleeValue, Values, Name);
   applyInstructionFacts(*Module, Call, Facts);
@@ -771,9 +761,8 @@ Handle Builder::callWithFacts(Handle BlockHandle, Handle Callee,
   return P->Store.addValue(Call);
 }
 
-Handle Builder::fneg(Handle BlockHandle, Handle ValueHandle,
-                     llvm::StringRef Name) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+Handle Builder::fneg(Handle BlockHandle, Handle ValueHandle, StringRef Name) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(ValueHandle);
   if (!Block || !Value) {
     P->setError("invalid fneg operand");
@@ -783,21 +772,21 @@ Handle Builder::fneg(Handle BlockHandle, Handle ValueHandle,
     P->setError("fneg requires a floating-point operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateFNeg(Value, Name));
 }
 
 Handle Builder::fcmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
                      Handle Rhs) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Left = P->Store.value(Lhs);
   llvm::Value *Right = P->Store.value(Rhs);
   if (!Block || !Left || !Right) {
     P->setError("invalid fcmp operand");
     return InvalidHandle;
   }
-  auto PredicateValue = static_cast<llvm::CmpInst::Predicate>(Predicate);
-  if (!llvm::CmpInst::isFPPredicate(PredicateValue)) {
+  auto PredicateValue = static_cast<CmpInst::Predicate>(Predicate);
+  if (!CmpInst::isFPPredicate(PredicateValue)) {
     P->setError("invalid floating-point comparison predicate");
     return InvalidHandle;
   }
@@ -805,14 +794,14 @@ Handle Builder::fcmp(unsigned Predicate, Handle BlockHandle, Handle Lhs,
     P->setError("fcmp operands must have the same floating-point type");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateFCmp(PredicateValue, Left, Right));
 }
 
 Handle Builder::createAlloca(Handle BlockHandle, Handle AllocatedType,
                              Handle Count, uint32_t Alignment,
                              uint32_t AddressSpace, uint16_t Flags) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Type *Type = P->Store.type(AllocatedType);
   llvm::Value *CountValue =
       Count == InvalidHandle ? nullptr : P->Store.value(Count);
@@ -829,13 +818,12 @@ Handle Builder::createAlloca(Handle BlockHandle, Handle AllocatedType,
     P->setError("alloca count must be an integer of at least 32 bits");
     return InvalidHandle;
   }
-  if (Alignment != 0 && !llvm::isPowerOf2_32(Alignment)) {
+  if (Alignment != 0 && !isPowerOf2_32(Alignment)) {
     P->setError("alloca alignment must be a power of two");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::AllocaInst *Result =
-      Builder.CreateAlloca(Type, AddressSpace, CountValue);
+  IRBuilder<> Builder(Block);
+  AllocaInst *Result = Builder.CreateAlloca(Type, AddressSpace, CountValue);
   if (Alignment)
     Result->setAlignment(llvm::Align(Alignment));
   Result->setUsedWithInAlloca((Flags & (1 << 6)) != 0);
@@ -876,7 +864,7 @@ Handle Builder::storeWithFacts(Handle Block, Handle Value, Handle Pointer,
 }
 
 Handle Builder::gep(Handle Block, Handle SourceType, Handle Pointer,
-                    llvm::ArrayRef<Handle> Indices, bool Inbounds) {
+                    ArrayRef<Handle> Indices, bool Inbounds) {
   InstructionFacts Facts;
   if (Inbounds)
     Facts.Flags |= 8;
@@ -884,16 +872,16 @@ Handle Builder::gep(Handle Block, Handle SourceType, Handle Pointer,
 }
 
 Handle Builder::gepWithFacts(Handle BlockHandle, Handle SourceType,
-                             Handle Pointer, llvm::ArrayRef<Handle> Indices,
+                             Handle Pointer, ArrayRef<Handle> Indices,
                              const InstructionFacts &Facts) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Type *Type = P->Store.type(SourceType);
   llvm::Value *Address = P->Store.value(Pointer);
   if (!Block || !Type || !Address) {
     P->setError("invalid getelementptr operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Index : Indices) {
     llvm::Value *Value = P->Store.value(Index);
     if (!Value) {
@@ -902,7 +890,7 @@ Handle Builder::gepWithFacts(Handle BlockHandle, Handle SourceType,
     }
     Values.push_back(Value);
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   unsigned Raw = 0;
   if (Facts.Flags & 8)
     Raw |= 1 | 2;
@@ -911,14 +899,14 @@ Handle Builder::gepWithFacts(Handle BlockHandle, Handle SourceType,
   if (Facts.Flags & 1)
     Raw |= 4;
   llvm::Value *Result = Builder.CreateGEP(Type, Address, Values, "",
-                                          llvm::GEPNoWrapFlags::fromRaw(Raw));
-  P->LastInstruction = llvm::dyn_cast<llvm::Instruction>(Result);
+                                          GEPNoWrapFlags::fromRaw(Raw));
+  P->LastInstruction = dyn_cast<llvm::Instruction>(Result);
   return P->Store.addValue(Result);
 }
 
 Handle Builder::cast(unsigned Opcode, Handle BlockHandle, Handle ValueHandle,
                      Handle TargetType) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(ValueHandle);
   llvm::Type *Type = P->Store.type(TargetType);
   if (!Block || !Value || !Type) {
@@ -926,8 +914,8 @@ Handle Builder::cast(unsigned Opcode, Handle BlockHandle, Handle ValueHandle,
     return InvalidHandle;
   }
   if (Opcode != llvm::Instruction::PtrToAddr &&
-      !llvm::CastInst::castIsValid(
-          static_cast<llvm::Instruction::CastOps>(Opcode), Value, Type)) {
+      !CastInst::castIsValid(static_cast<llvm::Instruction::CastOps>(Opcode),
+                             Value, Type)) {
     P->setError("cast source and destination types are not compatible");
     return InvalidHandle;
   }
@@ -936,7 +924,7 @@ Handle Builder::cast(unsigned Opcode, Handle BlockHandle, Handle ValueHandle,
     P->setError("ptrtoaddr requires a pointer operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   llvm::Value *Result = nullptr;
   switch (Opcode) {
   case llvm::Instruction::Trunc:
@@ -990,7 +978,7 @@ Handle Builder::cast(unsigned Opcode, Handle BlockHandle, Handle ValueHandle,
 
 Handle Builder::select(Handle BlockHandle, Handle Condition, Handle TrueValue,
                        Handle FalseValue) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Cond = P->Store.value(Condition);
   llvm::Value *TrueV = P->Store.value(TrueValue);
   llvm::Value *FalseV = P->Store.value(FalseValue);
@@ -1003,14 +991,14 @@ Handle Builder::select(Handle BlockHandle, Handle Condition, Handle TrueValue,
     P->setError("select requires an i1 condition and matching value types");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateSelect(Cond, TrueV, FalseV));
 }
 
 Handle Builder::phi(Handle BlockHandle, Handle TypeHandle,
-                    llvm::ArrayRef<Handle> IncomingValues,
-                    llvm::ArrayRef<Handle> IncomingBlocks) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                    ArrayRef<Handle> IncomingValues,
+                    ArrayRef<Handle> IncomingBlocks) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Type *Type = P->Store.type(TypeHandle);
   if (!Block || !Type || IncomingValues.size() != IncomingBlocks.size()) {
     P->setError("invalid phi operand");
@@ -1020,11 +1008,11 @@ Handle Builder::phi(Handle BlockHandle, Handle TypeHandle,
     P->setError("phi requires a first-class value type");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::PHINode *Phi = Builder.CreatePHI(Type, IncomingValues.size());
+  IRBuilder<> Builder(Block);
+  PHINode *Phi = Builder.CreatePHI(Type, IncomingValues.size());
   for (size_t I = 0; I != IncomingValues.size(); ++I) {
     llvm::Value *Value = P->Store.value(IncomingValues[I]);
-    llvm::BasicBlock *Incoming = P->Store.block(IncomingBlocks[I]);
+    BasicBlock *Incoming = P->Store.block(IncomingBlocks[I]);
     if (!Value || !Incoming) {
       P->setError("invalid phi incoming edge");
       return InvalidHandle;
@@ -1040,8 +1028,7 @@ Handle Builder::phi(Handle BlockHandle, Handle TypeHandle,
 
 bool Builder::setPhiIncoming(Handle PhiHandle, unsigned Index,
                              Handle ValueHandle) {
-  llvm::PHINode *Phi =
-      llvm::dyn_cast_or_null<llvm::PHINode>(P->Store.value(PhiHandle));
+  PHINode *Phi = dyn_cast_or_null<PHINode>(P->Store.value(PhiHandle));
   llvm::Value *Value = P->Store.value(ValueHandle);
   if (!Phi || !Value) {
     P->setError("setPhiIncoming requires a phi and a value");
@@ -1060,12 +1047,11 @@ bool Builder::setPhiIncoming(Handle PhiHandle, unsigned Index,
 }
 
 Handle Builder::switchInst(Handle BlockHandle, Handle Condition,
-                           Handle DefaultBlock,
-                           llvm::ArrayRef<Handle> CaseValues,
-                           llvm::ArrayRef<Handle> CaseBlocks) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                           Handle DefaultBlock, ArrayRef<Handle> CaseValues,
+                           ArrayRef<Handle> CaseBlocks) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Cond = P->Store.value(Condition);
-  llvm::BasicBlock *DefaultDest = P->Store.block(DefaultBlock);
+  BasicBlock *DefaultDest = P->Store.block(DefaultBlock);
   if (!Block || !Cond || !DefaultDest ||
       CaseValues.size() != CaseBlocks.size()) {
     P->setError("invalid switch operand");
@@ -1075,12 +1061,11 @@ Handle Builder::switchInst(Handle BlockHandle, Handle Condition,
     P->setError("switch condition must be an integer");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::SwitchInst *Result = Builder.CreateSwitch(Cond, DefaultDest);
+  IRBuilder<> Builder(Block);
+  SwitchInst *Result = Builder.CreateSwitch(Cond, DefaultDest);
   for (size_t I = 0; I != CaseValues.size(); ++I) {
-    auto *Value =
-        llvm::dyn_cast<llvm::ConstantInt>(P->Store.value(CaseValues[I]));
-    llvm::BasicBlock *Dest = P->Store.block(CaseBlocks[I]);
+    auto *Value = dyn_cast<ConstantInt>(P->Store.value(CaseValues[I]));
+    BasicBlock *Dest = P->Store.block(CaseBlocks[I]);
     if (!Value || !Dest) {
       P->setError("invalid switch case");
       return InvalidHandle;
@@ -1095,8 +1080,8 @@ Handle Builder::switchInst(Handle BlockHandle, Handle Condition,
 }
 
 Handle Builder::indirectBr(Handle BlockHandle, Handle Address,
-                           llvm::ArrayRef<Handle> Destinations) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                           ArrayRef<Handle> Destinations) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(Address);
   if (!Block || !Value) {
     P->setError("invalid indirectbr operand");
@@ -1106,11 +1091,10 @@ Handle Builder::indirectBr(Handle BlockHandle, Handle Address,
     P->setError("indirectbr address must be a pointer");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::IndirectBrInst *Result =
-      Builder.CreateIndirectBr(Value, Destinations.size());
+  IRBuilder<> Builder(Block);
+  IndirectBrInst *Result = Builder.CreateIndirectBr(Value, Destinations.size());
   for (Handle Destination : Destinations) {
-    llvm::BasicBlock *Dest = P->Store.block(Destination);
+    BasicBlock *Dest = P->Store.block(Destination);
     if (!Dest) {
       P->setError("invalid indirectbr destination");
       return InvalidHandle;
@@ -1121,23 +1105,23 @@ Handle Builder::indirectBr(Handle BlockHandle, Handle Address,
 }
 
 Handle Builder::invoke(Handle BlockHandle, Handle Callee,
-                       llvm::ArrayRef<Handle> Arguments, Handle NormalBlock,
-                       Handle UnwindBlock, llvm::StringRef Name,
+                       ArrayRef<Handle> Arguments, Handle NormalBlock,
+                       Handle UnwindBlock, StringRef Name,
                        Handle FunctionTypeHandle) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *CalleeValue = P->Store.value(Callee);
-  llvm::BasicBlock *Normal = P->Store.block(NormalBlock);
-  llvm::BasicBlock *Unwind = P->Store.block(UnwindBlock);
-  auto *Function = llvm::dyn_cast_or_null<llvm::Function>(CalleeValue);
+  BasicBlock *Normal = P->Store.block(NormalBlock);
+  BasicBlock *Unwind = P->Store.block(UnwindBlock);
+  auto *Function = dyn_cast_or_null<llvm::Function>(CalleeValue);
   llvm::FunctionType *FunctionType =
       Function ? Function->getFunctionType()
-               : llvm::dyn_cast_or_null<llvm::FunctionType>(
+               : dyn_cast_or_null<llvm::FunctionType>(
                      P->Store.type(FunctionTypeHandle));
   if (!Block || !CalleeValue || !FunctionType || !Normal || !Unwind) {
     P->setError("invalid invoke operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Argument : Arguments) {
     llvm::Value *Value = P->Store.value(Argument);
     if (!Value) {
@@ -1151,32 +1135,31 @@ Handle Builder::invoke(Handle BlockHandle, Handle Callee,
     P->setError(ArgumentError);
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::InvokeInst *Result = Builder.CreateInvoke(FunctionType, CalleeValue,
-                                                  Normal, Unwind, Values, Name);
+  IRBuilder<> Builder(Block);
+  InvokeInst *Result = Builder.CreateInvoke(FunctionType, CalleeValue, Normal,
+                                            Unwind, Values, Name);
   if (Function)
     Result->setAttributes(Function->getAttributes());
   return P->Store.addValue(Result);
 }
 
 Handle Builder::callBr(Handle BlockHandle, Handle Callee,
-                       llvm::ArrayRef<Handle> Arguments,
-                       Handle FallthroughBlock,
-                       llvm::ArrayRef<Handle> IndirectBlocks,
-                       llvm::StringRef Name, Handle FunctionTypeHandle) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                       ArrayRef<Handle> Arguments, Handle FallthroughBlock,
+                       ArrayRef<Handle> IndirectBlocks, StringRef Name,
+                       Handle FunctionTypeHandle) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *CalleeValue = P->Store.value(Callee);
-  llvm::BasicBlock *FallthroughDest = P->Store.block(FallthroughBlock);
-  auto *Function = llvm::dyn_cast_or_null<llvm::Function>(CalleeValue);
+  BasicBlock *FallthroughDest = P->Store.block(FallthroughBlock);
+  auto *Function = dyn_cast_or_null<llvm::Function>(CalleeValue);
   llvm::FunctionType *FunctionType =
       Function ? Function->getFunctionType()
-               : llvm::dyn_cast_or_null<llvm::FunctionType>(
+               : dyn_cast_or_null<llvm::FunctionType>(
                      P->Store.type(FunctionTypeHandle));
   if (!Block || !CalleeValue || !FunctionType || !FallthroughDest) {
     P->setError("invalid callbr operand");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Argument : Arguments) {
     llvm::Value *Value = P->Store.value(Argument);
     if (!Value) {
@@ -1190,17 +1173,17 @@ Handle Builder::callBr(Handle BlockHandle, Handle Callee,
     P->setError(ArgumentError);
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::BasicBlock *, 8> Destinations;
+  SmallVector<BasicBlock *, 8> Destinations;
   for (Handle Destination : IndirectBlocks) {
-    llvm::BasicBlock *Dest = P->Store.block(Destination);
+    BasicBlock *Dest = P->Store.block(Destination);
     if (!Dest) {
       P->setError("invalid callbr destination");
       return InvalidHandle;
     }
     Destinations.push_back(Dest);
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::CallBrInst *Result = Builder.CreateCallBr(
+  IRBuilder<> Builder(Block);
+  CallBrInst *Result = Builder.CreateCallBr(
       FunctionType, CalleeValue, FallthroughDest, Destinations, Values, Name);
   if (Function)
     Result->setAttributes(Function->getAttributes());
@@ -1208,38 +1191,37 @@ Handle Builder::callBr(Handle BlockHandle, Handle Callee,
 }
 
 Handle Builder::resume(Handle BlockHandle, Handle ValueHandle) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(ValueHandle);
   if (!Block || !Value) {
     P->setError("invalid resume operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateResume(Value));
 }
 
 Handle Builder::unreachable(Handle BlockHandle) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   if (!Block) {
     P->setError("invalid unreachable block");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateUnreachable());
 }
 
 Handle Builder::fence(Handle BlockHandle, unsigned Ordering,
-                      llvm::StringRef SyncScope) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                      StringRef SyncScope) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   if (!Block) {
     P->setError("invalid fence block");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::SyncScope::ID Scope =
-      Module->getContext().getOrInsertSyncScopeID(SyncScope);
+  IRBuilder<> Builder(Block);
+  SyncScope::ID Scope = Module->getContext().getOrInsertSyncScopeID(SyncScope);
   return P->Store.addValue(
-      Builder.CreateFence(static_cast<llvm::AtomicOrdering>(Ordering), Scope));
+      Builder.CreateFence(static_cast<AtomicOrdering>(Ordering), Scope));
 }
 
 Handle Builder::cmpxchg(Handle Block, Handle Pointer, Handle Compare,
@@ -1259,7 +1241,7 @@ Handle Builder::cmpxchgWithFacts(Handle BlockHandle, Handle Pointer,
                                  unsigned SuccessOrdering,
                                  unsigned FailureOrdering, bool Weak,
                                  const InstructionFacts &Facts) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Ptr = P->Store.value(Pointer);
   llvm::Value *Cmp = P->Store.value(Compare);
   llvm::Value *NewV = P->Store.value(NewValue);
@@ -1267,12 +1249,12 @@ Handle Builder::cmpxchgWithFacts(Handle BlockHandle, Handle Pointer,
     P->setError("invalid cmpxchg operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::AtomicCmpXchgInst *Result = Builder.CreateAtomicCmpXchg(
+  IRBuilder<> Builder(Block);
+  AtomicCmpXchgInst *Result = Builder.CreateAtomicCmpXchg(
       Ptr, Cmp, NewV,
-      Facts.Alignment ? llvm::MaybeAlign(Facts.Alignment) : llvm::MaybeAlign(),
-      static_cast<llvm::AtomicOrdering>(SuccessOrdering),
-      static_cast<llvm::AtomicOrdering>(FailureOrdering));
+      Facts.Alignment ? MaybeAlign(Facts.Alignment) : MaybeAlign(),
+      static_cast<AtomicOrdering>(SuccessOrdering),
+      static_cast<AtomicOrdering>(FailureOrdering));
   Result->setWeak(Weak);
   applyInstructionFacts(*Module, Result, Facts);
   P->LastInstruction = Result;
@@ -1291,18 +1273,18 @@ Handle Builder::atomicrmw(Handle Block, unsigned Operation, Handle Pointer,
 Handle Builder::atomicrmwWithFacts(Handle BlockHandle, unsigned Operation,
                                    Handle Pointer, Handle Value,
                                    const InstructionFacts &Facts) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Ptr = P->Store.value(Pointer);
   llvm::Value *Operand = P->Store.value(Value);
   if (!Block || !Ptr || !Operand) {
     P->setError("invalid atomicrmw operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::AtomicRMWInst *Result = Builder.CreateAtomicRMW(
-      static_cast<llvm::AtomicRMWInst::BinOp>(Operation), Ptr, Operand,
-      Facts.Alignment ? llvm::MaybeAlign(Facts.Alignment) : llvm::MaybeAlign(),
-      static_cast<llvm::AtomicOrdering>(Facts.Predicate));
+  IRBuilder<> Builder(Block);
+  AtomicRMWInst *Result = Builder.CreateAtomicRMW(
+      static_cast<AtomicRMWInst::BinOp>(Operation), Ptr, Operand,
+      Facts.Alignment ? MaybeAlign(Facts.Alignment) : MaybeAlign(),
+      static_cast<AtomicOrdering>(Facts.Predicate));
   Result->setVolatile((Facts.Flags & 16) != 0);
   applyInstructionFacts(*Module, Result, Facts);
   P->LastInstruction = Result;
@@ -1311,20 +1293,20 @@ Handle Builder::atomicrmwWithFacts(Handle BlockHandle, unsigned Operation,
 
 Handle Builder::extractElement(Handle BlockHandle, Handle Vector,
                                Handle Index) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Vec = P->Store.value(Vector);
   llvm::Value *Idx = P->Store.value(Index);
   if (!Block || !Vec || !Idx) {
     P->setError("invalid extractelement operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateExtractElement(Vec, Idx));
 }
 
 Handle Builder::insertElement(Handle BlockHandle, Handle Vector, Handle Value,
                               Handle Index) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Vec = P->Store.value(Vector);
   llvm::Value *Val = P->Store.value(Value);
   llvm::Value *Idx = P->Store.value(Index);
@@ -1332,13 +1314,13 @@ Handle Builder::insertElement(Handle BlockHandle, Handle Vector, Handle Value,
     P->setError("invalid insertelement operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateInsertElement(Vec, Val, Idx));
 }
 
 Handle Builder::bitExtract(Handle BlockHandle, Handle TypeHandle, Handle Source,
                            Handle Offset) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Type *Type = P->Store.type(TypeHandle);
   llvm::Value *Value = P->Store.value(Source);
   llvm::Value *OffsetValue = P->Store.value(Offset);
@@ -1347,7 +1329,7 @@ Handle Builder::bitExtract(Handle BlockHandle, Handle TypeHandle, Handle Source,
     return InvalidHandle;
   }
 #if LLVM_VERSION_MAJOR >= 24
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateBitExtract(Type, Value, OffsetValue));
 #else
   P->setError("bitextract requires LLVM 24");
@@ -1357,7 +1339,7 @@ Handle Builder::bitExtract(Handle BlockHandle, Handle TypeHandle, Handle Source,
 
 Handle Builder::bitInsert(Handle BlockHandle, Handle Base, Handle Value,
                           Handle Offset) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *BaseValue = P->Store.value(Base);
   llvm::Value *Inserted = P->Store.value(Value);
   llvm::Value *OffsetValue = P->Store.value(Offset);
@@ -1366,7 +1348,7 @@ Handle Builder::bitInsert(Handle BlockHandle, Handle Base, Handle Value,
     return InvalidHandle;
   }
 #if LLVM_VERSION_MAJOR >= 24
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(
       Builder.CreateBitInsert(BaseValue, Inserted, OffsetValue));
 #else
@@ -1377,7 +1359,7 @@ Handle Builder::bitInsert(Handle BlockHandle, Handle Base, Handle Value,
 
 Handle Builder::shuffleVector(Handle BlockHandle, Handle First, Handle Second,
                               Handle Mask) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *A = P->Store.value(First);
   llvm::Value *B = P->Store.value(Second);
   llvm::Value *M = P->Store.value(Mask);
@@ -1385,50 +1367,50 @@ Handle Builder::shuffleVector(Handle BlockHandle, Handle First, Handle Second,
     P->setError("invalid shufflevector operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateShuffleVector(A, B, M));
 }
 
 Handle Builder::extractValue(Handle BlockHandle, Handle Aggregate,
                              unsigned Index) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(Aggregate);
   if (!Block || !Value) {
     P->setError("invalid extractvalue operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateExtractValue(Value, {Index}));
 }
 
 Handle Builder::insertValue(Handle BlockHandle, Handle Aggregate, Handle Value,
                             unsigned Index) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Agg = P->Store.value(Aggregate);
   llvm::Value *Val = P->Store.value(Value);
   if (!Block || !Agg || !Val) {
     P->setError("invalid insertvalue operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateInsertValue(Agg, Val, {Index}));
 }
 
 Handle Builder::vaArg(Handle BlockHandle, Handle List, Handle TypeHandle) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(List);
   llvm::Type *Type = P->Store.type(TypeHandle);
   if (!Block || !Value || !Type) {
     P->setError("invalid va_arg operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateVAArg(Value, Type));
 }
 
 Handle Builder::landingPad(Handle BlockHandle, Handle TypeHandle,
                            Handle Personality, Handle Clause) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Type *Type = P->Store.type(TypeHandle);
   llvm::Value *PersonalityValue = P->Store.value(Personality);
   llvm::Value *ClauseValue = P->Store.value(Clause);
@@ -1436,24 +1418,24 @@ Handle Builder::landingPad(Handle BlockHandle, Handle TypeHandle,
     P->setError("invalid landingpad operand");
     return InvalidHandle;
   }
-  if (auto *Constant = llvm::dyn_cast<llvm::Constant>(PersonalityValue))
+  if (auto *Constant = dyn_cast<llvm::Constant>(PersonalityValue))
     Block->getParent()->setPersonalityFn(Constant);
-  llvm::IRBuilder<> Builder(Block);
-  llvm::LandingPadInst *Result = Builder.CreateLandingPad(Type, 1);
-  if (auto *Constant = llvm::dyn_cast<llvm::Constant>(ClauseValue))
+  IRBuilder<> Builder(Block);
+  LandingPadInst *Result = Builder.CreateLandingPad(Type, 1);
+  if (auto *Constant = dyn_cast<llvm::Constant>(ClauseValue))
     Result->addClause(Constant);
   return P->Store.addValue(Result);
 }
 
 Handle Builder::catchPad(Handle BlockHandle, Handle ParentHandle,
-                         llvm::ArrayRef<Handle> Arguments) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                         ArrayRef<Handle> Arguments) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Parent = P->Store.value(ParentHandle);
   if (!Block || !Parent || !Parent->getType()->isTokenTy()) {
     P->setError("catchpad requires a token parent");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Argument : Arguments) {
     llvm::Value *Value = P->Store.value(Argument);
     if (!Value) {
@@ -1462,19 +1444,19 @@ Handle Builder::catchPad(Handle BlockHandle, Handle ParentHandle,
     }
     Values.push_back(Value);
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateCatchPad(Parent, Values));
 }
 
 Handle Builder::cleanupPad(Handle BlockHandle, Handle ParentHandle,
-                           llvm::ArrayRef<Handle> Arguments) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                           ArrayRef<Handle> Arguments) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Parent = P->Store.value(ParentHandle);
   if (!Block || !Parent || !Parent->getType()->isTokenTy()) {
     P->setError("cleanuppad requires a token parent");
     return InvalidHandle;
   }
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  SmallVector<llvm::Value *, 8> Values;
   for (Handle Argument : Arguments) {
     llvm::Value *Value = P->Store.value(Argument);
     if (!Value) {
@@ -1483,25 +1465,24 @@ Handle Builder::cleanupPad(Handle BlockHandle, Handle ParentHandle,
     }
     Values.push_back(Value);
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateCleanupPad(Parent, Values));
 }
 
 Handle Builder::catchSwitch(Handle BlockHandle, Handle ParentPad,
-                            Handle DefaultPad,
-                            llvm::ArrayRef<Handle> Handlers) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+                            Handle DefaultPad, ArrayRef<Handle> Handlers) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Parent = P->Store.value(ParentPad);
-  llvm::BasicBlock *DefaultDest = P->Store.block(DefaultPad);
+  BasicBlock *DefaultDest = P->Store.block(DefaultPad);
   if (!Block || !Parent || !DefaultDest) {
     P->setError("invalid catchswitch operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
-  llvm::CatchSwitchInst *Result =
+  IRBuilder<> Builder(Block);
+  CatchSwitchInst *Result =
       Builder.CreateCatchSwitch(Parent, DefaultDest, Handlers.size());
   for (Handle Handler : Handlers) {
-    llvm::BasicBlock *Dest = P->Store.block(Handler);
+    BasicBlock *Dest = P->Store.block(Handler);
     if (!Dest) {
       P->setError("invalid catchswitch handler");
       return InvalidHandle;
@@ -1513,42 +1494,41 @@ Handle Builder::catchSwitch(Handle BlockHandle, Handle ParentPad,
 
 Handle Builder::catchRet(Handle BlockHandle, Handle CatchPadHandle,
                          Handle Target) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Pad = P->Store.value(CatchPadHandle);
-  llvm::BasicBlock *Dest = P->Store.block(Target);
-  auto *CatchPadInst = llvm::dyn_cast_or_null<llvm::CatchPadInst>(Pad);
+  BasicBlock *Dest = P->Store.block(Target);
+  auto *CatchPadInst = dyn_cast_or_null<llvm::CatchPadInst>(Pad);
   if (!Block || !CatchPadInst || !Dest) {
     P->setError("invalid catchret operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateCatchRet(CatchPadInst, Dest));
 }
 
 Handle Builder::cleanupRet(Handle BlockHandle, Handle CleanupPadHandle,
                            Handle UnwindTarget) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Pad = P->Store.value(CleanupPadHandle);
-  llvm::BasicBlock *Dest =
+  BasicBlock *Dest =
       UnwindTarget == InvalidHandle ? nullptr : P->Store.block(UnwindTarget);
-  auto *CleanupPadInst = llvm::dyn_cast_or_null<llvm::CleanupPadInst>(Pad);
+  auto *CleanupPadInst = dyn_cast_or_null<llvm::CleanupPadInst>(Pad);
   if (!Block || !CleanupPadInst) {
     P->setError("invalid cleanupret operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateCleanupRet(CleanupPadInst, Dest));
 }
 
-Handle Builder::freeze(Handle BlockHandle, Handle ValueHandle,
-                       llvm::StringRef Name) {
-  llvm::BasicBlock *Block = P->Store.block(BlockHandle);
+Handle Builder::freeze(Handle BlockHandle, Handle ValueHandle, StringRef Name) {
+  BasicBlock *Block = P->Store.block(BlockHandle);
   llvm::Value *Value = P->Store.value(ValueHandle);
   if (!Block || !Value) {
     P->setError("invalid freeze operand");
     return InvalidHandle;
   }
-  llvm::IRBuilder<> Builder(Block);
+  IRBuilder<> Builder(Block);
   return P->Store.addValue(Builder.CreateFreeze(Value, Name));
 }
 

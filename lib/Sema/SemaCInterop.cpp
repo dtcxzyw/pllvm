@@ -2,15 +2,17 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::collectCDeclarations() {
   CRecords.clear();
   CEnums.clear();
   CTypedefs.clear();
-  llvm::StringMap<std::string> TypeNames;
+  StringMap<std::string> TypeNames;
 
-  auto Primitive = [](llvm::StringRef Spelling, std::string &Base) {
+  auto Primitive = [](StringRef Spelling, std::string &Base) {
     if (Spelling == "i8")
       Base = "int8_t";
     else if (Spelling == "i16")
@@ -48,7 +50,7 @@ void Sema::Impl::collectCDeclarations() {
     return true;
   };
 
-  auto Declaration = [](const CFieldInfo &Type, llvm::StringRef Name) {
+  auto Declaration = [](const CFieldInfo &Type, StringRef Name) {
     std::string Result = Type.Base;
     Result += ' ';
     Result += Type.Prefix;
@@ -62,8 +64,7 @@ void Sema::Impl::collectCDeclarations() {
                    CFieldInfo &Result) -> bool {
     if (Cursor >= Limit)
       return false;
-    llvm::StringRef Spelling =
-        this->syntax().Tokens.getSpelling(TokenIndex(Cursor));
+    StringRef Spelling = this->syntax().Tokens.getSpelling(TokenIndex(Cursor));
     if (Spelling == "ptr") {
       ++Cursor;
       if (Cursor < Limit && this->syntax()
@@ -92,8 +93,7 @@ void Sema::Impl::collectCDeclarations() {
                                   .Tokens.getToken(TokenIndex(Cursor))
                                   .is(TokenKind::Integer))
         return false;
-      llvm::StringRef Count =
-          this->syntax().Tokens.getSpelling(TokenIndex(Cursor++));
+      StringRef Count = this->syntax().Tokens.getSpelling(TokenIndex(Cursor++));
       if (Cursor >= Limit ||
           this->syntax().Tokens.getSpelling(TokenIndex(Cursor)) != "x")
         return false;
@@ -107,7 +107,7 @@ void Sema::Impl::collectCDeclarations() {
       ++Cursor;
       Result.Base = Inner.Base;
       Result.Prefix = Inner.Prefix;
-      Result.Suffix = ("[" + Count + "]" + llvm::StringRef(Inner.Suffix)).str();
+      Result.Suffix = ("[" + Count + "]" + StringRef(Inner.Suffix)).str();
       return true;
     }
     if (Spelling == "struct" || Spelling == "union" || Spelling == "enum") {
@@ -135,9 +135,8 @@ void Sema::Impl::collectCDeclarations() {
     return true;
   };
 
-  auto ParseTypeName = [&](uint32_t Cursor, uint32_t Limit,
-                           llvm::StringRef Attribute, NodeId Item,
-                           std::string &Name) -> bool {
+  auto ParseTypeName = [&](uint32_t Cursor, uint32_t Limit, StringRef Attribute,
+                           NodeId Item, std::string &Name) -> bool {
     if (Cursor >= Limit || !this->syntax()
                                 .Tokens.getToken(TokenIndex(Cursor))
                                 .is(TokenKind::LParen))
@@ -213,14 +212,14 @@ void Sema::Impl::collectCDeclarations() {
       }
       TypeNames[Name] = TargetName;
       std::string CTypeName =
-          llvm::StringRef(AttributeName) == "c_enum" ? "enum " + Name : Name;
+          StringRef(AttributeName) == "c_enum" ? "enum " + Name : Name;
       Module.CTypeNames[TargetName] = CTypeName;
       if (auto Target = NamedTypes.find(TargetName); Target != NamedTypes.end())
         Module.CTypeNamesByType[Target->second.getRawEncoding()] = CTypeName;
-      if (llvm::StringRef(AttributeName) != "c_enum")
+      if (StringRef(AttributeName) != "c_enum")
         CIdentifierNames[Name] = cNameKind(AttributeName);
 
-      if (llvm::StringRef(AttributeName) == "c_typedef") {
+      if (StringRef(AttributeName) == "c_typedef") {
         if (Cursor < Limit && this->syntax()
                                   .Tokens.getToken(TokenIndex(Cursor))
                                   .is(TokenKind::Comma))
@@ -243,20 +242,19 @@ void Sema::Impl::collectCDeclarations() {
         ++Cursor;
       if (Cursor >= Limit) {
         error(DiagnosticID::err_invalid_attribute, Item,
-              {("#" + llvm::Twine(AttributeName) + " requires a field list")
-                   .str()});
+              {("#" + Twine(AttributeName) + " requires a field list").str()});
         continue;
       }
       ++Cursor;
 
-      if (llvm::StringRef(AttributeName) == "c_enum") {
+      if (StringRef(AttributeName) == "c_enum") {
         CEnumInfo Info;
         Info.Node = Item;
         Info.Name = Name;
         Info.Target = TargetName;
         std::string Output = "enum " + Name + " {";
         bool First = true;
-        llvm::StringSet<> MemberNames;
+        StringSet<> MemberNames;
         while (Cursor < Limit && !this->syntax()
                                       .Tokens.getToken(TokenIndex(Cursor))
                                       .is(TokenKind::RBrace)) {
@@ -298,7 +296,7 @@ void Sema::Impl::collectCDeclarations() {
             if (Cursor < Limit && this->syntax()
                                       .Tokens.getToken(TokenIndex(Cursor))
                                       .is(TokenKind::Integer)) {
-              llvm::StringRef Digits =
+              StringRef Digits =
                   this->syntax().Tokens.getSpelling(TokenIndex(Cursor));
               uint64_t Magnitude = 0;
               if (Digits.getAsInteger(0, Magnitude)) {
@@ -344,7 +342,7 @@ void Sema::Impl::collectCDeclarations() {
       Info.Node = Item;
       Info.Name = Name;
       Info.Target = TargetName;
-      Info.Union = llvm::StringRef(AttributeName) == "c_union";
+      Info.Union = StringRef(AttributeName) == "c_union";
       for (uint32_t I = Open + 1; I < Limit; ++I) {
         TokenKind Kind = this->syntax().Tokens.getToken(TokenIndex(I)).Kind;
         if (Kind == TokenKind::LBrace)
@@ -357,7 +355,7 @@ void Sema::Impl::collectCDeclarations() {
       if (Info.Packed)
         Output += "__attribute__((packed)) ";
       Output += Name + " {";
-      llvm::StringSet<> FieldNames;
+      StringSet<> FieldNames;
       while (Cursor < Limit && !this->syntax()
                                     .Tokens.getToken(TokenIndex(Cursor))
                                     .is(TokenKind::RBrace)) {
@@ -412,7 +410,7 @@ void Sema::Impl::collectCDeclarations() {
         }
         Output += " " + Declaration(Field, Field.Name);
         if (Field.BitWidth)
-          Output += " : " + llvm::Twine(*Field.BitWidth).str();
+          Output += " : " + Twine(*Field.BitWidth).str();
         Output += ";";
         Info.Fields.push_back(std::move(Field));
         if (Cursor < Limit && this->syntax()
@@ -433,10 +431,9 @@ void Sema::Impl::collectCDeclarations() {
 }
 
 llvm::Type *
-Sema::Impl::getCDataLLVMType(semir::TypeId Type, llvm::LLVMContext &Context,
-                             llvm::DenseMap<uint32_t, llvm::Type *> &Cache,
-                             llvm::DenseSet<uint32_t> &Active,
-                             std::string &Error) {
+Sema::Impl::getCDataLLVMType(semir::TypeId Type, LLVMContext &Context,
+                             DenseMap<uint32_t, llvm::Type *> &Cache,
+                             DenseSet<uint32_t> &Active, std::string &Error) {
   auto Cached = Cache.find(Type.getRawEncoding());
   if (Cached != Cache.end())
     return Cached->second;
@@ -491,9 +488,9 @@ Sema::Impl::getCDataLLVMType(semir::TypeId Type, llvm::LLVMContext &Context,
     if (!Element)
       return nullptr;
     if ((Record.Flags & 1) != 0)
-      Result = llvm::ScalableVectorType::get(Element, Record.Data1);
+      Result = ScalableVectorType::get(Element, Record.Data1);
     else
-      Result = llvm::FixedVectorType::get(Element, Record.Data1);
+      Result = FixedVectorType::get(Element, Record.Data1);
     break;
   }
   case semir::TypeKind::Struct: {
@@ -505,7 +502,7 @@ Sema::Impl::getCDataLLVMType(semir::TypeId Type, llvm::LLVMContext &Context,
       Error = "C API types cannot be recursive by value";
       return nullptr;
     }
-    llvm::SmallVector<llvm::Type *, 8> Fields;
+    SmallVector<llvm::Type *, 8> Fields;
     for (semir::TypeId Field :
          Module.Types.getTypeList(Record.Data0, Record.Data1)) {
       llvm::Type *Element =
@@ -530,26 +527,26 @@ Sema::Impl::getCDataLLVMType(semir::TypeId Type, llvm::LLVMContext &Context,
 
 llvm::Error Sema::Impl::validateCGlobalType(semir::TypeId Type, NodeId Node) {
   (void)Node;
-  llvm::LLVMContext Context;
-  llvm::DenseMap<uint32_t, llvm::Type *> Cache;
-  llvm::DenseSet<uint32_t> Active;
+  LLVMContext Context;
+  DenseMap<uint32_t, llvm::Type *> Cache;
+  DenseSet<uint32_t> Active;
   std::string TypeError;
   llvm::Type *LlvmType =
       getCDataLLVMType(Type, Context, Cache, Active, TypeError);
   if (!LlvmType)
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        TypeError.empty() ? "C global type is not representable in C"
-                          : TypeError);
+    return createStringError(inconvertibleErrorCode(),
+                             TypeError.empty()
+                                 ? "C global type is not representable in C"
+                                 : TypeError);
   if (LlvmType->isVoidTy() || LlvmType->isFunctionTy() ||
       LlvmType->isLabelTy() || LlvmType->isTokenTy() ||
       LlvmType->isMetadataTy() || LlvmType->isVectorTy())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "C global type is not representable in C");
-  if (auto *Record = llvm::dyn_cast<llvm::StructType>(LlvmType))
+    return createStringError(inconvertibleErrorCode(),
+                             "C global type is not representable in C");
+  if (auto *Record = dyn_cast<llvm::StructType>(LlvmType))
     if (Record->getNumElements() == 0)
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "C global type cannot be an empty struct");
+      return createStringError(inconvertibleErrorCode(),
+                               "C global type cannot be an empty struct");
   return llvm::Error::success();
 }
 
@@ -576,12 +573,12 @@ void Sema::Impl::validateCApi() {
   if (!getCImporter().queryLayouts(Source, Layouts))
     return;
 
-  llvm::StringMap<const codegen::CImportLayoutRecord *> Records;
-  llvm::StringMap<const codegen::CImportLayoutRecord *> Unions;
-  llvm::StringMap<const codegen::CImportLayoutEnum *> Enums;
-  llvm::StringMap<const codegen::CImportLayoutTypedef *> Typedefs;
+  StringMap<const codegen::CImportLayoutRecord *> Records;
+  StringMap<const codegen::CImportLayoutRecord *> Unions;
+  StringMap<const codegen::CImportLayoutEnum *> Enums;
+  StringMap<const codegen::CImportLayoutTypedef *> Typedefs;
   for (const codegen::CImportLayoutRecord &Info : Layouts.Records) {
-    llvm::StringMap<const codegen::CImportLayoutRecord *> &Table =
+    StringMap<const codegen::CImportLayoutRecord *> &Table =
         Info.Union ? Unions : Records;
     Table.try_emplace(Info.Name, &Info);
   }
@@ -590,10 +587,10 @@ void Sema::Impl::validateCApi() {
   for (const codegen::CImportLayoutTypedef &Info : Layouts.Typedefs)
     Typedefs.try_emplace(Info.Name, &Info);
 
-  llvm::LLVMContext Context;
-  llvm::DataLayout DataLayout(Options.DataLayout);
-  llvm::DenseMap<uint32_t, llvm::Type *> TypeCache;
-  llvm::DenseSet<uint32_t> ActiveTypes;
+  LLVMContext Context;
+  DataLayout DataLayout(Options.DataLayout);
+  DenseMap<uint32_t, llvm::Type *> TypeCache;
+  DenseSet<uint32_t> ActiveTypes;
 
   auto LayoutOf = [&](semir::TypeId Type, uint64_t &Size, uint64_t &Align,
                       const llvm::StructLayout *&StructLayout,
@@ -604,7 +601,7 @@ void Sema::Impl::validateCApi() {
     if (!LlvmType)
       return false;
     StructLayout = nullptr;
-    if (auto *Record = llvm::dyn_cast<llvm::StructType>(LlvmType)) {
+    if (auto *Record = dyn_cast<llvm::StructType>(LlvmType)) {
       StructLayout = DataLayout.getStructLayout(Record);
       Size = StructLayout->getSizeInBytes();
       Align = StructLayout->getAlignment().value();
@@ -615,7 +612,7 @@ void Sema::Impl::validateCApi() {
     return true;
   };
 
-  auto TargetType = [&](llvm::StringRef Name) -> semir::TypeId {
+  auto TargetType = [&](StringRef Name) -> semir::TypeId {
     auto Found = NamedTypes.find(Name);
     return Found == NamedTypes.end() ? semir::TypeId() : Found->second;
   };
@@ -650,17 +647,16 @@ void Sema::Impl::validateCApi() {
     if (Csize != Size || Calign != Align) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C declaration '") + Info.Name + "' has size " +
-             llvm::Twine(Csize).str() + " and alignment " +
-             llvm::Twine(Calign).str() + ", but the pllvm type has size " +
-             llvm::Twine(Size).str() + " and alignment " +
-             llvm::Twine(Align).str()});
+             Twine(Csize).str() + " and alignment " + Twine(Calign).str() +
+             ", but the pllvm type has size " + Twine(Size).str() +
+             " and alignment " + Twine(Align).str()});
       continue;
     }
     if (CLayout.Fields.size() != Info.Fields.size()) {
       error(DiagnosticID::err_c_abi, Info.Node,
             {std::string("C declaration '") + Info.Name + "' has " +
-             llvm::Twine(CLayout.Fields.size()).str() + " fields, but " +
-             llvm::Twine(Info.Fields.size()).str() + " were declared"});
+             Twine(CLayout.Fields.size()).str() + " fields, but " +
+             Twine(Info.Fields.size()).str() + " were declared"});
       continue;
     }
     if (Info.Union) {
@@ -790,7 +786,7 @@ void Sema::Impl::importCHeaders() {
     bool IsPublic = Cursor.consumeKeyword("pub");
     if (!Cursor.consumeKeyword("importC"))
       continue;
-    llvm::SmallVector<std::string, 0> Headers;
+    SmallVector<std::string, 0> Headers;
     if (Cursor.at(TokenKind::LBracket)) {
       Cursor.advance();
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
@@ -837,7 +833,7 @@ void Sema::Impl::createCExportWrappers() {
     std::string ExportName = Function.CExportName.isValid()
                                  ? Module.Names.get(Function.CExportName).str()
                                  : SourceName;
-    if (llvm::StringRef(ExportName).starts_with("_pllvm_")) {
+    if (StringRef(ExportName).starts_with("_pllvm_")) {
       Diagnostics.report(DiagnosticID::err_reserved_symbol, SourceLocation(),
                          {ExportName});
       continue;
@@ -855,7 +851,7 @@ void Sema::Impl::createCExportWrappers() {
       Function.CExportName = Module.Names.add(ExportName);
     const semir::Type &FunctionType = Module.Types.get(Function.Type);
     semir::TypeId ReturnType(FunctionType.Data0);
-    llvm::ArrayRef<semir::TypeId> Params =
+    ArrayRef<semir::TypeId> Params =
         Module.Types.getTypeList(FunctionType.Data1, FunctionType.Data2);
     auto HasTargetExt = [&](semir::TypeId Type) {
       return Module.Types.get(Type).Kind == semir::TypeKind::TargetExt;
@@ -879,7 +875,7 @@ void Sema::Impl::createCExportWrappers() {
       continue;
     }
     codegen::CAbiInfo ReturnAbi;
-    llvm::SmallVector<codegen::CAbiInfo, 0> ParameterAbi;
+    SmallVector<codegen::CAbiInfo, 0> ParameterAbi;
     if (!Importer.classifyCAbiSignature(ReturnType, Params, ReturnAbi,
                                         ParameterAbi))
       continue;

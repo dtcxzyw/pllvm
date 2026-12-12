@@ -14,36 +14,38 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
 
 struct TestHooks : codegen::CImportHooks {
-  llvm::StringMap<semir::FunctionId> Functions;
-  llvm::StringMap<semir::GlobalId> Globals;
-  llvm::StringMap<semir::TypeId> Types;
-  llvm::StringMap<std::pair<semir::TypeId, semir::ConstantId>> Constants;
+  StringMap<semir::FunctionId> Functions;
+  StringMap<semir::GlobalId> Globals;
+  StringMap<semir::TypeId> Types;
+  StringMap<std::pair<semir::TypeId, semir::ConstantId>> Constants;
 
-  bool hasFunction(llvm::StringRef Name) const override {
+  bool hasFunction(StringRef Name) const override {
     return Functions.count(Name) != 0;
   }
-  void addFunction(llvm::StringRef Name, semir::FunctionId Id) override {
+  void addFunction(StringRef Name, semir::FunctionId Id) override {
     Functions[Name] = Id;
   }
-  bool hasGlobal(llvm::StringRef Name) const override {
+  bool hasGlobal(StringRef Name) const override {
     return Globals.count(Name) != 0;
   }
-  void addGlobal(llvm::StringRef Name, semir::GlobalId Id) override {
+  void addGlobal(StringRef Name, semir::GlobalId Id) override {
     Globals[Name] = Id;
   }
-  bool hasConstant(llvm::StringRef Name) const override {
+  bool hasConstant(StringRef Name) const override {
     return Constants.count(Name) != 0;
   }
-  void addConstant(llvm::StringRef Name, semir::TypeId Type,
+  void addConstant(StringRef Name, semir::TypeId Type,
                    semir::ConstantId Value) override {
     Constants[Name] = {Type, Value};
   }
-  void addNamedType(llvm::StringRef Name, semir::TypeId Type) override {
+  void addNamedType(StringRef Name, semir::TypeId Type) override {
     Types[Name] = Type;
   }
   void applyFunctionDefaults(semir::Function &) override {}
@@ -53,17 +55,17 @@ struct TestHooks : codegen::CImportHooks {
 class CImportTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    llvm::SmallString<128> Path;
-    ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pllvm-cimport", Path));
+    SmallString<128> Path;
+    ASSERT_FALSE(sys::fs::createUniqueDirectory("pllvm-cimport", Path));
     Directory = Path.str().str();
   }
-  void TearDown() override { llvm::sys::fs::remove_directories(Directory); }
+  void TearDown() override { sys::fs::remove_directories(Directory); }
 
-  std::string writeHeader(llvm::StringRef Name, llvm::StringRef Source) {
-    llvm::SmallString<128> Path(Directory);
-    llvm::sys::path::append(Path, Name);
+  std::string writeHeader(StringRef Name, StringRef Source) {
+    SmallString<128> Path(Directory);
+    sys::path::append(Path, Name);
     std::error_code Error;
-    llvm::raw_fd_ostream Stream(Path, Error, llvm::sys::fs::OF_None);
+    raw_fd_ostream Stream(Path, Error, sys::fs::OF_None);
     EXPECT_FALSE(static_cast<bool>(Error));
     Stream << Source;
     Stream.close();
@@ -131,7 +133,7 @@ TEST_F(CImportTest, ClassifiesX86Aggregates) {
   EXPECT_TRUE(Importer.isCAbiAggregate(Record));
 
   codegen::CAbiInfo ReturnAbi;
-  llvm::SmallVector<codegen::CAbiInfo, 2> ParameterAbi;
+  SmallVector<codegen::CAbiInfo, 2> ParameterAbi;
   ASSERT_TRUE(Importer.classifyCAbiSignature(Record, {Record}, ReturnAbi,
                                              ParameterAbi));
   EXPECT_TRUE(ReturnAbi.Aggregate);
@@ -153,7 +155,7 @@ TEST_F(CImportTest, ClassifiesAArch64HomogeneousAggregates) {
   semir::TypeId Record =
       Module.Types.addStruct({F32, F32}, false, semir::NameId());
   codegen::CAbiInfo ReturnAbi;
-  llvm::SmallVector<codegen::CAbiInfo, 2> ParameterAbi;
+  SmallVector<codegen::CAbiInfo, 2> ParameterAbi;
   ASSERT_TRUE(Importer.classifyCAbiSignature(Record, {Record}, ReturnAbi,
                                              ParameterAbi));
   EXPECT_TRUE(ReturnAbi.Aggregate);

@@ -12,13 +12,15 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
 
 struct CTypeState {
   std::string Declarations;
-  llvm::DenseMap<uint32_t, std::string> Generated;
+  DenseMap<uint32_t, std::string> Generated;
   /// First type that cannot be spelled in C, if any.  The header is only
   /// written when every exported type could be translated.
   std::string Unsupported;
@@ -30,7 +32,7 @@ struct CTypeState {
 static std::string getCType(const semir::Module &Module, semir::TypeId Id,
                             CTypeState &State);
 
-static std::string unsupportedType(CTypeState &State, llvm::StringRef Message) {
+static std::string unsupportedType(CTypeState &State, StringRef Message) {
   if (State.Unsupported.empty())
     State.Unsupported = Message.str();
   return "void";
@@ -39,19 +41,19 @@ static std::string unsupportedType(CTypeState &State, llvm::StringRef Message) {
 static std::string getStructName(const semir::Module &Module,
                                  const semir::Type &Type, CTypeState &State) {
   if (semir::NameId(static_cast<uint32_t>(Type.Data2)).isValid()) {
-    llvm::StringRef Name =
+    StringRef Name =
         Module.Names.get(semir::NameId(static_cast<uint32_t>(Type.Data2)));
     if (!Name.empty())
       return Name.str();
   }
-  return ("__pllvm_struct_" + llvm::Twine(State.Counter++)).str();
+  return ("__pllvm_struct_" + Twine(State.Counter++)).str();
 }
 
 static std::string getStructDefinition(const semir::Module &Module,
                                        semir::TypeId Id, CTypeState &State,
-                                       llvm::StringRef Name) {
+                                       StringRef Name) {
   State.Generated[Id.getRawEncoding()] = Name.str();
-  llvm::ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
+  ArrayRef<semir::TypeId> Fields = Module.Types.getTypeList(
       Module.Types.get(Id).Data0, Module.Types.get(Id).Data1);
   std::string FieldsText;
   FieldsText.reserve(Fields.size() * 16);
@@ -59,7 +61,7 @@ static std::string getStructDefinition(const semir::Module &Module,
     if (I)
       FieldsText += " ";
     FieldsText += getCType(Module, Fields[I], State);
-    FieldsText += (" f" + llvm::Twine(I) + ";").str();
+    FieldsText += (" f" + Twine(I) + ";").str();
   }
   bool Packed = (Module.Types.get(Id).Flags & 1) != 0;
   if (Packed)
@@ -99,7 +101,7 @@ static std::string getCType(const semir::Module &Module, semir::TypeId Id,
   }
   if (Type.Kind == semir::TypeKind::Struct &&
       semir::NameId(static_cast<uint32_t>(Type.Data2)).isValid()) {
-    llvm::StringRef LlvmName =
+    StringRef LlvmName =
         Module.Names.get(semir::NameId(static_cast<uint32_t>(Type.Data2)));
     auto CName = Module.CTypeNames.find(LlvmName);
     if (CName != Module.CTypeNames.end()) {
@@ -142,11 +144,11 @@ static std::string getCType(const semir::Module &Module, semir::TypeId Id,
   case semir::TypeKind::Pointer:
     return "void *";
   case semir::TypeKind::Array: {
-    std::string Name = ("__pllvm_array_" + llvm::Twine(State.Counter++)).str();
+    std::string Name = ("__pllvm_array_" + Twine(State.Counter++)).str();
     State.Generated[Id.getRawEncoding()] = Name;
     std::string Element = getCType(Module, semir::TypeId(Type.Data0), State);
-    State.Declarations += (llvm::Twine("typedef ") + Element + " " + Name +
-                           "[" + llvm::Twine(Type.Data1) + "];\n")
+    State.Declarations += (Twine("typedef ") + Element + " " + Name + "[" +
+                           Twine(Type.Data1) + "];\n")
                               .str();
     return Name;
   }
@@ -159,22 +161,22 @@ static std::string getCType(const semir::Module &Module, semir::TypeId Id,
   }
 }
 
-static bool isCIdentifier(llvm::StringRef Name) {
+static bool isCIdentifier(StringRef Name) {
   if (Name.empty())
     return false;
-  auto Starts = [](char C) { return llvm::isAlpha(C) || C == '_'; };
+  auto Starts = [](char C) { return isAlpha(C) || C == '_'; };
   if (!Starts(Name.front()))
     return false;
   for (char C : Name.drop_front())
-    if (!Starts(C) && !llvm::isDigit(C))
+    if (!Starts(C) && !isDigit(C))
       return false;
   return true;
 }
 
 /// C keywords cannot appear as parameter names. This mirrors the name check
 /// used for exported symbols and annotation names.
-static bool isCKeyword(llvm::StringRef Name) {
-  static constexpr llvm::StringLiteral Keywords[] = {
+static bool isCKeyword(StringRef Name) {
+  static constexpr StringLiteral Keywords[] = {
       "auto",       "break",     "case",           "char",
       "const",      "continue",  "default",        "do",
       "double",     "else",      "enum",           "extern",
@@ -189,18 +191,18 @@ static bool isCKeyword(llvm::StringRef Name) {
       "alignas",    "alignof",   "bool",           "constexpr",
       "false",      "nullptr",   "static_assert",  "thread_local",
       "true",       "typeof",    "typeof_unqual"};
-  return llvm::is_contained(Keywords, Name);
+  return is_contained(Keywords, Name);
 }
 
-static bool isUsableParameterName(llvm::StringRef Name) {
+static bool isUsableParameterName(StringRef Name) {
   return isCIdentifier(Name) && !isCKeyword(Name);
 }
 
-llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
-                         llvm::StringRef HeaderName) {
-  std::string Guard = llvm::sys::path::stem(HeaderName).upper();
+llvm::Error writeCHeader(const semir::Module &Module, raw_ostream &Os,
+                         StringRef HeaderName) {
+  std::string Guard = sys::path::stem(HeaderName).upper();
   for (char &C : Guard)
-    if (!llvm::isAlnum(C))
+    if (!isAlnum(C))
       C = '_';
   Guard += "_H";
   CTypeState State;
@@ -211,16 +213,16 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
       continue;
     const semir::Type &FunctionType = Module.Types.get(Function.Type);
     semir::TypeId ReturnType(FunctionType.Data0);
-    llvm::ArrayRef<semir::TypeId> Params =
+    ArrayRef<semir::TypeId> Params =
         Module.Types.getTypeList(FunctionType.Data1, FunctionType.Data2);
-    llvm::StringRef ExportName = Function.CExportName.isValid()
-                                     ? Module.Names.get(Function.CExportName)
-                                     : Module.Names.get(Function.Name);
+    StringRef ExportName = Function.CExportName.isValid()
+                               ? Module.Names.get(Function.CExportName)
+                               : Module.Names.get(Function.Name);
     if ((FunctionType.Flags & 1) != 0 && Params.empty())
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          llvm::Twine("C export does not support variadic function '") +
-              ExportName + "' without a named parameter");
+      return createStringError(
+          inconvertibleErrorCode(),
+          Twine("C export does not support variadic function '") + ExportName +
+              "' without a named parameter");
     Declarations += getCType(Module, ReturnType, State);
     Declarations += ' ';
     Declarations += ExportName;
@@ -230,12 +232,12 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
         Declarations += ", ";
       Declarations += getCType(Module, Params[I], State);
       Declarations += ' ';
-      llvm::StringRef ParamName = I < Function.ParamNames.size()
-                                      ? Module.Names.get(Function.ParamNames[I])
-                                      : llvm::StringRef();
+      StringRef ParamName = I < Function.ParamNames.size()
+                                ? Module.Names.get(Function.ParamNames[I])
+                                : StringRef();
       std::string FallbackName;
       if (!isUsableParameterName(ParamName)) {
-        FallbackName = ("arg" + llvm::Twine(I)).str();
+        FallbackName = ("arg" + Twine(I)).str();
         ParamName = FallbackName;
       }
       Declarations += ParamName;
@@ -247,9 +249,9 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
   for (const semir::Global &Global : Module.Globals) {
     if (!Global.HasCExport)
       continue;
-    llvm::StringRef Name = Global.CExportName.isValid()
-                               ? Module.Names.get(Global.CExportName)
-                               : Module.Names.get(Global.Name);
+    StringRef Name = Global.CExportName.isValid()
+                         ? Module.Names.get(Global.CExportName)
+                         : Module.Names.get(Global.Name);
     Declarations += "extern ";
     Declarations += getCType(Module, Global.Type, State);
     Declarations += ' ';
@@ -257,15 +259,15 @@ llvm::Error writeCHeader(const semir::Module &Module, llvm::raw_ostream &Os,
     Declarations += ";\n";
   }
   if (!State.Unsupported.empty())
-    return llvm::createStringError(State.Unsupported);
+    return createStringError(State.Unsupported);
 
   Os << "/* Generated by pllvm. Do not edit. */\n";
   Os << "#ifndef " << Guard << "\n#define " << Guard << "\n\n";
   Os << "#include <stdint.h>\n";
-  llvm::StringSet<> EmittedIncludes;
+  StringSet<> EmittedIncludes;
   EmittedIncludes.insert("<stdint.h>");
   for (semir::NameId Include : Module.CIncludes) {
-    llvm::StringRef Value = Module.Names.get(Include);
+    StringRef Value = Module.Names.get(Include);
     if (EmittedIncludes.insert(Value).second)
       Os << "#include " << Value << "\n";
   }

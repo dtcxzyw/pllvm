@@ -9,17 +9,19 @@
 #include <functional>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
 bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
-                                      llvm::ArrayRef<semir::TypeId> Params,
+                                      ArrayRef<semir::TypeId> Params,
                                       std::string &Source, std::string &Error) {
-  llvm::DenseMap<uint32_t, std::string> Names;
+  DenseMap<uint32_t, std::string> Names;
   std::string Declarations;
   unsigned Counter = 0;
   bool Supported = true;
 
-  auto Fail = [&](llvm::StringRef Message) {
+  auto Fail = [&](StringRef Message) {
     if (Supported)
       Error = Message.str();
     Supported = false;
@@ -49,7 +51,7 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
         return "__int128";
       default:
         return Fail("C export does not support integer width i" +
-                    llvm::Twine(Type.Data0).str());
+                    Twine(Type.Data0).str());
       }
     case semir::TypeKind::Float:
       switch (static_cast<semir::FloatKind>(Type.Data0)) {
@@ -68,9 +70,9 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
       std::string Element = TypeName(semir::TypeId(Type.Data0));
       if (!Supported)
         return "void";
-      std::string Name = "__pllvm_abi_array_" + llvm::Twine(Counter++).str();
+      std::string Name = "__pllvm_abi_array_" + Twine(Counter++).str();
       Declarations += "typedef " + Element + " " + Name + "[" +
-                      llvm::Twine(Type.Data1).str() + "];\n";
+                      Twine(Type.Data1).str() + "];\n";
       return Name;
     }
     case semir::TypeKind::Struct: {
@@ -79,13 +81,13 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
       auto Existing = Names.find(Id.getRawEncoding());
       if (Existing != Names.end())
         return Existing->second;
-      std::string Name = "__pllvm_abi_struct_" + llvm::Twine(Counter++).str();
+      std::string Name = "__pllvm_abi_struct_" + Twine(Counter++).str();
       Names[Id.getRawEncoding()] = Name;
-      llvm::ArrayRef<semir::TypeId> Fields =
+      ArrayRef<semir::TypeId> Fields =
           Module.Types.getTypeList(Type.Data0, Type.Data1);
       if (Fields.empty())
         return Fail("C export does not support empty structs");
-      llvm::SmallVector<std::string, 4> FieldNames;
+      SmallVector<std::string, 4> FieldNames;
       for (semir::TypeId Field : Fields)
         FieldNames.push_back(TypeName(Field));
       if (!Supported)
@@ -97,7 +99,7 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
       for (size_t I = 0; I != FieldNames.size(); ++I) {
         if (I)
           Declarations += " ";
-        Declarations += FieldNames[I] + " f" + llvm::Twine(I).str() + ";";
+        Declarations += FieldNames[I] + " f" + Twine(I).str() + ";";
       }
       Declarations += " } " + Name + ";\n";
       if (Packed)
@@ -134,7 +136,7 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
     }
     if (I)
       Signature += ", ";
-    Signature += TypeName(Params[I]) + " p" + llvm::Twine(I).str();
+    Signature += TypeName(Params[I]) + " p" + Twine(I).str();
   }
   if (!Supported) {
     Source = Declarations;
@@ -145,9 +147,9 @@ bool CImporter::Impl::buildCAbiSource(semir::TypeId ReturnType,
   return true;
 }
 
-void CImporter::Impl::createCExportWrapper(
-    semir::FunctionId SourceId, llvm::ArrayRef<CAbiInfo> ParameterAbi,
-    CAbiInfo ReturnAbi) {
+void CImporter::Impl::createCExportWrapper(semir::FunctionId SourceId,
+                                           ArrayRef<CAbiInfo> ParameterAbi,
+                                           CAbiInfo ReturnAbi) {
   semir::Function &Source = Module.Functions[SourceId.getRawEncoding()];
   std::string SourceName = Module.Names.get(Source.Name).str();
   std::string ExportName = Source.CExportName.isValid()
@@ -155,10 +157,10 @@ void CImporter::Impl::createCExportWrapper(
                                : SourceName;
   const semir::Type SourceFunctionType = Module.Types.get(Source.Type);
   semir::TypeId LogicalReturn(SourceFunctionType.Data0);
-  llvm::ArrayRef<semir::TypeId> SourceParams = Module.Types.getTypeList(
+  ArrayRef<semir::TypeId> SourceParams = Module.Types.getTypeList(
       SourceFunctionType.Data1, SourceFunctionType.Data2);
-  llvm::SmallVector<semir::TypeId, 8> LogicalParams(SourceParams.begin(),
-                                                    SourceParams.end());
+  SmallVector<semir::TypeId, 8> LogicalParams(SourceParams.begin(),
+                                              SourceParams.end());
   bool VarArg = (SourceFunctionType.Flags & 1) != 0;
 
   semir::TypeId SourceType = Source.Type;
@@ -167,14 +169,13 @@ void CImporter::Impl::createCExportWrapper(
   semir::DLLStorageClass ExportStorage = Source.DLLStorage;
   static unsigned ExportCounter = 0;
   std::string InternalName =
-      ("__pllvm_c_export_" + llvm::Twine(ExportCounter++) + "_" + SourceName)
-          .str();
+      ("__pllvm_c_export_" + Twine(ExportCounter++) + "_" + SourceName).str();
   Source.Name = Module.Names.add(InternalName);
   Source.Link = semir::Linkage::Internal;
   Source.DLLStorage = semir::DLLStorageClass::Default;
   Source.CExportName = Module.Names.add(ExportName);
 
-  llvm::SmallVector<semir::TypeId, 8> AbiParams;
+  SmallVector<semir::TypeId, 8> AbiParams;
   AbiParams.reserve(ParameterAbi.size() + 1);
   if (ReturnAbi.SRet)
     AbiParams.push_back(Module.Types.addPointer(0));
@@ -214,8 +215,7 @@ void CImporter::Impl::createCExportWrapper(
     semir::ValueId Value = Module.Values.add(
         semir::ValueKind::Argument, AbiParams[I], static_cast<uint32_t>(I));
     Stored.Params.push_back(Value);
-    Stored.ParamNames.push_back(
-        Module.Names.add(("arg" + llvm::Twine(I)).str()));
+    Stored.ParamNames.push_back(Module.Names.add(("arg" + Twine(I)).str()));
     Stored.ParamAttributes.emplace_back();
   }
   semir::BlockId BlockId =
@@ -223,7 +223,7 @@ void CImporter::Impl::createCExportWrapper(
   Stored.Blocks.push_back(BlockId);
 
   auto AddInstruction = [&](semir::Opcode Opcode, semir::TypeId Type,
-                            llvm::ArrayRef<semir::ValueId> Operands,
+                            ArrayRef<semir::ValueId> Operands,
                             uint32_t Extra0 = 0) {
     semir::InstId Inst = Module.Insts.add(Opcode, Type, Operands, NodeId());
     Module.Insts.getExtra(Inst).Extra0 = Extra0;
@@ -238,7 +238,7 @@ void CImporter::Impl::createCExportWrapper(
   };
   auto IntegerConstant = [&](semir::TypeId Type, uint64_t Value) {
     semir::ConstantId Constant = Module.Constants.addInteger(
-        Type, llvm::APInt(Module.Types.get(Type).Data0, Value));
+        Type, APInt(Module.Types.get(Type).Data0, Value));
     return Module.Values.add(semir::ValueKind::Constant, Type,
                              Constant.getRawEncoding());
   };
@@ -275,7 +275,7 @@ void CImporter::Impl::createCExportWrapper(
 
   addABIAttributes(Stored, ReturnAbi, ParameterAbi);
 
-  llvm::SmallVector<semir::ValueId, 8> CallArguments;
+  SmallVector<semir::ValueId, 8> CallArguments;
   CallArguments.reserve(LogicalParams.size() + 1);
   size_t AbiIndex = ReturnAbi.SRet ? 1 : 0;
   for (size_t I = 0; I != LogicalParams.size(); ++I) {
@@ -304,7 +304,7 @@ void CImporter::Impl::createCExportWrapper(
   semir::ValueId CalleeValue = Module.Values.add(
       semir::ValueKind::Constant, SourceType,
       Module.Constants.addFunction(SourceType, SourceId).getRawEncoding());
-  llvm::SmallVector<semir::ValueId, 8> CallOperands;
+  SmallVector<semir::ValueId, 8> CallOperands;
   CallOperands.reserve(CallArguments.size() + 1);
   CallOperands.push_back(CalleeValue);
   CallOperands.append(CallArguments.begin(), CallArguments.end());

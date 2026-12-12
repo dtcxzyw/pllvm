@@ -11,6 +11,8 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::library {
 
 namespace {
@@ -21,41 +23,40 @@ struct LoadedSource {
 };
 
 std::string SourceDirectory;
-llvm::StringMap<std::unique_ptr<LoadedSource>> LoadedSources;
+StringMap<std::unique_ptr<LoadedSource>> LoadedSources;
 
 } // namespace
 
-static llvm::StringRef relativeModulePath(llvm::StringRef ModulePath) {
+static StringRef relativeModulePath(StringRef ModulePath) {
   if (ModulePath == "pllvm")
     return {};
-  return ModulePath.drop_front(llvm::StringRef("pllvm.").size());
+  return ModulePath.drop_front(StringRef("pllvm.").size());
 }
 
-static void
-addFileCandidates(llvm::StringRef ModulePath,
-                  llvm::SmallVectorImpl<llvm::SmallString<256>> &Files) {
-  llvm::StringRef Relative = relativeModulePath(ModulePath);
+static void addFileCandidates(StringRef ModulePath,
+                              SmallVectorImpl<SmallString<256>> &Files) {
+  StringRef Relative = relativeModulePath(ModulePath);
   if (Relative.empty()) {
     Files.emplace_back("lib.pll");
     Files.emplace_back("root.pll");
     return;
   }
-  llvm::SmallString<128> Path(Relative);
+  SmallString<128> Path(Relative);
   for (char &C : Path)
     if (C == '.')
       C = '/';
-  llvm::SmallString<256> Candidate(Path);
+  SmallString<256> Candidate(Path);
   Candidate += ".pll";
   Files.push_back(std::move(Candidate));
   Candidate = Path;
-  llvm::sys::path::append(Candidate, "lib.pll");
+  sys::path::append(Candidate, "lib.pll");
   Files.push_back(std::move(Candidate));
   Candidate = Path;
-  llvm::sys::path::append(Candidate, "root.pll");
+  sys::path::append(Candidate, "root.pll");
   Files.push_back(std::move(Candidate));
 }
 
-static bool readSourceFile(llvm::StringRef ModulePath, llvm::StringRef &Source,
+static bool readSourceFile(StringRef ModulePath, StringRef &Source,
                            std::string &DisplayPath) {
   auto It = LoadedSources.find(ModulePath);
   if (It != LoadedSources.end()) {
@@ -64,12 +65,12 @@ static bool readSourceFile(llvm::StringRef ModulePath, llvm::StringRef &Source,
     return true;
   }
 
-  llvm::SmallVector<llvm::SmallString<256>, 3> Candidates;
+  SmallVector<SmallString<256>, 3> Candidates;
   addFileCandidates(ModulePath, Candidates);
-  for (const llvm::SmallString<256> &Name : Candidates) {
-    llvm::SmallString<256> File(SourceDirectory);
-    llvm::sys::path::append(File, Name);
-    auto Buffer = llvm::MemoryBuffer::getFile(File);
+  for (const SmallString<256> &Name : Candidates) {
+    SmallString<256> File(SourceDirectory);
+    sys::path::append(File, Name);
+    auto Buffer = MemoryBuffer::getFile(File);
     if (!Buffer)
       continue;
     auto Loaded = std::make_unique<LoadedSource>();
@@ -84,7 +85,7 @@ static bool readSourceFile(llvm::StringRef ModulePath, llvm::StringRef &Source,
   return false;
 }
 
-bool isLibraryModule(llvm::StringRef ModulePath) {
+bool isLibraryModule(StringRef ModulePath) {
   if (ModulePath == "pllvm")
     return true;
   if (!ModulePath.starts_with("pllvm."))
@@ -95,12 +96,12 @@ bool isLibraryModule(llvm::StringRef ModulePath) {
   return true;
 }
 
-void setLibraryDirectory(llvm::StringRef Directory) {
+void setLibraryDirectory(StringRef Directory) {
   SourceDirectory = Directory.str();
   LoadedSources.clear();
 }
 
-bool lookupLibrarySource(llvm::StringRef ModulePath, llvm::StringRef &Source,
+bool lookupLibrarySource(StringRef ModulePath, StringRef &Source,
                          std::string &DisplayPath) {
   if (SourceDirectory.empty() || !isLibraryModule(ModulePath))
     return false;

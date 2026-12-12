@@ -14,6 +14,8 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Type.h"
 
+using namespace llvm;
+
 namespace pllvm::builder {
 
 constexpr uint32_t kindOf(Handle Handle) {
@@ -35,7 +37,7 @@ inline Handle makeHandle(ObjectKind Kind, uint32_t Index) {
 class ObjectStore {
 public:
   template <typename T>
-  static T *lookup(const llvm::SmallVectorImpl<T *> &Objects, Handle Handle,
+  static T *lookup(const SmallVectorImpl<T *> &Objects, Handle Handle,
                    ObjectKind Kind) {
     if (Handle == InvalidHandle ||
         kindOf(Handle) != static_cast<uint32_t>(Kind))
@@ -52,13 +54,13 @@ public:
   llvm::Function *function(Handle Handle) const {
     return lookup(Functions, Handle, ObjectKind::Function);
   }
-  llvm::GlobalVariable *global(Handle Handle) const {
+  GlobalVariable *global(Handle Handle) const {
     return lookup(Globals, Handle, ObjectKind::Global);
   }
-  llvm::BasicBlock *block(Handle Handle) const {
+  BasicBlock *block(Handle Handle) const {
     return lookup(Blocks, Handle, ObjectKind::Block);
   }
-  llvm::NamedMDNode *namedMetadata(Handle Handle) const {
+  NamedMDNode *namedMetadata(Handle Handle) const {
     return lookup(NamedMetadata, Handle, ObjectKind::NamedMetadata);
   }
 
@@ -102,11 +104,11 @@ public:
     Functions.push_back(Value);
     return makeHandle(ObjectKind::Function, Functions.size() - 1);
   }
-  Handle addGlobal(llvm::GlobalVariable *Value) {
+  Handle addGlobal(GlobalVariable *Value) {
     Globals.push_back(Value);
     return makeHandle(ObjectKind::Global, Globals.size() - 1);
   }
-  Handle addBlock(llvm::BasicBlock *Value) {
+  Handle addBlock(BasicBlock *Value) {
     Blocks.push_back(Value);
     return makeHandle(ObjectKind::Block, Blocks.size() - 1);
   }
@@ -120,7 +122,7 @@ public:
     Attributes.push_back(Value);
     return makeHandle(ObjectKind::Attribute, Attributes.size() - 1);
   }
-  Handle addNamedMetadata(llvm::NamedMDNode *Value) {
+  Handle addNamedMetadata(NamedMDNode *Value) {
     NamedMetadata.push_back(Value);
     return makeHandle(ObjectKind::NamedMetadata, NamedMetadata.size() - 1);
   }
@@ -187,31 +189,29 @@ public:
     return false;
   }
 
-  llvm::MutableArrayRef<llvm::Type *> types() { return Types; }
-  llvm::MutableArrayRef<llvm::Function *> functions() { return Functions; }
-  llvm::MutableArrayRef<llvm::GlobalVariable *> globals() { return Globals; }
-  llvm::MutableArrayRef<llvm::BasicBlock *> blocks() { return Blocks; }
-  llvm::MutableArrayRef<llvm::Value *> values() { return Values; }
-  llvm::MutableArrayRef<llvm::Attribute> attributes() { return Attributes; }
-  llvm::MutableArrayRef<llvm::Metadata *> metadataNodes() { return Metadata; }
-  llvm::MutableArrayRef<llvm::NamedMDNode *> namedMetadataNodes() {
-    return NamedMetadata;
-  }
+  MutableArrayRef<llvm::Type *> types() { return Types; }
+  MutableArrayRef<llvm::Function *> functions() { return Functions; }
+  MutableArrayRef<GlobalVariable *> globals() { return Globals; }
+  MutableArrayRef<BasicBlock *> blocks() { return Blocks; }
+  MutableArrayRef<llvm::Value *> values() { return Values; }
+  MutableArrayRef<llvm::Attribute> attributes() { return Attributes; }
+  MutableArrayRef<llvm::Metadata *> metadataNodes() { return Metadata; }
+  MutableArrayRef<NamedMDNode *> namedMetadataNodes() { return NamedMetadata; }
 
 private:
-  llvm::SmallVector<llvm::Type *, 0> Types;
-  llvm::SmallVector<llvm::Function *, 0> Functions;
-  llvm::SmallVector<llvm::GlobalVariable *, 0> Globals;
-  llvm::SmallVector<llvm::BasicBlock *, 0> Blocks;
-  llvm::SmallVector<llvm::Value *, 0> Values;
-  llvm::SmallVector<llvm::Attribute, 0> Attributes;
-  llvm::SmallVector<llvm::Metadata *, 0> Metadata;
-  llvm::SmallVector<llvm::NamedMDNode *, 0> NamedMetadata;
+  SmallVector<llvm::Type *, 0> Types;
+  SmallVector<llvm::Function *, 0> Functions;
+  SmallVector<GlobalVariable *, 0> Globals;
+  SmallVector<BasicBlock *, 0> Blocks;
+  SmallVector<llvm::Value *, 0> Values;
+  SmallVector<llvm::Attribute, 0> Attributes;
+  SmallVector<llvm::Metadata *, 0> Metadata;
+  SmallVector<NamedMDNode *, 0> NamedMetadata;
 
   /// Slot of the first appearance of every metadata node. Lookups by pointer
   /// would otherwise scan the whole table, which is quadratic for clients that
   /// build many debug-info nodes.
-  llvm::DenseMap<llvm::Metadata *, uint32_t> MetadataSlots;
+  DenseMap<llvm::Metadata *, uint32_t> MetadataSlots;
 };
 
 } // namespace pllvm::builder

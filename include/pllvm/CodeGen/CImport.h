@@ -12,15 +12,17 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
 /// Configuration for parsing C headers into SemIR.
 struct CImportOptions {
   std::string TargetTriple;
   std::string SourceDirectory;
-  llvm::SmallVector<std::string, 0> IncludePaths;
-  llvm::SmallVector<std::string, 0> SystemIncludePaths;
-  llvm::SmallVector<std::string, 0> Defines;
+  SmallVector<std::string, 0> IncludePaths;
+  SmallVector<std::string, 0> SystemIncludePaths;
+  SmallVector<std::string, 0> Defines;
   std::string Standard;
   std::string DeploymentTarget;
   std::string CacheDir;
@@ -34,14 +36,14 @@ class CImportHooks {
 public:
   virtual ~CImportHooks() = default;
 
-  virtual bool hasFunction(llvm::StringRef Name) const = 0;
-  virtual void addFunction(llvm::StringRef Name, semir::FunctionId Id) = 0;
-  virtual bool hasGlobal(llvm::StringRef Name) const = 0;
-  virtual void addGlobal(llvm::StringRef Name, semir::GlobalId Id) = 0;
-  virtual bool hasConstant(llvm::StringRef Name) const = 0;
-  virtual void addConstant(llvm::StringRef Name, semir::TypeId Type,
+  virtual bool hasFunction(StringRef Name) const = 0;
+  virtual void addFunction(StringRef Name, semir::FunctionId Id) = 0;
+  virtual bool hasGlobal(StringRef Name) const = 0;
+  virtual void addGlobal(StringRef Name, semir::GlobalId Id) = 0;
+  virtual bool hasConstant(StringRef Name) const = 0;
+  virtual void addConstant(StringRef Name, semir::TypeId Type,
                            semir::ConstantId Value) = 0;
-  virtual void addNamedType(llvm::StringRef Name, semir::TypeId Type) = 0;
+  virtual void addNamedType(StringRef Name, semir::TypeId Type) = 0;
   virtual void applyFunctionDefaults(semir::Function &Function) = 0;
   /// Whether the current importC statement re-exports its declarations.
   virtual bool exportsDeclarations() const = 0;
@@ -68,8 +70,8 @@ struct CAbiInfo {
   uint64_t Size = 0;
   uint64_t Align = 0;
   uint64_t StorageSize = 0;
-  llvm::SmallVector<CAbiPart, 0> ParamParts;
-  llvm::SmallVector<CAbiPart, 0> ReturnParts;
+  SmallVector<CAbiPart, 0> ParamParts;
+  SmallVector<CAbiPart, 0> ReturnParts;
 };
 
 struct CImportLayoutField {
@@ -83,7 +85,7 @@ struct CImportLayoutRecord {
   bool Union = false;
   uint64_t Size = 0;
   uint64_t Align = 0;
-  llvm::SmallVector<CImportLayoutField, 0> Fields;
+  SmallVector<CImportLayoutField, 0> Fields;
 };
 
 struct CImportLayoutEnumMember {
@@ -95,7 +97,7 @@ struct CImportLayoutEnum {
   std::string Name;
   uint64_t Size = 0;
   uint64_t Align = 0;
-  llvm::SmallVector<CImportLayoutEnumMember, 0> Members;
+  SmallVector<CImportLayoutEnumMember, 0> Members;
 };
 
 struct CImportLayoutTypedef {
@@ -105,9 +107,9 @@ struct CImportLayoutTypedef {
 };
 
 struct CImportLayouts {
-  llvm::SmallVector<CImportLayoutRecord, 0> Records;
-  llvm::SmallVector<CImportLayoutEnum, 0> Enums;
-  llvm::SmallVector<CImportLayoutTypedef, 0> Typedefs;
+  SmallVector<CImportLayoutRecord, 0> Records;
+  SmallVector<CImportLayoutEnum, 0> Enums;
+  SmallVector<CImportLayoutTypedef, 0> Typedefs;
 };
 
 /// Parses C headers through clang, converts declarations into SemIR, and
@@ -122,46 +124,45 @@ public:
   CImporter &operator=(const CImporter &) = delete;
 
   /// Imports one header under nameSpace. Reports diagnostics on failure.
-  void importHeader(llvm::StringRef Header, llvm::StringRef NameSpace);
+  void importHeader(StringRef Header, StringRef NameSpace);
 
   /// Imports a header set as one translation unit under nameSpace. Later
   /// headers see declarations from earlier ones, and the cache is keyed by the
   /// whole set.
-  void importHeaders(llvm::ArrayRef<std::string> Headers,
-                     llvm::StringRef NameSpace);
+  void importHeaders(ArrayRef<std::string> Headers, StringRef NameSpace);
 
   /// Computes a fingerprint of a header set and its transitive includes under
   /// the import options. Returns zero when the headers cannot be parsed.
   static uint64_t headerSetFingerprint(const CImportOptions &Options,
-                                       llvm::ArrayRef<std::string> Headers);
+                                       ArrayRef<std::string> Headers);
 
   /// Returns whether a function-like or unevaluable C macro was skipped.
-  bool isSkippedMacro(llvm::StringRef QualifiedName) const;
+  bool isSkippedMacro(StringRef QualifiedName) const;
 
   /// Returns whether type uses the aggregate C ABI.
   bool isCAbiAggregate(semir::TypeId Type) const;
 
   /// Classifies an exported function signature for aggregate ABI lowering.
   bool classifyCAbiSignature(semir::TypeId ReturnType,
-                             llvm::ArrayRef<semir::TypeId> Params,
+                             ArrayRef<semir::TypeId> Params,
                              CAbiInfo &ReturnAbi,
-                             llvm::SmallVectorImpl<CAbiInfo> &ParameterAbi);
+                             SmallVectorImpl<CAbiInfo> &ParameterAbi);
 
   /// Emits the internal aggregate wrapper used by a #[c_export] function.
   void createCExportWrapper(semir::FunctionId SourceFunction,
-                            llvm::ArrayRef<CAbiInfo> ParameterAbi,
+                            ArrayRef<CAbiInfo> ParameterAbi,
                             CAbiInfo ReturnAbi);
 
   /// Adds the ABI attributes selected by clang to an exported signature.
   void addCAbiAttributes(semir::Function &Function, const CAbiInfo &ReturnAbi,
-                         llvm::ArrayRef<CAbiInfo> ParameterAbi);
+                         ArrayRef<CAbiInfo> ParameterAbi);
 
   /// Adds the extension attributes clang selects for a non-external function.
   void addTargetExtensionAttributes(semir::Function &Function);
 
   /// Parses a synthetic C declaration source and returns record, enum, and
   /// typedef layouts for validating C export signatures.
-  bool queryLayouts(llvm::StringRef Source, CImportLayouts &Layouts);
+  bool queryLayouts(StringRef Source, CImportLayouts &Layouts);
 
 private:
   struct Impl;

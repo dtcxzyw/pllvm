@@ -5,6 +5,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 TEST(MetaReflection, ExposesHelpers) {
@@ -25,7 +27,7 @@ TEST(MetaReflection, ExposesHelpers) {
 }
 
 TEST(MetaReflection, AllHelpersAreUnique) {
-  llvm::StringMap<unsigned> Names;
+  StringMap<unsigned> Names;
   for (const meta::MetaFunction &Function : meta::getMetaFunctions()) {
     EXPECT_FALSE(Names.contains(Function.Name)) << Function.Name.str();
     Names[Function.Name] = 1;

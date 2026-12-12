@@ -6,6 +6,8 @@
 
 #include <string_view>
 
+using namespace llvm;
+
 namespace pllvm {
 
 std::string_view version();
@@ -24,17 +26,17 @@ unsigned releaseLine();
 
 /// A dialect construct that the compiler can gate on the linked LLVM version.
 struct DialectFeature {
-  llvm::StringRef Name;
+  StringRef Name;
   unsigned RequiredMajor = 24;
   bool NightlyOnly = false;
 };
 
 /// Returns the version information for a dialect construct, or null when the
 /// spelling is a generic LLVM attribute or not version-gated.
-const DialectFeature *findDialectFeature(llvm::StringRef Name);
+const DialectFeature *findDialectFeature(StringRef Name);
 
 /// Returns whether a construct is available in the linked toolchain.
-bool dialectFeatureAvailable(llvm::StringRef Name, unsigned LinkedMajor,
+bool dialectFeatureAvailable(StringRef Name, unsigned LinkedMajor,
                              Channel LinkedChannel);
 
 } // namespace pllvm

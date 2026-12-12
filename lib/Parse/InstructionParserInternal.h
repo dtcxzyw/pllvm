@@ -13,6 +13,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 constexpr uint16_t FMFFast = 0x7f;
@@ -54,14 +56,14 @@ public:
       return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
@@ -86,7 +88,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -101,18 +103,18 @@ private:
   TokenIndex End;
 };
 
-llvm::StringRef stripSigil(llvm::StringRef Name);
+StringRef stripSigil(StringRef Name);
 bool parseFastMath(TokenCursor &Cursor, uint16_t &Flags);
-std::optional<uint16_t> parseCallingConvName(llvm::StringRef Name);
+std::optional<uint16_t> parseCallingConvName(StringRef Name);
 uint16_t parseInstructionFlags(TokenCursor &Cursor);
-uint16_t allowedInstructionFlags(llvm::StringRef Opcode);
-llvm::StringRef firstInstructionFlagName(uint16_t Flags);
+uint16_t allowedInstructionFlags(StringRef Opcode);
+StringRef firstInstructionFlagName(uint16_t Flags);
 bool allowsFastMath(semir::Opcode Kind);
 bool isFloatingPointType(semir::Module &Module, semir::TypeId Type);
 uint16_t parseAtomicOrdering(TokenCursor &Cursor, TokenIndex &InvalidAt);
-std::optional<uint32_t> atomicOperation(llvm::StringRef Name);
+std::optional<uint32_t> atomicOperation(StringRef Name);
 std::string parseString(TokenCursor &Cursor);
-std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat);
+std::optional<unsigned> getPredicate(StringRef Name, bool IsFloat);
 
 /// Parses one instruction into an InstructionEmission. The public
 /// InstructionParser owns the emission and the flush; this object only holds
@@ -151,22 +153,22 @@ private:
   semir::ValueId makeIndexValue(semir::TypeId IndexType, uint64_t Index);
   semir::TypeId indexedType(semir::TypeId Type, uint64_t Index);
   bool isSizedType(semir::TypeId Id);
-  std::optional<unsigned> resolveField(semir::TypeId Type, llvm::StringRef Name,
+  std::optional<unsigned> resolveField(semir::TypeId Type, StringRef Name,
                                        TokenIndex Location);
   void parseAggregateIndices(semir::TypeId &Current,
-                             llvm::SmallVectorImpl<unsigned> &Indices);
+                             SmallVectorImpl<unsigned> &Indices);
   bool isTypeKeyword();
-  static bool isValueKeyword(llvm::StringRef Word);
+  static bool isValueKeyword(StringRef Word);
   bool atCallAttribute();
   void skipBalancedParen();
   void parseCallAttributes(
-      llvm::SmallVectorImpl<semir::AttributeId> &Attributes,
-      llvm::SmallVectorImpl<std::pair<TokenIndex, TokenIndex>> *Ranges);
+      SmallVectorImpl<semir::AttributeId> &Attributes,
+      SmallVectorImpl<std::pair<TokenIndex, TokenIndex>> *Ranges);
   void reportInvalidInstructionFlags(uint16_t Flags);
   semir::MetadataId parseMetadataValue(TokenCursor &MetadataCursor);
   bool metadataHasLocalValue(semir::MetadataId Id, unsigned Depth);
   InstructionEmission &add(semir::Opcode Kind, semir::TypeId Type,
-                           llvm::ArrayRef<semir::ValueId> Operands,
+                           ArrayRef<semir::ValueId> Operands,
                            uint16_t Flags = 0, uint16_t ExtraFlags = 0,
                            std::pair<TokenIndex, TokenIndex> TypeRange = {});
 
@@ -176,8 +178,8 @@ private:
   TokenCursor Cursor;
   InstructionEmission Emission;
   bool HasEmission = false;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> PendingRanges;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> PendingTypeRanges;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> PendingRanges;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> PendingTypeRanges;
   std::string ResultName;
   uint8_t TailCallKind = 0;
   uint16_t FastMath = 0;
@@ -186,7 +188,7 @@ private:
   bool InheritFastMath = false;
   uint16_t InheritedFastMath = 0;
   TokenIndex OpcodeToken;
-  llvm::StringRef OpcodeName;
+  StringRef OpcodeName;
 };
 
 } // namespace pllvm::detail

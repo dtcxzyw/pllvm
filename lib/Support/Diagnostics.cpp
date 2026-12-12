@@ -7,13 +7,15 @@
 
 #include <algorithm>
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
 
 struct DiagnosticInfo {
-  llvm::StringRef Name;
-  llvm::StringRef Message;
+  StringRef Name;
+  StringRef Message;
   Severity Level;
   DiagnosticLevel DisplayLevel;
 };
@@ -30,7 +32,7 @@ const DiagnosticInfo DiagnosticInfos[] = {
 
 } // namespace
 
-static llvm::StringRef severityName(Severity Level) {
+static StringRef severityName(Severity Level) {
   switch (Level) {
   case Severity::Note:
     return "note";
@@ -46,14 +48,13 @@ static llvm::StringRef severityName(Severity Level) {
 
 /// Machine-readable severity names. The human spelling of Fatal includes a
 /// space, so JSON uses a distinct stable token.
-static llvm::StringRef jsonSeverityName(Severity Level) {
+static StringRef jsonSeverityName(Severity Level) {
   if (Level == Severity::Fatal)
     return "fatal";
   return severityName(Level);
 }
 
-static std::string formatMessage(llvm::StringRef Format,
-                                 llvm::ArrayRef<std::string> Args) {
+static std::string formatMessage(StringRef Format, ArrayRef<std::string> Args) {
   std::string Result;
   size_t Reserve = Format.size();
   for (const std::string &Arg : Args)
@@ -76,11 +77,11 @@ static std::string formatMessage(llvm::StringRef Format,
       continue;
     }
     size_t Close = Format.find('}', I + 1);
-    if (Close == llvm::StringRef::npos) {
+    if (Close == StringRef::npos) {
       Result.push_back(C);
       continue;
     }
-    llvm::StringRef IndexText = Format.slice(I + 1, Close).trim();
+    StringRef IndexText = Format.slice(I + 1, Close).trim();
     unsigned Index = 0;
     if (IndexText.getAsInteger(10, Index) || Index >= Args.size()) {
       Result.append(Format.data() + I, Close + 1 - I);
@@ -92,14 +93,14 @@ static std::string formatMessage(llvm::StringRef Format,
   return Result;
 }
 
-llvm::StringRef getDiagnosticName(DiagnosticID Id) {
+StringRef getDiagnosticName(DiagnosticID Id) {
   unsigned Index = static_cast<unsigned>(Id);
   if (Index >= std::size(DiagnosticInfos))
     return "unknown";
   return DiagnosticInfos[Index].Name;
 }
 
-llvm::StringRef getDiagnosticMessage(DiagnosticID Id) {
+StringRef getDiagnosticMessage(DiagnosticID Id) {
   unsigned Index = static_cast<unsigned>(Id);
   if (Index >= std::size(DiagnosticInfos))
     return "unknown diagnostic";
@@ -134,14 +135,14 @@ DiagnosticBuilder::operator=(DiagnosticBuilder &&Other) noexcept {
 }
 
 DiagnosticBuilder &DiagnosticBuilder::addNote(SourceLocation Location,
-                                              llvm::Twine Message) {
+                                              Twine Message) {
   if (Engine)
     Engine->getDiagnostic(Index).Notes.push_back({Location, Message.str()});
   return *this;
 }
 
 DiagnosticBuilder &DiagnosticBuilder::addFixIt(SourceRange Range,
-                                               llvm::StringRef Replacement) {
+                                               StringRef Replacement) {
   if (Engine)
     Engine->getDiagnostic(Index).FixIts.push_back({Range, Replacement.str()});
   return *this;
@@ -162,7 +163,7 @@ bool DiagnosticEngine::shouldEmit(Severity Level) {
 
 DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
                                            SourceLocation Location,
-                                           llvm::ArrayRef<std::string> Args,
+                                           ArrayRef<std::string> Args,
                                            SourceRange Range) {
   if (getDiagnosticLevel(Id) == DiagnosticLevel::Extra && !ExtraWarnings)
     return {};
@@ -207,17 +208,16 @@ DiagnosticBuilder DiagnosticEngine::report(DiagnosticID Id,
 void DiagnosticEngine::finalize() {
   if (Finalized)
     return;
-  llvm::stable_sort(Diagnostics,
-                    [](const Diagnostic &Lhs, const Diagnostic &Rhs) {
-                      if (Lhs.Location != Rhs.Location)
-                        return Lhs.Location < Rhs.Location;
-                      return Lhs.ID < Rhs.ID;
-                    });
+  stable_sort(Diagnostics, [](const Diagnostic &Lhs, const Diagnostic &Rhs) {
+    if (Lhs.Location != Rhs.Location)
+      return Lhs.Location < Rhs.Location;
+    return Lhs.ID < Rhs.ID;
+  });
   // Sorting by location can bring repeated diagnostics together even when
   // another diagnostic separated them at reporting time. Merge an exact
   // repeat into its neighbour so the printed list has no adjacent duplicate,
   // keeping every note and fix-it.
-  llvm::SmallVector<Diagnostic, 16> Deduped;
+  SmallVector<Diagnostic, 16> Deduped;
   Deduped.reserve(Diagnostics.size());
   for (Diagnostic &Entry : Diagnostics) {
     if (!Deduped.empty()) {
@@ -245,41 +245,40 @@ void DiagnosticEngine::clear() {
   Finalized = false;
 }
 
-static llvm::raw_ostream::Colors severityColor(Severity Level) {
+static raw_ostream::Colors severityColor(Severity Level) {
   switch (Level) {
   case Severity::Note:
-    return llvm::raw_ostream::BLACK;
+    return raw_ostream::BLACK;
   case Severity::Warning:
-    return llvm::raw_ostream::MAGENTA;
+    return raw_ostream::MAGENTA;
   case Severity::Error:
   case Severity::Fatal:
-    return llvm::raw_ostream::RED;
+    return raw_ostream::RED;
   }
   llvm_unreachable("unknown severity");
 }
 
 /// Writes a bold "file:line:col: " location prefix.
-static void printLocation(llvm::raw_ostream &Os,
-                          const SourceManager &SourceManager,
+static void printLocation(raw_ostream &Os, const SourceManager &SourceManager,
                           SourceLocation Location) {
   LineCol LineCol = SourceManager.getLineCol(Location);
-  llvm::WithColor Bold(Os, llvm::raw_ostream::SAVEDCOLOR, /*Bold=*/true);
+  WithColor Bold(Os, raw_ostream::SAVEDCOLOR, /*Bold=*/true);
   Os << SourceManager.getDisplayName(Location.getFile()) << ':' << LineCol.Line
      << ':' << LineCol.Column << ": ";
 }
 
 /// Writes the severity label in its color and the message in bold.
-static void printSeverityAndMessage(llvm::raw_ostream &Os, Severity Level,
-                                    llvm::StringRef Message) {
+static void printSeverityAndMessage(raw_ostream &Os, Severity Level,
+                                    StringRef Message) {
   {
-    llvm::WithColor Color(Os, severityColor(Level), /*Bold=*/true);
+    WithColor Color(Os, severityColor(Level), /*Bold=*/true);
     Os << severityName(Level) << ": ";
   }
-  llvm::WithColor Bold(Os, llvm::raw_ostream::SAVEDCOLOR, /*Bold=*/true);
+  WithColor Bold(Os, raw_ostream::SAVEDCOLOR, /*Bold=*/true);
   Os << Message;
 }
 
-void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
+void printDiagnostic(raw_ostream &Os, const SourceManager &SourceManager,
                      const Diagnostic &Diagnostic) {
   bool HasLocation = Diagnostic.Location.isValid();
   LineCol LocationLineCol;
@@ -291,7 +290,7 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
   Os << '\n';
 
   if (HasLocation) {
-    llvm::StringRef Line = SourceManager.getLine(Diagnostic.Location);
+    StringRef Line = SourceManager.getLine(Diagnostic.Location);
     size_t Column = LocationLineCol.Column ? LocationLineCol.Column - 1 : 0;
     // Show a window around the caret instead of echoing a very long line.
     constexpr size_t MaxLineColumns = 240;
@@ -320,7 +319,7 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
     for (size_t I = Start; I < Column && I < Line.size(); ++I)
       Os << (Line[I] == '\t' ? '\t' : ' ');
     {
-      llvm::WithColor Caret(Os, llvm::raw_ostream::GREEN, /*Bold=*/true);
+      WithColor Caret(Os, raw_ostream::GREEN, /*Bold=*/true);
       Os << '^';
     }
     Os << '\n';
@@ -338,13 +337,13 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
       continue;
     LineCol LineCol = SourceManager.getLineCol(FixIt.Range.getBegin());
     {
-      llvm::WithColor Bold(Os, llvm::raw_ostream::SAVEDCOLOR, /*Bold=*/true);
+      WithColor Bold(Os, raw_ostream::SAVEDCOLOR, /*Bold=*/true);
       Os << "fix-it:"
          << SourceManager.getDisplayName(FixIt.Range.getBegin().getFile())
          << ':' << LineCol.Line << ':' << LineCol.Column << ':';
     }
     {
-      llvm::WithColor Green(Os, llvm::raw_ostream::GREEN, /*Bold=*/true);
+      WithColor Green(Os, raw_ostream::GREEN, /*Bold=*/true);
       Os << " \"" << FixIt.Replacement << '"';
     }
     Os << '\n';
@@ -353,7 +352,7 @@ void printDiagnostic(llvm::raw_ostream &Os, const SourceManager &SourceManager,
 
 /// Writes the shared file, line, and column fields of a JSON location. The
 /// caller must only pass a valid location.
-static void printJsonLocation(llvm::json::OStream &Json,
+static void printJsonLocation(json::OStream &Json,
                               const SourceManager &SourceManager,
                               SourceLocation Location) {
   Json.attribute("file", SourceManager.getDisplayName(Location.getFile()));
@@ -373,10 +372,10 @@ static void printJsonLocation(llvm::json::OStream &Json,
 /// Fix-its with an invalid range are omitted, matching human output. Offsets
 /// and ranges are zero-based byte offsets into the named file; lines and
 /// columns are one-based.
-static void printJsonDiagnostic(llvm::raw_ostream &Os,
+static void printJsonDiagnostic(raw_ostream &Os,
                                 const SourceManager &SourceManager,
                                 const Diagnostic &Diagnostic) {
-  llvm::json::OStream Json(Os);
+  json::OStream Json(Os);
   Json.object([&] {
     Json.attribute("id", getDiagnosticName(Diagnostic.ID));
     Json.attribute("severity", jsonSeverityName(Diagnostic.Level));
@@ -419,7 +418,7 @@ static void printJsonDiagnostic(llvm::raw_ostream &Os,
   Os << '\n';
 }
 
-void DiagnosticEngine::print(llvm::raw_ostream &Os) {
+void DiagnosticEngine::print(raw_ostream &Os) {
   finalize();
   if (Format == DiagnosticFormat::Json) {
     for (const Diagnostic &Diagnostic : Diagnostics)

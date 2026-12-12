@@ -13,6 +13,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Identifies one source buffer owned by a SourceManager.
@@ -93,14 +95,14 @@ public:
   SourceManager &operator=(const SourceManager &) = delete;
 
   /// Adds an in-memory buffer. The name is used for diagnostics.
-  FileID addBuffer(llvm::StringRef Name, llvm::StringRef Contents);
+  FileID addBuffer(StringRef Name, StringRef Contents);
 
   /// Reads a file and adds it as a buffer.
-  llvm::Expected<FileID> addFile(llvm::StringRef Path);
+  Expected<FileID> addFile(StringRef Path);
 
   bool hasBuffer(FileID File) const;
-  llvm::StringRef getBuffer(FileID File) const;
-  llvm::StringRef getBufferName(FileID File) const;
+  StringRef getBuffer(FileID File) const;
+  StringRef getBufferName(FileID File) const;
   std::string getDisplayName(FileID File) const;
 
   SourceLocation getLocation(FileID File, uint32_t Offset) const;
@@ -109,36 +111,36 @@ public:
   SourceLocation getLineStart(SourceLocation Location) const;
   /// Returns the text of the line containing the location, without the line
   /// terminator.
-  llvm::StringRef getLine(SourceLocation Location) const;
+  StringRef getLine(SourceLocation Location) const;
 
-  void addSearchPath(llvm::StringRef Path);
-  llvm::ArrayRef<std::string> getSearchPaths() const { return SearchPaths; }
+  void addSearchPath(StringRef Path);
+  ArrayRef<std::string> getSearchPaths() const { return SearchPaths; }
 
   /// Resolves a file name against the absolute path, the current directory,
   /// and the registered search paths.
-  llvm::Expected<FileID> findFile(llvm::StringRef Name);
+  Expected<FileID> findFile(StringRef Name);
 
   /// Remaps path prefix \p from to \p to for display and debug info. The
   /// longest matching prefix wins.
-  void addPathRemap(llvm::StringRef From, llvm::StringRef To);
+  void addPathRemap(StringRef From, StringRef To);
 
 private:
   struct Buffer {
-    std::unique_ptr<llvm::MemoryBuffer> Contents;
-    llvm::SmallVector<uint32_t, 0> LineStarts;
+    std::unique_ptr<MemoryBuffer> Contents;
+    SmallVector<uint32_t, 0> LineStarts;
     /// Line index of the most recent lookup into this buffer. Callers usually
     /// walk locations in source order, so remembering the previous line lets
     /// most queries avoid the binary search.
     mutable uint32_t LastLineIndex = 0;
   };
 
-  FileID addBuffer(std::unique_ptr<llvm::MemoryBuffer> Contents);
-  std::string remapPath(llvm::StringRef Path) const;
+  FileID addBuffer(std::unique_ptr<MemoryBuffer> Contents);
+  std::string remapPath(StringRef Path) const;
   uint32_t getLineIndex(const Buffer &Buffer, uint32_t Offset) const;
 
-  llvm::SmallVector<std::unique_ptr<Buffer>, 4> Buffers;
-  llvm::SmallVector<std::string, 4> SearchPaths;
-  llvm::SmallVector<std::pair<std::string, std::string>, 2> PathRemaps;
+  SmallVector<std::unique_ptr<Buffer>, 4> Buffers;
+  SmallVector<std::string, 4> SearchPaths;
+  SmallVector<std::pair<std::string, std::string>, 2> PathRemaps;
 };
 
 } // namespace pllvm

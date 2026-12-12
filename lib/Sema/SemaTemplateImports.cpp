@@ -2,13 +2,15 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
-std::string Sema::Impl::dependencyTemplateKey(llvm::StringRef Name) {
+std::string Sema::Impl::dependencyTemplateKey(StringRef Name) {
   return ("\x01" + Name).str();
 }
 
-bool Sema::Impl::importTemplateDependencyType(llvm::StringRef Name) {
+bool Sema::Impl::importTemplateDependencyType(StringRef Name) {
   if (!ActiveTemplateModule)
     return false;
   if (TemplateDependencyTypes.count(Name))
@@ -24,7 +26,7 @@ bool Sema::Impl::importTemplateDependencyType(llvm::StringRef Name) {
   return false;
 }
 
-bool Sema::Impl::importTemplateDependencyConstant(llvm::StringRef Name) {
+bool Sema::Impl::importTemplateDependencyConstant(StringRef Name) {
   if (!ActiveTemplateModule)
     return false;
   if (TemplateDependencyConstants.count(Name))
@@ -41,7 +43,7 @@ bool Sema::Impl::importTemplateDependencyConstant(llvm::StringRef Name) {
   return false;
 }
 
-bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
+bool Sema::Impl::importTemplateDependencyFunction(StringRef Name) {
   if (!ActiveTemplateModule)
     return false;
   if (TemplateDependencyFunctions.count(Name))
@@ -85,7 +87,7 @@ bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
       Declaration.TargetFeatures = ImportName(Function.TargetFeatures);
     if (Function.TuneCpu.isValid())
       Declaration.TuneCpu = ImportName(Function.TuneCpu);
-    llvm::DenseMap<uint32_t, semir::TypeId> AttributeTypeCache;
+    DenseMap<uint32_t, semir::TypeId> AttributeTypeCache;
     for (semir::AttributeId Attribute : Function.Attributes)
       Declaration.Attributes.push_back(
           importAttribute(Source, Attribute, AttributeTypeCache));
@@ -93,7 +95,7 @@ bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
       Declaration.ReturnAttributes.push_back(
           importAttribute(Source, Attribute, AttributeTypeCache));
     const semir::Type &Type = Module.Types.get(Declaration.Type);
-    llvm::ArrayRef<semir::TypeId> Parameters =
+    ArrayRef<semir::TypeId> Parameters =
         Module.Types.getTypeList(Type.Data1, Type.Data2);
     for (size_t Index = 0; Index != Parameters.size(); ++Index) {
       semir::ValueId Value =
@@ -103,8 +105,8 @@ bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
       Declaration.ParamNames.push_back(
           Module.Names.add(Index < Function.ParamNames.size()
                                ? Source.Names.get(Function.ParamNames[Index])
-                               : llvm::StringRef()));
-      llvm::SmallVector<semir::AttributeId, 0> ParamAttributes;
+                               : StringRef()));
+      SmallVector<semir::AttributeId, 0> ParamAttributes;
       if (Index < Function.ParamAttributes.size())
         for (semir::AttributeId Attribute : Function.ParamAttributes[Index])
           ParamAttributes.push_back(
@@ -119,7 +121,7 @@ bool Sema::Impl::importTemplateDependencyFunction(llvm::StringRef Name) {
   return false;
 }
 
-bool Sema::Impl::importTemplateDependencyTemplate(llvm::StringRef Name) {
+bool Sema::Impl::importTemplateDependencyTemplate(StringRef Name) {
   if (!ActiveTemplateModule)
     return false;
   std::string Key = dependencyTemplateKey(Name);
@@ -144,16 +146,16 @@ bool Sema::Impl::importTemplateDependencyTemplate(llvm::StringRef Name) {
       }
     if (!TemplateNode.isValid())
       return false;
-    llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+    StringMap<semir::MetadataId> SavedMetadataDefs;
     SavedMetadataDefs.swap(MetadataDefs);
     ParsedFile *SavedMetadataFile = ActiveFile;
     ActiveFile = Parsed.get();
     prepareMetadata();
     ActiveFile = SavedMetadataFile;
-    llvm::StringMap<semir::MetadataId> TemplateMetadata;
+    StringMap<semir::MetadataId> TemplateMetadata;
     TemplateMetadata.swap(MetadataDefs);
     MetadataDefs.swap(SavedMetadataDefs);
-    llvm::StringMap<TemplateDef> SavedTemplates;
+    StringMap<TemplateDef> SavedTemplates;
     SavedTemplates.swap(Templates);
     ParsedFile *SavedFile = ActiveFile;
     const semir::Module *SavedModule = ActiveTemplateModule;

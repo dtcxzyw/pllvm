@@ -23,6 +23,8 @@
 #include <atomic>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 namespace {
@@ -44,11 +46,11 @@ static std::string takePendingBuilderError() {
 }
 
 static void initializeNativeTarget() {
-  static llvm::once_flag Flag;
+  static once_flag Flag;
   llvm::call_once(Flag, [] {
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
-    llvm::InitializeNativeTargetAsmParser();
+    InitializeNativeTarget();
+    InitializeNativeTargetAsmPrinter();
+    InitializeNativeTargetAsmParser();
   });
 }
 
@@ -66,32 +68,29 @@ struct BuilderThunk<Function> {
 
 } // namespace
 
-static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
-  llvm::orc::ExecutionSession &Session = Jit.getExecutionSession();
-  const llvm::DataLayout &DL = Jit.getDataLayout();
-  llvm::orc::SymbolMap Symbols;
+static void registerBuilderSymbols(orc::LLJIT &Jit) {
+  orc::ExecutionSession &Session = Jit.getExecutionSession();
+  const DataLayout &DL = Jit.getDataLayout();
+  orc::SymbolMap Symbols;
   Symbols.reserve(600);
-  auto Add = [&](llvm::StringRef Name, auto *Function) {
-    llvm::orc::ExecutorAddr Address =
-        llvm::orc::ExecutorAddr::fromPtr(Function);
-    auto Define = [&](llvm::StringRef Symbol) {
-      Symbols[Session.intern(Symbol)] = {Address,
-                                         llvm::JITSymbolFlags::Exported};
+  auto Add = [&](StringRef Name, auto *Function) {
+    orc::ExecutorAddr Address = orc::ExecutorAddr::fromPtr(Function);
+    auto Define = [&](StringRef Symbol) {
+      Symbols[Session.intern(Symbol)] = {Address, JITSymbolFlags::Exported};
     };
     Define(Name);
     // Mach-O and 32-bit COFF object files prefix global symbols. JITLink looks
     // up the mangled spelling, so register both names.
-    llvm::SmallString<64> Mangled;
-    llvm::Mangler::getNameWithPrefix(Mangled, Name, DL);
-    if (llvm::StringRef(Mangled) != Name)
+    SmallString<64> Mangled;
+    Mangler::getNameWithPrefix(Mangled, Name, DL);
+    if (StringRef(Mangled) != Name)
       Define(Mangled);
   };
-  auto AddBoth = [&](llvm::StringRef Dotted, llvm::StringRef Plain,
-                     auto *Function) {
+  auto AddBoth = [&](StringRef Dotted, StringRef Plain, auto *Function) {
     Add(Dotted, Function);
     Add(Plain, Function);
     if (Dotted.starts_with("pllvm.")) {
-      llvm::SmallString<64> Meta("pllvm.meta.");
+      SmallString<64> Meta("pllvm.meta.");
       Meta.append(Dotted.begin() + 6, Dotted.end());
       Add(Meta, Function);
     }
@@ -402,64 +401,61 @@ static void registerBuilderSymbols(llvm::orc::LLJIT &Jit) {
   AddBoth("pllvm.undef", "pllvm_undef", &pllvmUndef);
   AddBoth("pllvm.poison", "pllvm_poison", &pllvmPoison);
   if (llvm::Error Error = Jit.getMainJITDylib().define(
-          llvm::orc::absoluteSymbols(std::move(Symbols)))) {
-    llvm::consumeError(std::move(Error));
+          orc::absoluteSymbols(std::move(Symbols)))) {
+    consumeError(std::move(Error));
   }
 }
 
 struct JIT::Impl {
-  std::unique_ptr<llvm::orc::LLJIT> JIT;
-  llvm::orc::ThreadSafeContext Context;
+  std::unique_ptr<orc::LLJIT> JIT;
+  orc::ThreadSafeContext Context;
 };
 
 JIT::JIT(std::unique_ptr<Impl> ImplPtr) : P(std::move(ImplPtr)) {}
 
 JIT::~JIT() = default;
 
-llvm::Expected<std::unique_ptr<JIT>> JIT::create() {
+Expected<std::unique_ptr<JIT>> JIT::create() {
   initializeNativeTarget();
-  auto JitOrErr = llvm::orc::LLJITBuilder().create();
+  auto JitOrErr = orc::LLJITBuilder().create();
   if (!JitOrErr)
     return JitOrErr.takeError();
   auto ImplPtr = std::make_unique<Impl>();
   ImplPtr->JIT = std::move(*JitOrErr);
-  ImplPtr->Context =
-      llvm::orc::ThreadSafeContext(std::make_unique<llvm::LLVMContext>());
+  ImplPtr->Context = orc::ThreadSafeContext(std::make_unique<LLVMContext>());
   registerBuilderSymbols(*ImplPtr->JIT);
   registerJITRuntimeSymbols(*ImplPtr->JIT);
   return std::unique_ptr<JIT>(new JIT(std::move(ImplPtr)));
 }
 
-llvm::LLVMContext &JIT::getContext() {
-  llvm::LLVMContext *Context = nullptr;
+LLVMContext &JIT::getContext() {
+  LLVMContext *Context = nullptr;
   P->Context.withContextDo(
-      [&](llvm::LLVMContext *LlvmContext) { Context = LlvmContext; });
+      [&](LLVMContext *LlvmContext) { Context = LlvmContext; });
   assert(Context && "JIT context must be initialized");
   return *Context;
 }
 
 llvm::Error JIT::addModule(std::unique_ptr<llvm::Module> ModulePtr) {
   if (!ModulePtr)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "cannot add a null module to the JIT");
+    return createStringError(inconvertibleErrorCode(),
+                             "cannot add a null module to the JIT");
   if (&ModulePtr->getContext() != &getContext())
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "JIT module was built in a different LLVMContext");
+    return createStringError(inconvertibleErrorCode(),
+                             "JIT module was built in a different LLVMContext");
   return P->JIT->addIRModule(
       P->JIT->getMainJITDylib(),
-      llvm::orc::ThreadSafeModule(std::move(ModulePtr), P->Context));
+      orc::ThreadSafeModule(std::move(ModulePtr), P->Context));
 }
 
-llvm::Expected<uint64_t> JIT::lookup(llvm::StringRef Name) {
+Expected<uint64_t> JIT::lookup(StringRef Name) {
   auto SymbolOrErr = P->JIT->lookup(Name);
   if (!SymbolOrErr)
     return SymbolOrErr.takeError();
   return SymbolOrErr->getValue();
 }
 
-llvm::Expected<int64_t> JIT::callInt(llvm::StringRef Name,
-                                     llvm::ArrayRef<int64_t> Arguments) {
+Expected<int64_t> JIT::callInt(StringRef Name, ArrayRef<int64_t> Arguments) {
   auto AddressOrErr = lookup(Name);
   if (!AddressOrErr)
     return AddressOrErr.takeError();
@@ -472,21 +468,19 @@ llvm::Expected<int64_t> JIT::callInt(llvm::StringRef Name,
   int64_t Result = FunctionPtr(Values[0], Values[1], Values[2], Values[3]);
   ++JITCallCount;
   if (std::string Error = takePendingBuilderError(); !Error.empty())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   Error.c_str());
+    return createStringError(inconvertibleErrorCode(), "%s", Error.c_str());
   return Result;
 }
 
-llvm::Expected<uint64_t> JIT::callUInt(llvm::StringRef Name,
-                                       llvm::ArrayRef<uint64_t> Arguments) {
+Expected<uint64_t> JIT::callUInt(StringRef Name, ArrayRef<uint64_t> Arguments) {
   auto AddressOrErr = lookup(Name);
   if (!AddressOrErr)
     return AddressOrErr.takeError();
   return callUInt(*AddressOrErr, Arguments);
 }
 
-llvm::Expected<uint64_t> JIT::callUInt(uint64_t Address,
-                                       llvm::ArrayRef<uint64_t> Arguments) {
+Expected<uint64_t> JIT::callUInt(uint64_t Address,
+                                 ArrayRef<uint64_t> Arguments) {
   using FunctionType = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t);
   auto *FunctionPtr = reinterpret_cast<FunctionType>(Address);
   uint64_t Values[4] = {0, 0, 0, 0};
@@ -496,8 +490,7 @@ llvm::Expected<uint64_t> JIT::callUInt(uint64_t Address,
   uint64_t Result = FunctionPtr(Values[0], Values[1], Values[2], Values[3]);
   ++JITCallCount;
   if (std::string Error = takePendingBuilderError(); !Error.empty())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   Error.c_str());
+    return createStringError(inconvertibleErrorCode(), "%s", Error.c_str());
   return Result;
 }
 

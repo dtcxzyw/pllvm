@@ -3,6 +3,8 @@
 
 #include "llvm/ADT/StringMap.h"
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 namespace {
@@ -46,11 +48,11 @@ const MetaFunction Functions[] = {
 
 } // namespace
 
-llvm::ArrayRef<MetaFunction> getMetaFunctions() { return Functions; }
+ArrayRef<MetaFunction> getMetaFunctions() { return Functions; }
 
-const MetaFunction *findMetaFunction(llvm::StringRef Name) {
-  static const llvm::StringMap<const MetaFunction *> Index = [] {
-    llvm::StringMap<const MetaFunction *> Map;
+const MetaFunction *findMetaFunction(StringRef Name) {
+  static const StringMap<const MetaFunction *> Index = [] {
+    StringMap<const MetaFunction *> Map;
     for (const MetaFunction &Function : Functions)
       Map[Function.Name] = &Function;
     return Map;

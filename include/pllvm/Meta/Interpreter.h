@@ -12,6 +12,8 @@
 
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// Supplies compile-time function bodies and integer constants to the
@@ -23,11 +25,10 @@ public:
 
   /// The target data layout used for compile-time type queries such as
   /// getelementptr offsets.
-  virtual llvm::StringRef dataLayout() const { return {}; }
+  virtual StringRef dataLayout() const { return {}; }
   virtual const MetaFunctionDefinition *
-  findMetaFunction(llvm::StringRef Name) const = 0;
-  virtual std::optional<llvm::APInt>
-  findMetaConstant(llvm::StringRef Name) const = 0;
+  findMetaFunction(StringRef Name) const = 0;
+  virtual std::optional<APInt> findMetaConstant(StringRef Name) const = 0;
 };
 
 /// Evaluates the pure IR subset used by meta functions without JIT
@@ -42,8 +43,7 @@ public:
 
   /// Evaluates a meta function on demand. Results are memoized; recursive
   /// calls report a cycle diagnostic.
-  llvm::Expected<llvm::APInt>
-  evaluate(llvm::StringRef Name, llvm::ArrayRef<llvm::APInt> Arguments = {});
+  Expected<APInt> evaluate(StringRef Name, ArrayRef<APInt> Arguments = {});
 
 private:
   struct Impl;

@@ -8,6 +8,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 bool InstructionParserImpl::parseCall() {
   if (OpcodeName == "call" || OpcodeName == "invoke" ||
@@ -25,7 +27,7 @@ bool InstructionParserImpl::parseCall() {
     }
     uint16_t CallingConv = 0;
     while (!Cursor.atEnd()) {
-      llvm::StringRef Convention = Cursor.spelling();
+      StringRef Convention = Cursor.spelling();
       if (Convention == "cc") {
         Cursor.advance();
         uint64_t Value = 0;
@@ -53,9 +55,8 @@ bool InstructionParserImpl::parseCall() {
       }
       break;
     }
-    llvm::SmallVector<semir::AttributeId, 4> ReturnAttributes;
-    llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>
-        ReturnAttributeRanges;
+    SmallVector<semir::AttributeId, 4> ReturnAttributes;
+    SmallVector<std::pair<TokenIndex, TokenIndex>, 4> ReturnAttributeRanges;
     parseCallAttributes(ReturnAttributes, &ReturnAttributeRanges);
     uint32_t CallAddressSpace = ~0u;
     TokenIndex AddressSpaceIndex = Cursor.getIndex();
@@ -77,14 +78,12 @@ bool InstructionParserImpl::parseCall() {
       }
     }
     semir::TypeId ReturnType = parseInstructionType();
-    llvm::SmallVector<semir::ValueId, 4> Operands;
-    llvm::SmallVector<semir::TypeId, 4> ArgumentTypes;
-    llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 4>, 2>
-        ArgumentAttributes;
-    llvm::SmallVector<llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>,
-                      0>
+    SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::TypeId, 4> ArgumentTypes;
+    SmallVector<SmallVector<semir::AttributeId, 4>, 2> ArgumentAttributes;
+    SmallVector<SmallVector<std::pair<TokenIndex, TokenIndex>, 4>, 0>
         ArgumentAttributeRanges;
-    llvm::SmallVector<semir::TypeId, 4> ExplicitParamTypes;
+    SmallVector<semir::TypeId, 4> ExplicitParamTypes;
     bool ExplicitVarArg = false;
     bool HasExplicitType = false;
     if (Context.Module.Types.get(ReturnType).Kind ==
@@ -166,13 +165,12 @@ bool InstructionParserImpl::parseCall() {
       std::string AsmString = parseString(Cursor);
       Cursor.consume(TokenKind::Comma);
       std::string Constraints = parseString(Cursor);
-      llvm::SmallVector<semir::TypeId, 4> ArgumentTypes;
+      SmallVector<semir::TypeId, 4> ArgumentTypes;
       if (Cursor.consume(TokenKind::LParen)) {
         while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
           semir::TypeId ArgumentType = parseInstructionType();
-          llvm::SmallVector<semir::AttributeId, 4> Attributes;
-          llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>
-              AttributeRanges;
+          SmallVector<semir::AttributeId, 4> Attributes;
+          SmallVector<std::pair<TokenIndex, TokenIndex>, 4> AttributeRanges;
           parseCallAttributes(Attributes, &AttributeRanges);
           semir::ValueId ArgumentValue = parseInstructionValue(ArgumentType);
           ArgumentTypes.push_back(ArgumentType);
@@ -205,8 +203,8 @@ bool InstructionParserImpl::parseCall() {
       PendingRanges.insert(PendingRanges.begin(),
                            {CalleeNameIndex, CalleeNameIndex});
       Cursor.advance();
-      llvm::SmallVector<semir::TypeId, 4> TemplateTypeArgs;
-      llvm::SmallVector<semir::ConstantId, 4> TemplateValueArgs;
+      SmallVector<semir::TypeId, 4> TemplateTypeArgs;
+      SmallVector<semir::ConstantId, 4> TemplateValueArgs;
       bool IsTemplateCall = false;
       if (Cursor.at(TokenKind::Less) && Context.Host.hasTemplate(CalleeName)) {
         IsTemplateCall = true;
@@ -345,8 +343,8 @@ bool InstructionParserImpl::parseCall() {
     if (!ArgumentsParsed && Cursor.consume(TokenKind::LParen)) {
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
         semir::TypeId ArgumentType = parseInstructionType();
-        llvm::SmallVector<semir::AttributeId, 4> Attributes;
-        llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> AttributeRanges;
+        SmallVector<semir::AttributeId, 4> Attributes;
+        SmallVector<std::pair<TokenIndex, TokenIndex>, 4> AttributeRanges;
         parseCallAttributes(Attributes, &AttributeRanges);
         ArgumentTypes.push_back(ArgumentType);
         Operands.push_back(parseInstructionValue(ArgumentType));
@@ -373,7 +371,7 @@ bool InstructionParserImpl::parseCall() {
                              (Signature.Flags & 1) != 0;
     }
     if (!UseDeclaredSignature && (IndirectCallee || DirectCallee.isValid())) {
-      llvm::SmallVector<semir::TypeId, 4> ParameterTypes;
+      SmallVector<semir::TypeId, 4> ParameterTypes;
       if (HasExplicitType) {
         ParameterTypes.append(ExplicitParamTypes.begin(),
                               ExplicitParamTypes.end());
@@ -390,22 +388,20 @@ bool InstructionParserImpl::parseCall() {
     // invoke and callbr place call-site attributes before the destination
     // labels; call allows attributes after operand bundles and handles them
     // below.
-    llvm::SmallVector<semir::AttributeId, 4> EarlyCallAttributes;
-    llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>
-        EarlyCallAttributeRanges;
+    SmallVector<semir::AttributeId, 4> EarlyCallAttributes;
+    SmallVector<std::pair<TokenIndex, TokenIndex>, 4> EarlyCallAttributeRanges;
     if (OpcodeName != "call")
       parseCallAttributes(EarlyCallAttributes, &EarlyCallAttributeRanges);
-    llvm::SmallVector<
-        std::pair<semir::NameId, llvm::SmallVector<semir::ValueId, 4>>, 0>
+    SmallVector<std::pair<semir::NameId, SmallVector<semir::ValueId, 4>>, 0>
         Bundles;
-    llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> BundleRanges;
+    SmallVector<std::pair<TokenIndex, TokenIndex>, 4> BundleRanges;
     while (Cursor.consume(TokenKind::LBracket)) {
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
         if (!Cursor.at(TokenKind::String))
           break;
         TokenIndex BundleStart = Cursor.getIndex();
         std::string Tag = parseString(Cursor);
-        llvm::SmallVector<semir::ValueId, 4> Inputs;
+        SmallVector<semir::ValueId, 4> Inputs;
         if (Cursor.consume(TokenKind::LParen)) {
           while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
             Inputs.push_back(parseInstructionTypedValue().second);
@@ -475,9 +471,8 @@ bool InstructionParserImpl::parseCall() {
           Cursor.at(TokenKind::String) ||
           (Cursor.at(TokenKind::Identifier) &&
            isKnownAttributeName(Cursor.spelling()))) {
-        llvm::SmallVector<semir::AttributeId, 4> CallAttributes;
-        llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4>
-            CallAttributeRanges;
+        SmallVector<semir::AttributeId, 4> CallAttributes;
+        SmallVector<std::pair<TokenIndex, TokenIndex>, 4> CallAttributeRanges;
         parseCallAttributes(CallAttributes, &CallAttributeRanges);
         for (semir::AttributeId Attribute : CallAttributes)
           Inst->Attributes.push_back(Attribute);

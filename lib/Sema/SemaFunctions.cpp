@@ -2,11 +2,13 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::resolveDeferredFunctions() {
   for (const auto &Entry : DeferredFunctions) {
-    llvm::StringRef Name = Entry.getKey();
+    StringRef Name = Entry.getKey();
     semir::FunctionId Placeholder = Entry.getValue();
     auto Real = FunctionNames.find(Name);
     if (Real == FunctionNames.end()) {
@@ -38,10 +40,10 @@ void Sema::Impl::resolveDeferredFunctions() {
             return Constant.Kind == semir::ConstantKind::Function &&
                    Constant.Data0 == Placeholder.getRawEncoding();
           };
-          if (llvm::none_of(Module.Insts.getOperands(Instance),
-                            ReferencesPlaceholder))
+          if (none_of(Module.Insts.getOperands(Instance),
+                      ReferencesPlaceholder))
             continue;
-          llvm::SmallVector<semir::ValueId, 4> Operands(
+          SmallVector<semir::ValueId, 4> Operands(
               Module.Insts.getOperands(Instance));
           for (semir::ValueId &Operand : Operands)
             if (ReferencesPlaceholder(Operand))
@@ -60,8 +62,8 @@ void Sema::Impl::resolveDeferredFunctions() {
     Module.Functions[Placeholder.getRawEncoding()].IsPlaceholder = true;
   }
 
-  llvm::SmallVector<uint32_t, 0> Remap(Module.Functions.size(), ~0u);
-  llvm::SmallVector<semir::Function, 0> Compacted;
+  SmallVector<uint32_t, 0> Remap(Module.Functions.size(), ~0u);
+  SmallVector<semir::Function, 0> Compacted;
   for (size_t I = 0; I != Module.Functions.size(); ++I) {
     if (Module.Functions[I].IsPlaceholder)
       continue;
@@ -161,7 +163,7 @@ void Sema::Impl::parseLinkageAndVisibility(TokenCursor &Cursor,
                                            semir::DLLStorageClass &DllStorage,
                                            bool &DsoLocal) {
   while (!Cursor.atEnd()) {
-    llvm::StringRef Word = Cursor.spelling();
+    StringRef Word = Cursor.spelling();
     if (Word == "private") {
       Linkage = semir::Linkage::Private;
       Cursor.advance();
@@ -248,7 +250,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
 
   semir::CallingConv Cc = semir::CallingConv::C;
   while (!Cursor.atEnd()) {
-    llvm::StringRef Convention = Cursor.spelling();
+    StringRef Convention = Cursor.spelling();
     if (Convention == "cc") {
       Cursor.advance();
       uint64_t Value = 0;
@@ -257,7 +259,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
       Cursor.advance();
       continue;
     }
-    auto Named = llvm::StringSwitch<std::optional<unsigned>>(Convention)
+    auto Named = StringSwitch<std::optional<unsigned>>(Convention)
                      .Case("ccc", 0)
                      .Case("fastcc", 8)
                      .Case("coldcc", 9)
@@ -323,7 +325,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
   }
 
   auto ConsumeAttributeNodes =
-      [&](llvm::SmallVectorImpl<semir::AttributeId> &Attributes,
+      [&](SmallVectorImpl<semir::AttributeId> &Attributes,
           bool StopAtBrace) -> bool {
     for (NodeId Child : this->syntax().Tree.children(Node)) {
       if (this->syntax().Tree.getNodeKind(Child) != NodeKind::AttributeList)
@@ -357,7 +359,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     }
   }
 
-  llvm::SmallVector<semir::AttributeId, 0> ReturnAttrs;
+  SmallVector<semir::AttributeId, 0> ReturnAttrs;
   if (!ConsumeAttributeNodes(ReturnAttrs, false)) {
     while (!Cursor.atEnd() && isAttributeKeyword(Cursor.spelling()) &&
            !isTypeStart(Cursor.peek())) {
@@ -402,17 +404,16 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
   }
   std::string Name = stripSigil(Cursor.spelling());
   TokenIndex NameIndex = Cursor.getIndex();
-  if (llvm::StringRef(Name).starts_with("_pllvm_"))
+  if (StringRef(Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, NameIndex, {Name});
-  if (llvm::StringRef(Name).starts_with("llvm.")) {
-    llvm::Intrinsic::ID Intrinsic = llvm::Intrinsic::lookupIntrinsicID(Name);
-    if (Intrinsic == llvm::Intrinsic::not_intrinsic) {
+  if (StringRef(Name).starts_with("llvm.")) {
+    Intrinsic::ID Intrinsic = Intrinsic::lookupIntrinsicID(Name);
+    if (Intrinsic == Intrinsic::not_intrinsic) {
       error(DiagnosticID::err_invalid_intrinsic, NameIndex, {Name});
     } else {
-      llvm::StringRef Triple = Options.TargetTriple;
-      auto CheckTarget = [&](llvm::StringRef Prefix, llvm::StringRef Arch) {
-        if (llvm::StringRef(Name).starts_with(Prefix) &&
-            !Triple.starts_with(Arch))
+      StringRef Triple = Options.TargetTriple;
+      auto CheckTarget = [&](StringRef Prefix, StringRef Arch) {
+        if (StringRef(Name).starts_with(Prefix) && !Triple.starts_with(Arch))
           error(DiagnosticID::err_invalid_intrinsic, NameIndex,
                 {Name + " is not available for target " + Triple.str()});
       };
@@ -439,10 +440,10 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     } while (!Cursor.atEnd() && Depth != 0);
   }
 
-  llvm::SmallVector<semir::TypeId, 0> ParamTypes;
-  llvm::SmallVector<std::string, 0> ParamNames;
-  llvm::SmallVector<TokenIndex, 0> ParamLocations;
-  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0> ParamAttrs;
+  SmallVector<semir::TypeId, 0> ParamTypes;
+  SmallVector<std::string, 0> ParamNames;
+  SmallVector<TokenIndex, 0> ParamLocations;
+  SmallVector<SmallVector<semir::AttributeId, 0>, 0> ParamAttrs;
   bool VarArg = false;
   NodeId ParameterListNode;
   for (NodeId Child : this->syntax().Tree.children(Node))
@@ -464,7 +465,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     for (NodeId Parameter : this->syntax().Tree.children(ParameterListNode)) {
       if (this->syntax().Tree.getNodeKind(Parameter) != NodeKind::Parameter)
         continue;
-      llvm::SmallVector<semir::AttributeId, 0> Attrs;
+      SmallVector<semir::AttributeId, 0> Attrs;
       NodeId TypeNode;
       for (NodeId Child : this->syntax().Tree.children(Parameter)) {
         NodeKind Kind = this->syntax().Tree.getNodeKind(Child);
@@ -533,7 +534,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
         Cursor.advance();
         break;
       }
-      llvm::SmallVector<semir::AttributeId, 0> Attrs;
+      SmallVector<semir::AttributeId, 0> Attrs;
       while (!Cursor.atEnd() && isAttributeKeyword(Cursor.spelling()) &&
              !isTypeKeyword(Cursor.spelling()))
         if (semir::AttributeId Attr = parseSingleAttribute(Cursor);
@@ -569,7 +570,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
   // Parameters, instruction results, and block labels share LLVM's single
   // local value namespace. Reject duplicates at the signature instead of
   // letting the later definition silently shadow the earlier one.
-  llvm::StringSet<> SeenParamNames;
+  StringSet<> SeenParamNames;
   for (size_t I = 0; I != ParamNames.size(); ++I) {
     if (ParamNames[I].empty() || SeenParamNames.insert(ParamNames[I]).second)
       continue;
@@ -588,7 +589,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     if (I < ParamLocations.size())
       validateTypePosition(ParamTypes[I], TypePosition::Parameter,
                            ParamLocations[I]);
-  if (llvm::StringRef(Name).starts_with("llvm."))
+  if (StringRef(Name).starts_with("llvm."))
     validateIntrinsicSignature(FunctionType, Name, NameIndex);
   semir::Function Function;
   Function.Name = Module.Names.add(Name);
@@ -687,7 +688,7 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     if (Cursor.at(TokenKind::AttrGroup) || Cursor.at(TokenKind::String) ||
         (Cursor.at(TokenKind::Identifier) &&
          isAttributeKeyword(Cursor.spelling()))) {
-      llvm::SmallVector<semir::AttributeId, 0> Parsed;
+      SmallVector<semir::AttributeId, 0> Parsed;
       parseAttributes(Cursor, Parsed, IsDefinition);
       Stored.Attributes.append(Parsed.begin(), Parsed.end());
       continue;
@@ -934,11 +935,10 @@ void Sema::Impl::parseFunctionHeader(NodeId Node, FunctionInfo &Info) {
     else
       Stored.IsTestIgnored = true;
   }
-  llvm::StringRef TargetTriple = Options.TargetTriple;
+  StringRef TargetTriple = Options.TargetTriple;
   for (semir::AttributeId Attribute : Stored.Attributes) {
-    llvm::StringRef Name =
-        Module.Names.get(Module.Attributes.get(Attribute).Name);
-    auto CheckTarget = [&](llvm::StringRef Prefix, llvm::StringRef Expected) {
+    StringRef Name = Module.Names.get(Module.Attributes.get(Attribute).Name);
+    auto CheckTarget = [&](StringRef Prefix, StringRef Expected) {
       if (Name.starts_with(Prefix) && !TargetTriple.starts_with(Expected))
         error(DiagnosticID::err_target_attribute, Node,
               {"attribute '" + Name.str() + "' is not valid for target '" +
@@ -961,10 +961,10 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
   NamedBlockLabels.clear();
   semir::FunctionId SavedFunction = CurrentFunction;
   CurrentFunction = Info.ID;
-  llvm::scope_exit RestoreFunction([&] { CurrentFunction = SavedFunction; });
+  scope_exit RestoreFunction([&] { CurrentFunction = SavedFunction; });
   size_t SavedConstScopes = LocalConstScopes.size();
   LocalConstScopes.push_back(ConstScope{});
-  llvm::scope_exit RestoreConstScopes(
+  scope_exit RestoreConstScopes(
       [&] { LocalConstScopes.resize(SavedConstScopes); });
   evaluateFunctionConstants(Info);
 
@@ -991,7 +991,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     NodeId Child;
     semir::BlockId Block;
   };
-  llvm::SmallVector<BlockEntry, 0> Blocks;
+  SmallVector<BlockEntry, 0> Blocks;
   NamedBlockLabels.reserve(Tree.getChildCount(Item));
   for (NodeId Child : Tree.children(Item)) {
     if (Tree.getNodeKind(Child) != NodeKind::BasicBlock)
@@ -1001,7 +1001,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     // Reserve above keeps these owning views stable. NamedBlocks is cleared
     // above, so it also detects duplicate labels.
     NamedBlockLabels.push_back(std::move(Label));
-    llvm::StringRef StoredLabel = NamedBlockLabels.back();
+    StringRef StoredLabel = NamedBlockLabels.back();
     if (!StoredLabel.empty() && NamedValues.count(StoredLabel))
       error(DiagnosticID::err_duplicate_definition, LabelIndex,
             {StoredLabel.str()});
@@ -1025,11 +1025,11 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
     return;
   }
 
-  llvm::SmallVector<NodeId, 32> BlockInstructions;
+  SmallVector<NodeId, 32> BlockInstructions;
   for (const BlockEntry &Entry : Blocks) {
     NodeId Child = Entry.Child;
     semir::BlockId Block = Entry.Block;
-    llvm::SmallVector<semir::BlockId, 2> CheckBlocks{Block};
+    SmallVector<semir::BlockId, 2> CheckBlocks{Block};
     bool SawTerminator = false;
     collectChildNodes(Tree, Child, BlockInstructions);
     for (NodeId Instruction : BlockInstructions) {
@@ -1042,7 +1042,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
       TokenIndex InstructionStart = Tree.getTokenIndex(Instruction);
       TokenKind StartKind = Tokens.getToken(InstructionStart).Kind;
       if (StartKind == TokenKind::Identifier) {
-        llvm::StringRef InstructionWord = Tokens.getSpelling(InstructionStart);
+        StringRef InstructionWord = Tokens.getSpelling(InstructionStart);
         if (InstructionWord == "const" || InstructionWord == "static_assert")
           continue;
       }
@@ -1054,7 +1054,7 @@ void Sema::Impl::parseFunctionBody(FunctionInfo &Info) {
                                Tree.getEndTokenIndex(Instruction));
         std::string MacroName = stripSigil(Invocation.spelling());
         Invocation.advance(2);
-        llvm::SmallVector<meta::Value, 4> Arguments;
+        SmallVector<meta::Value, 4> Arguments;
         if (!parseProcMacroArguments(MacroName, Invocation, InstructionStart,
                                      Arguments))
           continue;

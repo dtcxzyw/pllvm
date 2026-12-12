@@ -19,9 +19,11 @@
 #include <optional>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
-static std::string decodeCStringLiteral(llvm::StringRef Text) {
+static std::string decodeCStringLiteral(StringRef Text) {
   if (Text.size() >= 2 && ((Text.front() == '"' && Text.back() == '"') ||
                            (Text.front() == '\'' && Text.back() == '\'')))
     Text = Text.slice(1, Text.size() - 1);
@@ -55,9 +57,8 @@ static std::string decodeCStringLiteral(llvm::StringRef Text) {
     case 'x': {
       unsigned Value = 0;
       size_t Digits = 0;
-      while (I + 1 < Text.size() && Digits != 2 &&
-             llvm::isHexDigit(Text[I + 1])) {
-        int Digit = llvm::hexDigitValue(Text[++I]);
+      while (I + 1 < Text.size() && Digits != 2 && isHexDigit(Text[I + 1])) {
+        int Digit = hexDigitValue(Text[++I]);
         Value = Value * 16 + static_cast<unsigned>(Digit);
         ++Digits;
       }
@@ -76,8 +77,8 @@ namespace {
 
 class MacroExpressionParser {
 public:
-  MacroExpressionParser(llvm::ArrayRef<std::string> Spellings,
-                        const llvm::StringMap<int64_t> &Integers)
+  MacroExpressionParser(ArrayRef<std::string> Spellings,
+                        const StringMap<int64_t> &Integers)
       : Spellings(Spellings), Integers(Integers) {}
 
   /// Returns the value when the whole expression is well formed and every
@@ -102,15 +103,14 @@ private:
       ++Position;
       return Value;
     }
-    if (llvm::StringRef(Text).starts_with("'") &&
-        llvm::StringRef(Text).ends_with("'")) {
+    if (StringRef(Text).starts_with("'") && StringRef(Text).ends_with("'")) {
       ++Position;
       std::string Decoded = decodeCStringLiteral(Text);
       if (Decoded.empty())
         return std::nullopt;
       return static_cast<int64_t>(static_cast<unsigned char>(Decoded.front()));
     }
-    bool IdentifierStart = llvm::isAlpha(Text[0]) || Text[0] == '_';
+    bool IdentifierStart = isAlpha(Text[0]) || Text[0] == '_';
     if (IdentifierStart) {
       auto It = Integers.find(Text);
       if (It == Integers.end())
@@ -118,7 +118,7 @@ private:
       ++Position;
       return It->second;
     }
-    llvm::StringRef Number = Text;
+    StringRef Number = Text;
     while (!Number.empty() && (Number.back() == 'u' || Number.back() == 'U' ||
                                Number.back() == 'l' || Number.back() == 'L'))
       Number = Number.drop_back();
@@ -183,7 +183,7 @@ private:
         return std::nullopt;
       int64_t Result = 0;
       if (Op == "*") {
-        if (llvm::MulOverflow(*Lhs, *Rhs, Result))
+        if (MulOverflow(*Lhs, *Rhs, Result))
           return std::nullopt;
         *Lhs = Result;
       } else if (Op == "/") {
@@ -197,11 +197,11 @@ private:
           return std::nullopt;
         *Lhs %= *Rhs;
       } else if (Op == "+") {
-        if (llvm::AddOverflow(*Lhs, *Rhs, Result))
+        if (AddOverflow(*Lhs, *Rhs, Result))
           return std::nullopt;
         *Lhs = Result;
       } else if (Op == "-") {
-        if (llvm::SubOverflow(*Lhs, *Rhs, Result))
+        if (SubOverflow(*Lhs, *Rhs, Result))
           return std::nullopt;
         *Lhs = Result;
       } else if (Op == "<<") {
@@ -222,15 +222,15 @@ private:
     return Lhs;
   }
 
-  llvm::ArrayRef<std::string> Spellings;
-  const llvm::StringMap<int64_t> &Integers;
+  ArrayRef<std::string> Spellings;
+  const StringMap<int64_t> &Integers;
   size_t Position = 0;
 };
 
 } // namespace
 
 void CImporter::Impl::importCRecord(clang::RecordDecl *Decl,
-                                    llvm::StringRef NameSpace) {
+                                    StringRef NameSpace) {
   if (Decl->getName().empty())
     return;
   CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
@@ -241,19 +241,18 @@ void CImporter::Impl::importCRecord(clang::RecordDecl *Decl,
     Module.Types.setStructOpaque(Type, true);
 }
 
-void CImporter::Impl::importCEnum(clang::EnumDecl *Decl,
-                                  llvm::StringRef NameSpace) {
+void CImporter::Impl::importCEnum(clang::EnumDecl *Decl, StringRef NameSpace) {
   CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
   semir::TypeId Type = getEnumType(Decl);
   unsigned Bits = Module.Types.get(Type).Kind == semir::TypeKind::Integer
                       ? Module.Types.get(Type).Data0
                       : 32;
-  llvm::SmallString<64> Qualified;
+  SmallString<64> Qualified;
   for (clang::EnumConstantDecl *Constant : Decl->enumerators()) {
-    llvm::StringRef Name = Constant->getName();
+    StringRef Name = Constant->getName();
     if (Name.empty())
       continue;
-    llvm::APInt Value = Constant->getInitVal();
+    APInt Value = Constant->getInitVal();
     semir::ConstantId Id =
         Module.Constants.addInteger(Type, Value.sextOrTrunc(Bits));
     setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/true);
@@ -262,8 +261,8 @@ void CImporter::Impl::importCEnum(clang::EnumDecl *Decl,
 }
 
 void CImporter::Impl::importCTypedef(clang::TypedefNameDecl *Decl,
-                                     llvm::StringRef NameSpace) {
-  llvm::StringRef Name = Decl->getName();
+                                     StringRef NameSpace) {
+  StringRef Name = Decl->getName();
   if (Name.empty())
     return;
   CRecordNamespace.assign(NameSpace.begin(), NameSpace.end());
@@ -273,22 +272,21 @@ void CImporter::Impl::importCTypedef(clang::TypedefNameDecl *Decl,
   // leave it out so uses of the name are reported as undeclared.
   if (UnsupportedCType)
     return;
-  llvm::SmallString<64> Qualified;
+  SmallString<64> Qualified;
   setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/true);
   Hooks.addNamedType(Qualified, Type);
 }
 
-void CImporter::Impl::importCVar(clang::VarDecl *Decl,
-                                 llvm::StringRef NameSpace) {
+void CImporter::Impl::importCVar(clang::VarDecl *Decl, StringRef NameSpace) {
   if (!Decl->hasGlobalStorage())
     return;
   if (Decl->getFormalLinkage() == clang::Linkage::Internal ||
       Decl->getFormalLinkage() == clang::Linkage::None)
     return;
-  llvm::StringRef Name = Decl->getName();
+  StringRef Name = Decl->getName();
   if (Name.empty())
     return;
-  llvm::SmallString<64> Qualified;
+  SmallString<64> Qualified;
   setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/false);
   if (Hooks.hasGlobal(Qualified))
     return;
@@ -326,9 +324,9 @@ void CImporter::Impl::importCVar(clang::VarDecl *Decl,
   Hooks.addGlobal(Qualified, Id);
 }
 
-void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
-                                   llvm::StringRef NameSpace) {
-  llvm::SmallString<64> Qualified;
+void CImporter::Impl::importCMacro(clang::MacroInfo *Info, StringRef Name,
+                                   StringRef NameSpace) {
+  SmallString<64> Qualified;
   setQualifiedName(Qualified, NameSpace, Name, /*AlwaysSeparate=*/false);
   if (Info->isFunctionLike()) {
     SkippedMacros.insert(Qualified);
@@ -336,7 +334,7 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
   }
   if (Hooks.hasConstant(Qualified))
     return;
-  llvm::SmallVector<std::string, 8> Spellings;
+  SmallVector<std::string, 8> Spellings;
   Spellings.reserve(Info->getNumTokens());
   clang::SourceManager &SourceManager = Parsed->Unit->getSourceManager();
   const clang::LangOptions &LangOpts = Parsed->Unit->getLangOpts();
@@ -351,8 +349,7 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
     return;
   }
 
-  if (Spellings.size() == 1 &&
-      llvm::StringRef(Spellings[0]).starts_with("\"")) {
+  if (Spellings.size() == 1 && StringRef(Spellings[0]).starts_with("\"")) {
     std::string Bytes = decodeCStringLiteral(Spellings[0]);
     Bytes.push_back('\0');
     semir::TypeId Byte = Module.Types.addInteger(8);
@@ -374,17 +371,17 @@ void CImporter::Impl::importCMacro(clang::MacroInfo *Info, llvm::StringRef Name,
   semir::TypeId Type = Module.Types.addInteger(
       *Value >= -2147483648LL && *Value <= 2147483647LL ? 32 : 64);
   semir::ConstantId Id = Module.Constants.addInteger(
-      Type, llvm::APInt(Module.Types.get(Type).Data0,
-                        static_cast<uint64_t>(*Value), true));
+      Type,
+      APInt(Module.Types.get(Type).Data0, static_cast<uint64_t>(*Value), true));
   Hooks.addConstant(Qualified, Type, Id);
 }
 
 void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
-                                      llvm::StringRef NameSpace) {
+                                      StringRef NameSpace) {
   if (Decl->getFormalLinkage() == clang::Linkage::Internal ||
       Decl->getFormalLinkage() == clang::Linkage::None)
     return;
-  llvm::StringRef FunctionName = Decl->getName();
+  StringRef FunctionName = Decl->getName();
   if (FunctionName.empty())
     return;
   // Compiler intrinsics have no linkable symbol: clang lowers calls in its own
@@ -397,7 +394,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
       (Decl->getBuiltinID() != 0 ||
        Parsed->Unit->getSourceManager().isInSystemHeader(Decl->getLocation())))
     return;
-  llvm::SmallString<64> QualifiedName;
+  SmallString<64> QualifiedName;
   setQualifiedName(QualifiedName, NameSpace, FunctionName,
                    /*AlwaysSeparate=*/false);
   if (Hooks.hasFunction(QualifiedName))
@@ -422,7 +419,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   UnsupportedCType = false;
   semir::TypeId LogicalReturn = convertCType(Decl->getReturnType());
   bool Unsupported = UnsupportedCType;
-  llvm::SmallVector<semir::TypeId, 8> LogicalParams;
+  SmallVector<semir::TypeId, 8> LogicalParams;
   LogicalParams.reserve(Decl->getNumParams());
   for (clang::ParmVarDecl *Param : Decl->parameters()) {
     UnsupportedCType = false;
@@ -477,7 +474,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
     }
     bool Identical = First.ReturnType == LogicalReturn &&
                      First.Params.size() == LogicalParams.size() &&
-                     llvm::equal(First.Params, LogicalParams);
+                     equal(First.Params, LogicalParams);
     if (Identical) {
       // The C symbol is one declaration; expose it under this namespace too.
       RegisterNames(First.Exposed);
@@ -490,7 +487,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   }
 
   CAbiInfo ReturnAbi;
-  llvm::SmallVector<CAbiInfo, 4> ParameterAbi;
+  SmallVector<CAbiInfo, 4> ParameterAbi;
   bool Supported = classifyFunctionAbi(Decl, LogicalReturn, LogicalParams,
                                        ReturnAbi, ParameterAbi);
   if (!Supported) {
@@ -570,7 +567,7 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
     return;
   }
 
-  llvm::SmallVector<semir::TypeId, 8> AbiParams;
+  SmallVector<semir::TypeId, 8> AbiParams;
   AbiParams.reserve(ParameterAbi.size() + 1);
   if (ReturnAbi.SRet)
     AbiParams.push_back(Module.Types.addPointer(0));
@@ -622,21 +619,21 @@ void CImporter::Impl::importCFunction(clang::FunctionDecl *Decl,
   ImportedCFunctions[FunctionName] = std::move(Entry);
 }
 
-void CImporter::Impl::importCDeclarations(llvm::StringRef NameSpace) {
+void CImporter::Impl::importCDeclarations(StringRef NameSpace) {
   clang::TranslationUnitDecl *TranslationUnit =
       Parsed->Unit->getASTContext().getTranslationUnitDecl();
   for (clang::Decl *Decl : TranslationUnit->decls()) {
-    if (auto *Record = llvm::dyn_cast<clang::RecordDecl>(Decl))
+    if (auto *Record = dyn_cast<clang::RecordDecl>(Decl))
       importCRecord(Record, NameSpace);
-    else if (auto *Enum = llvm::dyn_cast<clang::EnumDecl>(Decl))
+    else if (auto *Enum = dyn_cast<clang::EnumDecl>(Decl))
       importCEnum(Enum, NameSpace);
-    else if (auto *Typedef = llvm::dyn_cast<clang::TypedefNameDecl>(Decl))
+    else if (auto *Typedef = dyn_cast<clang::TypedefNameDecl>(Decl))
       importCTypedef(Typedef, NameSpace);
   }
   for (clang::Decl *Decl : TranslationUnit->decls()) {
-    if (auto *Var = llvm::dyn_cast<clang::VarDecl>(Decl))
+    if (auto *Var = dyn_cast<clang::VarDecl>(Decl))
       importCVar(Var, NameSpace);
-    else if (auto *Function = llvm::dyn_cast<clang::FunctionDecl>(Decl))
+    else if (auto *Function = dyn_cast<clang::FunctionDecl>(Decl))
       importCFunction(Function, NameSpace);
   }
 
@@ -644,7 +641,7 @@ void CImporter::Impl::importCDeclarations(llvm::StringRef NameSpace) {
   if (clang::PreprocessingRecord *Record =
           Preprocessor.getPreprocessingRecord()) {
     for (clang::PreprocessedEntity *Entity : *Record) {
-      auto *Macro = llvm::dyn_cast<clang::MacroDefinitionRecord>(Entity);
+      auto *Macro = dyn_cast<clang::MacroDefinitionRecord>(Entity);
       if (!Macro)
         continue;
       const clang::IdentifierInfo *Name = Macro->getName();

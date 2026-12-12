@@ -15,11 +15,12 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::driver {
 
-ModuleCache::ModuleCache(const pllvm::Options &Options,
-                         llvm::StringRef TargetTriple,
-                         llvm::StringRef DataLayout)
+ModuleCache::ModuleCache(const pllvm::Options &Options, StringRef TargetTriple,
+                         StringRef DataLayout)
     : Options(Options), TargetTriple(TargetTriple), DataLayout(DataLayout) {}
 
 const std::string &ModuleCache::configuration() const {
@@ -34,10 +35,9 @@ const std::string &ModuleCache::configuration() const {
   if (Options.PgoGenerate)
     Configuration += ";pgo=generate";
   if (!Options.PgoUse.empty())
-    Configuration += ";pgo-use=" + llvm::utohexstr(sourceHash(Options.PgoUse));
+    Configuration += ";pgo-use=" + utohexstr(sourceHash(Options.PgoUse));
   if (!Options.PgoSample.empty())
-    Configuration +=
-        ";pgo-sample=" + llvm::utohexstr(sourceHash(Options.PgoSample));
+    Configuration += ";pgo-sample=" + utohexstr(sourceHash(Options.PgoSample));
   if (Options.PgoContextSensitive)
     Configuration += ";pgo-cs";
   Configuration += ";target-cpu=" + Options.TargetCPU;
@@ -74,79 +74,75 @@ const std::string &ModuleCache::configuration() const {
   for (const std::string &Sanitizer : Options.Sanitizers)
     Configuration += ";sanitize=" + Sanitizer;
   if (!Options.PathRemaps.empty()) {
-    uint64_t RemapHash = llvm::hash_combine_range(Options.PathRemaps);
-    Configuration += ";path-remaps=" + llvm::utohexstr(RemapHash);
+    uint64_t RemapHash = hash_combine_range(Options.PathRemaps);
+    Configuration += ";path-remaps=" + utohexstr(RemapHash);
   }
   if (!Options.DebugCompilationDir.empty())
-    Configuration +=
-        ";debug-compilation-dir=" +
-        llvm::utohexstr(llvm::hash_value(Options.DebugCompilationDir));
+    Configuration += ";debug-compilation-dir=" +
+                     utohexstr(hash_value(Options.DebugCompilationDir));
   CacheConfigurationReady = true;
   return Configuration;
 }
 
-std::string ModuleCache::keyDigest(llvm::StringRef ModulePath) const {
+std::string ModuleCache::keyDigest(StringRef ModulePath) const {
   if (CacheKeyDigestReady && CacheKeyModulePath == ModulePath)
     return CacheKeyDigest;
-  uint64_t ConfigurationHash = llvm::hash_value(
+  uint64_t ConfigurationHash = hash_value(
       (configuration() + "|" + ModulePath.str() + "|" + TargetTriple + "|" +
        DataLayout + "|" + std::string(pllvm::version())));
-  CacheKeyDigest = llvm::utohexstr(ConfigurationHash);
+  CacheKeyDigest = utohexstr(ConfigurationHash);
   CacheKeyModulePath = ModulePath.str();
   CacheKeyDigestReady = true;
   return CacheKeyDigest;
 }
 
-llvm::SmallString<256> ModuleCache::path(llvm::StringRef Canonical,
-                                         llvm::StringRef ModulePath,
-                                         llvm::StringRef Suffix,
-                                         uint64_t SourceHash) const {
-  llvm::SmallString<256> Result(Options.CacheDir);
+SmallString<256> ModuleCache::path(StringRef Canonical, StringRef ModulePath,
+                                   StringRef Suffix,
+                                   uint64_t SourceHash) const {
+  SmallString<256> Result(Options.CacheDir);
   if (Result.empty())
     return Result;
-  llvm::SmallString<256> Encoded(Canonical);
+  SmallString<256> Encoded(Canonical);
   for (char &C : Encoded) {
     if (C == '/' || C == '\\')
       C = '_';
   }
-  llvm::sys::path::append(Result, Encoded);
-  Result += "." + llvm::Twine(SourceHash).str();
+  sys::path::append(Result, Encoded);
+  Result += "." + Twine(SourceHash).str();
   Result += ".";
   Result += keyDigest(ModulePath);
   Result += Suffix;
   return Result;
 }
 
-uint64_t ModuleCache::sourceHash(llvm::StringRef Path) {
-  auto BufferOrErr = llvm::MemoryBuffer::getFile(Path);
+uint64_t ModuleCache::sourceHash(StringRef Path) {
+  auto BufferOrErr = MemoryBuffer::getFile(Path);
   if (!BufferOrErr)
     return 0;
-  return llvm::hash_value((*BufferOrErr)->getBuffer());
+  return hash_value((*BufferOrErr)->getBuffer());
 }
 
 std::optional<ModuleCache::CachedInterface>
-ModuleCache::loadInterface(llvm::StringRef Canonical,
-                           llvm::StringRef ModulePath, uint64_t CacheHash,
-                           bool InterfaceOnly) const {
+ModuleCache::loadInterface(StringRef Canonical, StringRef ModulePath,
+                           uint64_t CacheHash, bool InterfaceOnly) const {
   if (!enabled())
     return std::nullopt;
-  llvm::SmallString<256> InterfacePath =
+  SmallString<256> InterfacePath =
       path(Canonical, ModulePath, ".plli", CacheHash);
-  llvm::SmallString<256> ObjectPath =
-      path(Canonical, ModulePath, ".o", CacheHash);
-  if (!llvm::sys::fs::exists(InterfacePath) ||
-      (!InterfaceOnly && !llvm::sys::fs::exists(ObjectPath)))
+  SmallString<256> ObjectPath = path(Canonical, ModulePath, ".o", CacheHash);
+  if (!sys::fs::exists(InterfacePath) ||
+      (!InterfaceOnly && !sys::fs::exists(ObjectPath)))
     return std::nullopt;
-  auto BufferOrErr = llvm::MemoryBuffer::getFile(InterfacePath);
+  auto BufferOrErr = MemoryBuffer::getFile(InterfacePath);
   if (!BufferOrErr)
     return std::nullopt;
-  llvm::StringRef Text = (*BufferOrErr)->getBuffer();
+  StringRef Text = (*BufferOrErr)->getBuffer();
   if (!semir::interfaceIsCompatible(Text, ModulePath, TargetTriple, DataLayout,
                                     configuration()))
     return std::nullopt;
   auto InterfaceOrErr = semir::readInterface(Text);
   if (!InterfaceOrErr) {
-    llvm::consumeError(InterfaceOrErr.takeError());
+    consumeError(InterfaceOrErr.takeError());
     return std::nullopt;
   }
   CachedInterface Cached;
@@ -157,17 +153,15 @@ ModuleCache::loadInterface(llvm::StringRef Canonical,
 }
 
 void ModuleCache::writeInterface(const semir::Module &Module,
-                                 llvm::StringRef ModulePath,
-                                 llvm::StringRef Canonical,
+                                 StringRef ModulePath, StringRef Canonical,
                                  uint64_t CacheHash) const {
   if (!enabled())
     return;
-  llvm::sys::fs::create_directories(Options.CacheDir);
-  llvm::SmallString<256> InterfacePath =
+  sys::fs::create_directories(Options.CacheDir);
+  SmallString<256> InterfacePath =
       path(Canonical, ModulePath, ".plli", CacheHash);
   std::error_code Ec;
-  llvm::raw_fd_ostream InterfaceStream(InterfacePath, Ec,
-                                       llvm::sys::fs::OF_None);
+  raw_fd_ostream InterfaceStream(InterfacePath, Ec, sys::fs::OF_None);
   if (!Ec)
     semir::writeInterface(Module, ModulePath, TargetTriple, DataLayout,
                           configuration(), InterfaceStream);

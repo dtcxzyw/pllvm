@@ -8,6 +8,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -19,7 +21,7 @@ struct SemaResult {
   ParsedFile Parsed;
   std::optional<semir::Module> Module;
 
-  explicit SemaResult(llvm::StringRef Text, SemaOptions Options = SemaOptions())
+  explicit SemaResult(StringRef Text, SemaOptions Options = SemaOptions())
       : Diagnostics(Source), File(Source.addBuffer("test.pll", Text)),
         Parsed(Parser::parse(Source, File, Diagnostics)) {
     Sema Sema(Source, Parsed, Diagnostics, std::move(Options));
@@ -27,7 +29,7 @@ struct SemaResult {
     if (Result)
       Module = std::move(*Result);
     else
-      llvm::consumeError(Result.takeError());
+      consumeError(Result.takeError());
   }
 };
 
@@ -44,7 +46,7 @@ entry:
 %Pair = type { i32, i64 }
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   const semir::Module &Module = *Result.Module;
   ASSERT_EQ(Module.Functions.size(), 1u);
@@ -84,7 +86,7 @@ entry:
 declare void @use(i32)
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   const semir::Module &Module = *Result.Module;
   ASSERT_EQ(Module.Functions.size(), 2u);
@@ -121,7 +123,7 @@ entry:
 }
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   const semir::Module &Module = *Result.Module;
   ASSERT_EQ(Module.Functions.size(), 2u);
@@ -149,7 +151,7 @@ TEST(Sema, ConstantAggregatesAndNamedTypes) {
 @b = global %S { i32 3, i8 4 }
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   EXPECT_EQ(Result.Module->Globals.size(), 2u);
 }
@@ -174,12 +176,12 @@ entry:
                       return Options;
                     }());
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   ASSERT_EQ(Result.Module->Functions.size(), 3u);
   unsigned Instantiations = 0;
   for (const semir::Function &Function : Result.Module->Functions) {
-    llvm::StringRef Name = Result.Module->Names.get(Function.Name);
+    StringRef Name = Result.Module->Names.get(Function.Name);
     if (Name.starts_with("_pllvm_v3_")) {
       EXPECT_EQ(Function.Link, semir::Linkage::LinkOnceODR);
       EXPECT_EQ(Function.Blocks.size(), 1u);
@@ -197,7 +199,7 @@ static_assert $N >= 4096, "too small"
 @buffer = global [ $N x i8 ] zeroinitializer
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   EXPECT_EQ(Result.Module->Globals.size(), 1u);
 }
@@ -225,7 +227,7 @@ entry:
 }
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   ASSERT_EQ(Result.Module->Functions.size(), 2u);
   EXPECT_EQ(Result.Module->Names.get(Result.Module->Functions[0].Name), "main");
@@ -244,7 +246,7 @@ const $SIZE = i64 @size()
 @buffer = global [ $SIZE x i8 ] zeroinitializer
 )");
   if (!Result.Module)
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_TRUE(Result.Module.has_value());
   const semir::Module &Module = *Result.Module;
   ASSERT_EQ(Module.Globals.size(), 1u);

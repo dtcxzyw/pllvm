@@ -11,6 +11,8 @@
 
 #include <algorithm>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 bool ParserImpl::atItemStart(TokenIndex Index) const {
@@ -61,7 +63,7 @@ bool ParserImpl::continuesInstruction(TokenIndex Start, TokenIndex Index) {
     // Remaining instruction words can only be a continuation of the previous
     // line: clause keywords, fast-math and instruction flags, and atomics
     // details.  A different word starts a new instruction.
-    if (llvm::StringSwitch<bool>(Tokens.getSpelling(Index))
+    if (StringSwitch<bool>(Tokens.getSpelling(Index))
             .Cases({"to",        "unwind",    "cleanup",    "catch",
                     "filter",    "within",    "from",       "label",
                     "caller",    "none",      "inrange",    "vscale",
@@ -94,16 +96,16 @@ bool ParserImpl::continuesInstruction(TokenIndex Start, TokenIndex Index) {
     if (Scan.atKeyword("tail") || Scan.atKeyword("musttail") ||
         Scan.atKeyword("notail"))
       Scan.advance();
-    llvm::StringRef Opcode = Scan.spelling();
+    StringRef Opcode = Scan.spelling();
     if (Scan.at(TokenKind::Identifier)) {
       Scan.advance();
       while (!Scan.isAtEnd() && Scan.getIndex() < Index) {
-        llvm::StringRef Word = Scan.spelling();
+        StringRef Word = Scan.spelling();
         bool Modifier = (Opcode == "atomicrmw" &&
                          (Word == "volatile" || Word == "elementwise")) ||
                         (Opcode == "icmp" && Word == "samesign") ||
                         (Opcode == "fcmp" &&
-                         llvm::StringSwitch<bool>(Word)
+                         StringSwitch<bool>(Word)
                              .Cases({"fast", "nnan", "ninf", "nsz", "arcp",
                                      "contract", "afn", "reassoc"},
                                     true)
@@ -214,7 +216,7 @@ TokenIndex ParserImpl::findEndOfLine(TokenIndex Start, bool TrackAngles) {
   return Last;
 }
 
-void ParserImpl::diagnoseExpected(llvm::StringRef Expected) {
+void ParserImpl::diagnoseExpected(StringRef Expected) {
   Diagnostics.report(DiagnosticID::err_expected_token,
                      Tokens.getLocation(Cursor.getIndex()),
                      {Expected.str(), Cursor.spelling().str()});
@@ -268,8 +270,8 @@ bool ParserImpl::isTypeKeywordToken(TokenIndex Index) const {
   case TokenKind::Less:
     return true;
   case TokenKind::Identifier: {
-    llvm::StringRef Spelling = Tokens.getSpelling(Index);
-    if (llvm::StringSwitch<bool>(Spelling)
+    StringRef Spelling = Tokens.getSpelling(Index);
+    if (StringSwitch<bool>(Spelling)
             .Cases({"void", "ptr", "label", "token", "metadata", "str", "list",
                     "target", "x86_amx", "half", "bfloat", "float", "double",
                     "x86_fp80", "fp128", "ppc_fp128"},
@@ -315,10 +317,9 @@ void ParserImpl::parseAttributeGroup() {
 void ParserImpl::parseMetadataItem() {
   TokenIndex Start = Cursor.getIndex();
   TokenIndex End = findEndOfLine(Start);
-  llvm::StringRef Name = Tokens.getSpelling(Start);
-  bool Numeric = Name.size() > 1 && llvm::all_of(Name.drop_front(), [](char C) {
-                   return llvm::isDigit(C);
-                 });
+  StringRef Name = Tokens.getSpelling(Start);
+  bool Numeric = Name.size() > 1 &&
+                 all_of(Name.drop_front(), [](char C) { return isDigit(C); });
   Cursor.advancePast(End);
   addItem(Numeric ? NodeKind::MetadataDefinition : NodeKind::NamedMetadata,
           Start, End);
@@ -330,7 +331,7 @@ void ParserImpl::parseGlobalItem() {
   NodeKind Kind = NodeKind::Global;
   TokenIndex TypeStart;
   for (uint32_t I = Start.getRawEncoding(); I < End.getRawEncoding(); ++I) {
-    llvm::StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
+    StringRef Spelling = Tokens.getSpelling(TokenIndex(I));
     if (Spelling == "alias") {
       Kind = NodeKind::Alias;
       TypeStart = TokenIndex(I + 1);
@@ -395,7 +396,7 @@ bool ParserImpl::isTerminator(TokenIndex Start, TokenIndex End) const {
     First = TokenIndex(First.getRawEncoding() + 2);
   if (First.getRawEncoding() > End.getRawEncoding())
     return false;
-  return llvm::StringSwitch<bool>(Tokens.getSpelling(First))
+  return StringSwitch<bool>(Tokens.getSpelling(First))
       .Cases({"ret", "br", "switch"}, true)
       .Cases({"indirectbr", "invoke", "callbr"}, true)
       .Cases({"resume", "unreachable", "cleanupret"}, true)
@@ -581,7 +582,7 @@ ParsedFile Parser::parse(SourceManager &SourceManager, FileID File,
 ParsedFile Parser::parseTokens(SourceManager &SourceManager,
                                TokenizedBuffer Tokens,
                                DiagnosticEngine &Diagnostics,
-                               llvm::ArrayRef<MacroInsertion> Insertions) {
+                               ArrayRef<MacroInsertion> Insertions) {
   detail::ParserImpl Parser(SourceManager, std::move(Tokens), Diagnostics,
                             Insertions);
   return Parser.parse();

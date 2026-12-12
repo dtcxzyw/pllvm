@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::preinstantiateTemplates() {
@@ -13,7 +15,7 @@ void Sema::Impl::preinstantiateTemplates() {
     ParsedFile *SavedFile = ActiveFile;
     if (Info.File)
       ActiveFile = Info.File;
-    llvm::scope_exit RestoreFile([&] { ActiveFile = SavedFile; });
+    scope_exit RestoreFile([&] { ActiveFile = SavedFile; });
     uint32_t Begin = Info.BodyOpen.getRawEncoding() + 1;
     uint32_t End = Info.BodyEnd.getRawEncoding();
     for (uint32_t I = Begin; I < End; ++I) {
@@ -61,7 +63,7 @@ void Sema::Impl::parseTemplateDefinition(NodeId Node) {
     Definition.FastMathFlags |= FileFastMathFlags;
   }
   Definition.Name = stripSigil(Cursor.spelling());
-  if (llvm::StringRef(Definition.Name).starts_with("_pllvm_"))
+  if (StringRef(Definition.Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, NameIndex, {Definition.Name});
   Definition.ReturnBegin = ReturnBegin;
   Definition.ReturnEnd = TokenIndex(NameIndex.getRawEncoding() - 1);
@@ -91,7 +93,7 @@ void Sema::Impl::parseTemplateDefinition(NodeId Node) {
   }
 
   // Split the template parameter list on top-level commas.
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 0> Spans;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 0> Spans;
   if (Cursor.getIndex().getRawEncoding() != 0 &&
       Definition.ParamsBegin.getRawEncoding() <=
           Definition.ParamsEnd.getRawEncoding()) {
@@ -115,7 +117,7 @@ void Sema::Impl::parseTemplateDefinition(NodeId Node) {
     if (SpanBegin.getRawEncoding() <= Definition.ParamsEnd.getRawEncoding())
       Spans.push_back({SpanBegin, Definition.ParamsEnd});
   }
-  llvm::StringSet<> ParameterNames;
+  StringSet<> ParameterNames;
   for (auto Span : Spans) {
     TokenCursor ParamCursor(this->syntax().Tokens, Span.first, Span.second);
     if (ParamCursor.atEnd())
@@ -301,11 +303,10 @@ std::string Sema::Impl::typeMangling(semir::TypeId Type) const {
            typeMangling(semir::TypeId(Record.Data0));
   case semir::TypeKind::Struct: {
     if (semir::NameId(Record.Data2).isValid()) {
-      llvm::StringRef Name = Module.Names.get(semir::NameId(Record.Data2));
+      StringRef Name = Module.Names.get(semir::NameId(Record.Data2));
       semir::NameId ModuleId = Module.Types.getStructModule(Type);
-      llvm::StringRef ModuleName = ModuleId.isValid()
-                                       ? Module.Names.get(ModuleId)
-                                       : llvm::StringRef(Options.ModulePath);
+      StringRef ModuleName = ModuleId.isValid() ? Module.Names.get(ModuleId)
+                                                : StringRef(Options.ModulePath);
       std::string Result = "s" + std::to_string(ModuleName.size()) + "_" +
                            ModuleName.str() + "_" +
                            std::to_string(Name.size()) + "_" + Name.str();
@@ -351,7 +352,7 @@ std::string Sema::Impl::typeMangling(semir::TypeId Type) const {
   case semir::TypeKind::Metadata:
     return "m";
   case semir::TypeKind::TargetExt: {
-    llvm::StringRef Name = Module.Names.get(semir::NameId(Record.Data0));
+    StringRef Name = Module.Names.get(semir::NameId(Record.Data0));
     std::string Result = "e" + std::to_string(Name.size()) + "_" + Name.str();
     Result += "_" + std::to_string(Record.Data2);
     for (semir::TypeId Parameter :
@@ -359,7 +360,7 @@ std::string Sema::Impl::typeMangling(semir::TypeId Type) const {
       Result += "_";
       Result += typeMangling(Parameter);
     }
-    llvm::ArrayRef<uint32_t> Integers = Module.Types.getTargetExtIntegers(Type);
+    ArrayRef<uint32_t> Integers = Module.Types.getTargetExtIntegers(Type);
     Result += "_" + std::to_string(Integers.size());
     for (uint32_t Value : Integers)
       Result += "_" + std::to_string(Value);
@@ -371,8 +372,8 @@ std::string Sema::Impl::typeMangling(semir::TypeId Type) const {
 
 std::string
 Sema::Impl::templateMangling(const TemplateDef &Definition,
-                             llvm::ArrayRef<semir::TypeId> TypeArgs,
-                             llvm::ArrayRef<semir::ConstantId> ValueArgs) {
+                             ArrayRef<semir::TypeId> TypeArgs,
+                             ArrayRef<semir::ConstantId> ValueArgs) {
   std::string ModuleName = Definition.DefiningModule;
   if (ModuleName.empty())
     ModuleName = "module";
@@ -396,11 +397,11 @@ Sema::Impl::templateMangling(const TemplateDef &Definition,
       const semir::Constant &Constant =
           Module.Constants.get(ValueArgs[ValueIndex]);
       if (Constant.Kind == semir::ConstantKind::Integer) {
-        llvm::APInt Value = Module.Constants.getInteger(ValueArgs[ValueIndex]);
+        APInt Value = Module.Constants.getInteger(ValueArgs[ValueIndex]);
         bool Negative = Value.isNegative();
         if (Negative)
           Value = -Value;
-        llvm::SmallString<32> Text;
+        SmallString<32> Text;
         Value.toString(Text, 10, false);
         Result += "C";
         Result += std::to_string(Module.Types.get(Constant.Type).Data0);
@@ -410,10 +411,9 @@ Sema::Impl::templateMangling(const TemplateDef &Definition,
         Result += Text.str().str();
         Result += "_";
       } else if (Constant.Kind == semir::ConstantKind::Float) {
-        const llvm::APFloat &Value =
-            Module.Constants.getFloat(ValueArgs[ValueIndex]);
+        const APFloat &Value = Module.Constants.getFloat(ValueArgs[ValueIndex]);
         unsigned Width = Value.bitcastToAPInt().getBitWidth();
-        llvm::SmallString<40> Bits;
+        SmallString<40> Bits;
         Value.bitcastToAPInt().toString(Bits, 16, false, false, false);
         unsigned Digits = (Width + 3) / 4;
         std::string Padded(Digits > Bits.size() ? Digits - Bits.size() : 0,
@@ -425,12 +425,11 @@ Sema::Impl::templateMangling(const TemplateDef &Definition,
         Result += Padded;
         Result += "_";
       } else if (Constant.Kind == semir::ConstantKind::String) {
-        llvm::StringRef Bytes =
-            Module.Constants.getString(ValueArgs[ValueIndex]);
+        StringRef Bytes = Module.Constants.getString(ValueArgs[ValueIndex]);
         Result += "S";
         Result += std::to_string(Bytes.size());
         Result += "_";
-        Result += llvm::toHex(Bytes, /*LowerCase=*/true);
+        Result += toHex(Bytes, /*LowerCase=*/true);
         Result += "_";
       }
       ++ValueIndex;
@@ -440,8 +439,8 @@ Sema::Impl::templateMangling(const TemplateDef &Definition,
 }
 
 semir::FunctionId Sema::Impl::instantiateTemplate(
-    const TemplateDef &Definition, llvm::ArrayRef<semir::TypeId> TypeArgs,
-    llvm::ArrayRef<semir::ConstantId> ValueArgs, TokenIndex UseLocation) {
+    const TemplateDef &Definition, ArrayRef<semir::TypeId> TypeArgs,
+    ArrayRef<semir::ConstantId> ValueArgs, TokenIndex UseLocation) {
   const ParsedFile &CallerFile = ActiveFile ? *ActiveFile : Parsed;
   SourceLocation UseSourceLocation;
   if (UseLocation.isValid())
@@ -525,7 +524,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     }
   }
 
-  llvm::SmallVector<semir::ConstantId, 0> CanonicalValues;
+  SmallVector<semir::ConstantId, 0> CanonicalValues;
   size_t ValueCheckIndex = 0;
   for (const TemplateParam &Param : Definition.Params) {
     if (Param.ParamKind == TemplateParam::Kind::Type)
@@ -568,9 +567,9 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
     return Cached->second;
 
   // Bind template parameters.
-  llvm::StringMap<semir::TypeId> SavedTypes;
+  StringMap<semir::TypeId> SavedTypes;
   SavedTypes.swap(TypeBindings);
-  llvm::StringMap<semir::ConstantId> SavedConstants;
+  StringMap<semir::ConstantId> SavedConstants;
   SavedConstants.swap(ConstBindings);
   size_t TypeIndex = 0;
   size_t ValueIndex = 0;
@@ -587,11 +586,11 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   ActiveFile = Definition.File;
   auto ParseTemplateAttributes =
       [&](TokenCursor &Cursor,
-          llvm::SmallVectorImpl<semir::AttributeId> &Attributes) {
+          SmallVectorImpl<semir::AttributeId> &Attributes) {
         while (!Cursor.atEnd()) {
           if (Cursor.at(TokenKind::AttrGroup)) {
             unsigned Group = 0;
-            llvm::StringRef Number = Cursor.spelling().drop_front();
+            StringRef Number = Cursor.spelling().drop_front();
             if (!Number.getAsInteger(10, Group)) {
               auto Found = AttributeGroups.find(Group);
               if (Found != AttributeGroups.end())
@@ -614,15 +613,14 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   // Parse the return type and parameter list with substitutions active.
   TokenCursor ReturnCursor(this->syntax().Tokens, Definition.ReturnBegin,
                            Definition.ReturnEnd);
-  llvm::SmallVector<semir::AttributeId, 0> ReturnAttributes;
+  SmallVector<semir::AttributeId, 0> ReturnAttributes;
   ParseTemplateAttributes(ReturnCursor, ReturnAttributes);
   TokenIndex ReturnTypeLocation = ReturnCursor.getIndex();
   semir::TypeId ReturnType = parseType(ReturnCursor);
-  llvm::SmallVector<semir::TypeId, 0> ParamTypes;
-  llvm::SmallVector<std::string, 0> ParamNames;
-  llvm::SmallVector<TokenIndex, 0> ParamLocations;
-  llvm::SmallVector<llvm::SmallVector<semir::AttributeId, 0>, 0>
-      ParamAttributes;
+  SmallVector<semir::TypeId, 0> ParamTypes;
+  SmallVector<std::string, 0> ParamNames;
+  SmallVector<TokenIndex, 0> ParamLocations;
+  SmallVector<SmallVector<semir::AttributeId, 0>, 0> ParamAttributes;
   bool VarArg = false;
 
   TokenCursor Header(this->syntax().Tokens, Definition.ReturnEnd,
@@ -636,7 +634,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
         Header.advance();
         break;
       }
-      llvm::SmallVector<semir::AttributeId, 0> Attributes;
+      SmallVector<semir::AttributeId, 0> Attributes;
       ParseTemplateAttributes(Header, Attributes);
       TokenIndex ParamTypeLocation = Header.getIndex();
       semir::TypeId ParamType = parseType(Header);
@@ -699,20 +697,20 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
   getCImporter().addTargetExtensionAttributes(Stored);
   validateTargetSettings(Definition.Node, Stored);
 
-  llvm::StringMap<semir::ValueId> SavedValues;
+  StringMap<semir::ValueId> SavedValues;
   SavedValues.swap(NamedValues);
   // Block labels are views into the per-function label storage, which the
   // template body replaces. Move the caller's storage out so its labels stay
   // valid while the template body is parsed, then restore both together.
   std::vector<std::string> SavedBlockLabels = std::move(NamedBlockLabels);
-  llvm::DenseMap<llvm::StringRef, semir::BlockId> SavedBlocks;
+  DenseMap<StringRef, semir::BlockId> SavedBlocks;
   SavedBlocks.swap(NamedBlocks);
-  llvm::StringMap<ConstValue> SavedConsts = ConstValues;
+  StringMap<ConstValue> SavedConsts = ConstValues;
   const semir::Module *SavedTemplateModule = ActiveTemplateModule;
   TokenIndex SavedInstantiationLocation = ActiveInstantiationLocation;
   std::string SavedInstantiationArguments =
       std::move(ActiveInstantiationArguments);
-  llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+  StringMap<semir::MetadataId> SavedMetadataDefs;
   bool UseTemplateMetadata = !Definition.MetadataDefs.empty();
   if (UseTemplateMetadata) {
     SavedMetadataDefs.swap(MetadataDefs);
@@ -732,11 +730,11 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
         Arguments += ", ";
       const semir::Constant &Constant = Module.Constants.get(Argument);
       if (Constant.Kind == semir::ConstantKind::Integer) {
-        llvm::SmallString<32> Text;
+        SmallString<32> Text;
         Module.Constants.getInteger(Argument).toString(Text, 10, true);
         Arguments += Text.str();
       } else if (Constant.Kind == semir::ConstantKind::Float) {
-        llvm::SmallString<32> Text;
+        SmallString<32> Text;
         Module.Constants.getFloat(Argument).bitcastToAPInt().toString(Text, 16,
                                                                       false);
         Arguments += Text.str();
@@ -770,7 +768,7 @@ semir::FunctionId Sema::Impl::instantiateTemplate(
 
 void Sema::Impl::parseTemplateBody(const TemplateDef &Definition,
                                    semir::FunctionId FunctionId,
-                                   llvm::ArrayRef<std::string> ParamNames) {
+                                   ArrayRef<std::string> ParamNames) {
   const ParsedFile &File = Definition.File ? *Definition.File : Parsed;
   ParsedFile *SavedFile = ActiveFile;
   ActiveFile = Definition.File ? Definition.File : &Parsed;
@@ -782,9 +780,9 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &Definition,
   // Compile-time statements are evaluated in source order and removed from
   // the instruction stream. Everything else is parsed by the normal function
   // body parser.
-  llvm::SmallVector<Token, 0> BodyTokens;
-  llvm::DenseMap<uint32_t, std::string> BodySpellings;
-  llvm::DenseMap<uint32_t, uint32_t> BodyLines;
+  SmallVector<Token, 0> BodyTokens;
+  DenseMap<uint32_t, std::string> BodySpellings;
+  DenseMap<uint32_t, uint32_t> BodyLines;
   // Line of the last token visited.  Tokens are scanned in order, so keeping
   // it here avoids a second line lookup when testing whether a token starts a
   // new line.
@@ -800,7 +798,7 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &Definition,
 
   uint32_t Index = Begin;
   while (Index < End) {
-    llvm::StringRef Word = File.Tokens.getSpelling(TokenIndex(Index));
+    StringRef Word = File.Tokens.getSpelling(TokenIndex(Index));
     if (Word != "static_assert" && Word != "const") {
       AppendBodyToken(Index);
       ++Index;
@@ -876,14 +874,14 @@ void Sema::Impl::parseTemplateBody(const TemplateDef &Definition,
     break;
   }
 
-  llvm::SmallVector<Token, 0> WrapperTokens;
-  llvm::DenseMap<uint32_t, std::string> WrapperSpellings;
-  llvm::DenseMap<uint32_t, uint32_t> WrapperLines;
+  SmallVector<Token, 0> WrapperTokens;
+  DenseMap<uint32_t, std::string> WrapperSpellings;
+  DenseMap<uint32_t, uint32_t> WrapperLines;
   uint32_t SyntheticOffset = BodyTokens.empty() ? 0 : BodyTokens.front().Offset;
   uint32_t SyntheticLine = BodyTokens.empty()
                                ? File.Tokens.getLine(TokenIndex(Begin))
                                : BodyLines.lookup(0);
-  auto AddSynthetic = [&](llvm::StringRef Text, TokenKind Kind) {
+  auto AddSynthetic = [&](StringRef Text, TokenKind Kind) {
     uint32_t Position = static_cast<uint32_t>(WrapperTokens.size());
     WrapperTokens.push_back(
         Token{Kind, SyntheticOffset, static_cast<uint32_t>(Text.size())});
@@ -955,8 +953,8 @@ semir::ConstantId Sema::Impl::parseTemplateReference(semir::TypeId Expected,
   TokenIndex NameIndex = Cursor.getIndex();
   std::string Name = stripSigil(Cursor.spelling());
   Cursor.advance();
-  llvm::SmallVector<semir::TypeId, 0> TypeArgs;
-  llvm::SmallVector<semir::ConstantId, 0> ValueArgs;
+  SmallVector<semir::TypeId, 0> TypeArgs;
+  SmallVector<semir::ConstantId, 0> ValueArgs;
   if (!Cursor.consume(TokenKind::Less)) {
     error(DiagnosticID::err_expected_token, Cursor.getIndex(), {"<", Name});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, Expected);
@@ -1011,7 +1009,7 @@ semir::ConstantId Sema::Impl::parseTemplateReference(semir::TypeId Expected,
 }
 
 const Sema::Impl::TemplateDef *
-Sema::Impl::findTemplateDefinition(llvm::StringRef Name) {
+Sema::Impl::findTemplateDefinition(StringRef Name) {
   auto Found = Templates.find(Name);
   if (Found != Templates.end())
     return &Found->second;

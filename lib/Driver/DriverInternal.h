@@ -26,6 +26,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::driver {
 
 /// The source file and prebuilt interface selected for a module path.
@@ -50,8 +52,8 @@ struct ImportSpec {
   std::string ResolvedPath;
   std::string ResolvedModulePath;
   std::string AmbiguousWith;
-  llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
-  llvm::SmallVector<SourceRange, 0> SelectedRanges;
+  SmallVector<std::pair<std::string, std::string>, 0> Selected;
+  SmallVector<SourceRange, 0> SelectedRanges;
   bool Glob = false;
 };
 
@@ -66,7 +68,7 @@ struct ModuleUnit {
   bool InProgress = false;
   uint64_t CacheHash = 0;
   std::unique_ptr<ParsedFile> Parsed;
-  llvm::SmallVector<std::unique_ptr<TokenizedBuffer>, 0> MetaBuffers;
+  SmallVector<std::unique_ptr<TokenizedBuffer>, 0> MetaBuffers;
   /// The unit was loaded from a prebuilt interface rather than source.
   bool FromInterface = false;
 };
@@ -83,23 +85,21 @@ public:
 
   /// The canonical source path and, when the path names a prebuilt interface,
   /// the interface file to read instead of the source.
-  const ResolvedSource &resolveSource(llvm::StringRef Path);
+  const ResolvedSource &resolveSource(StringRef Path);
 
   /// Resolves an import statement against the hierarchical module roots,
   /// package mappings, search paths, and finally the importer directory.
-  ImportResolution resolveImport(llvm::StringRef Importer,
-                                 llvm::StringRef ModulePath,
-                                 llvm::StringRef LocalPath) const;
+  ImportResolution resolveImport(StringRef Importer, StringRef ModulePath,
+                                 StringRef LocalPath) const;
 
-  bool isMappedPackage(llvm::StringRef Name) const;
+  bool isMappedPackage(StringRef Name) const;
 
   /// The package that owns a module, or empty when it does not belong to one.
-  llvm::StringRef packageNameFor(llvm::StringRef ModulePath,
-                                 llvm::StringRef Canonical) const;
+  StringRef packageNameFor(StringRef ModulePath, StringRef Canonical) const;
 
 private:
   struct PackageRoot {
-    llvm::StringRef Path;
+    StringRef Path;
     /// realpath of Path, or empty when it cannot be resolved.
     mutable std::string ResolvedPath;
     mutable bool Resolved = false;
@@ -108,14 +108,13 @@ private:
   /// Derives the module path of a file below a hierarchical root. Returns an
   /// empty string when the file lies outside the root or has an invalid
   /// relative path.
-  std::string modulePathForFile(llvm::StringRef RootName,
-                                llvm::StringRef RootPath,
-                                llvm::StringRef File) const;
+  std::string modulePathForFile(StringRef RootName, StringRef RootPath,
+                                StringRef File) const;
 
   const Options &Options;
-  llvm::StringMap<ResolvedSource> ResolvedSources;
-  llvm::StringMap<llvm::SmallVector<PackageRoot, 1>> Packages;
-  llvm::StringMap<llvm::SmallVector<PackageRoot, 2>> ModuleRoots;
+  StringMap<ResolvedSource> ResolvedSources;
+  StringMap<SmallVector<PackageRoot, 1>> Packages;
+  StringMap<SmallVector<PackageRoot, 2>> ModuleRoots;
 };
 
 /// The target triple, feature set, and module configuration shared by every
@@ -128,10 +127,10 @@ public:
   TargetConfiguration &operator=(const TargetConfiguration &) = delete;
 
   /// The explicit target triple or the host triple when none was requested.
-  llvm::StringRef triple() const;
+  StringRef triple() const;
 
   /// The feature set after the target expands implied features.
-  llvm::StringRef expandedFeatures() const;
+  StringRef expandedFeatures() const;
 
   /// The configuration used for conditional compilation and cache keys.
   const Config &moduleConfig() const;
@@ -141,7 +140,7 @@ public:
 
   /// Initializes the target backends and creates the data layout of the
   /// requested target and optimization level.
-  llvm::Expected<std::string> dataLayout() const;
+  Expected<std::string> dataLayout() const;
 
 private:
   const Options &Options;
@@ -169,8 +168,8 @@ public:
     std::string ObjectPath;
   };
 
-  ModuleCache(const Options &Options, llvm::StringRef TargetTriple,
-              llvm::StringRef DataLayout);
+  ModuleCache(const Options &Options, StringRef TargetTriple,
+              StringRef DataLayout);
 
   ModuleCache(const ModuleCache &) = delete;
   ModuleCache &operator=(const ModuleCache &) = delete;
@@ -180,26 +179,24 @@ public:
   /// The configuration string recorded in interfaces and hashed into keys.
   const std::string &configuration() const;
 
-  llvm::SmallString<256> path(llvm::StringRef Canonical,
-                              llvm::StringRef ModulePath,
-                              llvm::StringRef Suffix,
-                              uint64_t SourceHash) const;
+  SmallString<256> path(StringRef Canonical, StringRef ModulePath,
+                        StringRef Suffix, uint64_t SourceHash) const;
 
   /// Reads a cached interface when a compatible entry and, unless the caller
   /// only needs the interface, its object file exist.
-  std::optional<CachedInterface> loadInterface(llvm::StringRef Canonical,
-                                               llvm::StringRef ModulePath,
+  std::optional<CachedInterface> loadInterface(StringRef Canonical,
+                                               StringRef ModulePath,
                                                uint64_t CacheHash,
                                                bool InterfaceOnly) const;
 
   /// Writes the interface to the cache. I/O failures leave the compilation
   /// result intact.
-  void writeInterface(const semir::Module &Module, llvm::StringRef ModulePath,
-                      llvm::StringRef Canonical, uint64_t CacheHash) const;
+  void writeInterface(const semir::Module &Module, StringRef ModulePath,
+                      StringRef Canonical, uint64_t CacheHash) const;
 
 private:
-  std::string keyDigest(llvm::StringRef ModulePath) const;
-  static uint64_t sourceHash(llvm::StringRef Path);
+  std::string keyDigest(StringRef ModulePath) const;
+  static uint64_t sourceHash(StringRef Path);
 
   const Options &Options;
   std::string TargetTriple;
@@ -222,15 +219,15 @@ public:
   ModuleCompiler(const ModuleCompiler &) = delete;
   ModuleCompiler &operator=(const ModuleCompiler &) = delete;
 
-  ModuleUnit *compile(llvm::StringRef Path, llvm::StringRef ModulePath,
-                      bool AllowCache, bool InterfaceOnly = false);
-  llvm::ArrayRef<std::unique_ptr<ModuleUnit>> getUnits() const { return Units; }
+  ModuleUnit *compile(StringRef Path, StringRef ModulePath, bool AllowCache,
+                      bool InterfaceOnly = false);
+  ArrayRef<std::unique_ptr<ModuleUnit>> getUnits() const { return Units; }
   bool checkDuplicateExternalSymbols();
 
 private:
-  llvm::SmallVector<ImportSpec, 0> collectImports(
+  SmallVector<ImportSpec, 0> collectImports(
       ParsedFile &Parsed, bool WarnPlacement,
-      llvm::SmallVectorImpl<SourceLocation> *PlacementWarnings = nullptr) const;
+      SmallVectorImpl<SourceLocation> *PlacementWarnings = nullptr) const;
 
   const Options &Options;
   SourceManager &SourceManager;
@@ -241,11 +238,11 @@ private:
   bool LinkMode = false;
   ModuleResolver Resolver;
   ModuleCache Cache;
-  llvm::LLVMContext Context;
-  llvm::StringMap<ModuleUnit *> ByPath;
-  llvm::SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
-  llvm::StringMap<std::string> ModuleSources;
-  llvm::StringMap<std::string> SourceModules;
+  LLVMContext Context;
+  StringMap<ModuleUnit *> ByPath;
+  SmallVector<std::unique_ptr<ModuleUnit>, 0> Units;
+  StringMap<std::string> ModuleSources;
+  StringMap<std::string> SourceModules;
 };
 
 codegen::TargetSettings makeTargetSettings(const Options &Options);
@@ -255,38 +252,36 @@ codegen::TargetSettings makeTargetSettings(const Options &Options);
 bool debugUsesCodeView(const Options &Options);
 
 bool wantsOptimizationRemarks(const Options &Options);
-llvm::Expected<llvm::remarks::Format> parseRemarkFormat(const Options &Options);
-std::string defaultOutputPath(llvm::StringRef Input, const Options &Options);
+Expected<remarks::Format> parseRemarkFormat(const Options &Options);
+std::string defaultOutputPath(StringRef Input, const Options &Options);
 
 void applyOutputKind(codegen::EmissionSettings &Settings,
                      const Options &Options, codegen::OutputKind Kind);
 codegen::EmissionSettings makeEmissionSettings(const Options &Options);
 
 /// Resolves a package-qualified module name to its prebuilt interface.
-std::string resolveInterfaceModule(llvm::StringRef Module,
-                                   llvm::ArrayRef<std::string> Packages);
+std::string resolveInterfaceModule(StringRef Module,
+                                   ArrayRef<std::string> Packages);
 
 /// Writes the requested module, object, assembly, or bitcode output. Returns
 /// the process exit code.
 int writeProgramOutput(const Options &Options, llvm::Module &Module,
-                       llvm::StringRef Output);
+                       StringRef Output);
 
 /// Writes the C header requested by the options. Returns the process exit
 /// code.
 int writeProgramHeader(const Options &Options, const ModuleUnit &MainUnit,
-                       llvm::StringRef ModulePath, llvm::StringRef Output);
+                       StringRef ModulePath, StringRef Output);
 
 /// Writes the interface requested by --emit-interface. Returns the process
 /// exit code.
 int writeProgramInterface(const Options &Options, const ModuleUnit &MainUnit,
-                          llvm::StringRef ModulePath,
-                          llvm::StringRef InterfaceDataLayout);
+                          StringRef ModulePath, StringRef InterfaceDataLayout);
 
 /// Emits one object per module and links the executable. Returns the process
 /// exit code.
 int linkProgram(const Options &Options,
-                llvm::ArrayRef<std::unique_ptr<ModuleUnit>> Units,
-                llvm::StringRef Output);
+                ArrayRef<std::unique_ptr<ModuleUnit>> Units, StringRef Output);
 
 } // namespace pllvm::driver
 

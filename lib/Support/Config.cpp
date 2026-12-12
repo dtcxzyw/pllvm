@@ -11,6 +11,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
@@ -24,7 +26,7 @@ constexpr unsigned MaxPredicateDepth = 256;
 struct PredicateValue {
   PredicateValue() = default;
 
-  static PredicateValue view(llvm::StringRef Text) {
+  static PredicateValue view(StringRef Text) {
     PredicateValue Value;
     Value.Text = Text;
     return Value;
@@ -32,24 +34,22 @@ struct PredicateValue {
 
   static PredicateValue number(unsigned Number) {
     PredicateValue Value;
-    llvm::raw_svector_ostream(Value.Storage) << Number;
+    raw_svector_ostream(Value.Storage) << Number;
     Value.Owned = true;
     return Value;
   }
 
-  llvm::StringRef text() const {
-    return Owned ? llvm::StringRef(Storage) : Text;
-  }
+  StringRef text() const { return Owned ? StringRef(Storage) : Text; }
 
 private:
-  llvm::SmallString<16> Storage;
-  llvm::StringRef Text;
+  SmallString<16> Storage;
+  StringRef Text;
   bool Owned = false;
 };
 
 } // namespace
 
-static std::string normalizeTargetArch(llvm::StringRef Name) {
+static std::string normalizeTargetArch(StringRef Name) {
   if (Name == "arm64" || Name == "arm64e")
     return "aarch64";
   if (Name == "i386" || Name == "i486" || Name == "i586" || Name == "i686")
@@ -65,7 +65,7 @@ static std::string normalizeTargetArch(llvm::StringRef Name) {
   return Name.str();
 }
 
-static std::string normalizeTargetOS(llvm::StringRef Name) {
+static std::string normalizeTargetOS(StringRef Name) {
   if (Name == "darwin" || Name == "macosx")
     return "macos";
   if (Name == "win32")
@@ -80,7 +80,7 @@ Config::Config() {
   LLVMVersionFull = llvmVersionFull();
 }
 
-void Config::setTarget(llvm::StringRef Triple) {
+void Config::setTarget(StringRef Triple) {
   TargetTriple = Triple.str();
   llvm::Triple Parsed(Triple);
   Arch = normalizeTargetArch(Parsed.getArchName());
@@ -93,27 +93,27 @@ void Config::setTarget(llvm::StringRef Triple) {
     PointerWidth = 32;
 }
 
-void Config::setTargetFeatures(llvm::StringRef FeatureList) {
+void Config::setTargetFeatures(StringRef FeatureList) {
   Features.clear();
-  llvm::SmallVector<llvm::StringRef, 8> Parts;
+  SmallVector<StringRef, 8> Parts;
   FeatureList.split(Parts, ',');
-  for (llvm::StringRef Part : Parts) {
+  for (StringRef Part : Parts) {
     Part = Part.trim();
     if (!Part.empty())
       defineFeature(Part);
   }
 }
 
-void Config::addFeatureKey(llvm::StringRef Key) {
-  auto *It = llvm::lower_bound(
-      Features, Key, [](const std::string &Candidate, llvm::StringRef Value) {
-        return llvm::StringRef(Candidate) < Value;
-      });
-  if (It == Features.end() || llvm::StringRef(*It) != Key)
+void Config::addFeatureKey(StringRef Key) {
+  auto *It = lower_bound(Features, Key,
+                         [](const std::string &Candidate, StringRef Value) {
+                           return StringRef(Candidate) < Value;
+                         });
+  if (It == Features.end() || StringRef(*It) != Key)
     Features.insert(It, Key.str());
 }
 
-void Config::define(llvm::StringRef Name, llvm::StringRef Value) {
+void Config::define(StringRef Name, StringRef Value) {
   Values[Name] = Value.str();
   // `feature` is the reserved configuration name that enables a package
   // feature. Callers that forward raw `--cfg` definitions still make
@@ -122,33 +122,32 @@ void Config::define(llvm::StringRef Name, llvm::StringRef Value) {
     defineFeature(Value);
 }
 
-bool Config::has(llvm::StringRef Name) const { return Values.contains(Name); }
+bool Config::has(StringRef Name) const { return Values.contains(Name); }
 
-std::optional<llvm::StringRef> Config::get(llvm::StringRef Name) const {
+std::optional<StringRef> Config::get(StringRef Name) const {
   auto It = Values.find(Name);
   if (It == Values.end())
     return std::nullopt;
-  return llvm::StringRef(It->second);
+  return StringRef(It->second);
 }
 
-bool Config::hasFeature(llvm::StringRef Feature) const {
-  const auto *It = llvm::lower_bound(
-      Features, Feature,
-      [](const std::string &Candidate, llvm::StringRef Value) {
-        return llvm::StringRef(Candidate) < Value;
+bool Config::hasFeature(StringRef Feature) const {
+  const auto *It = lower_bound(
+      Features, Feature, [](const std::string &Candidate, StringRef Value) {
+        return StringRef(Candidate) < Value;
       });
-  return It != Features.end() && llvm::StringRef(*It) == Feature;
+  return It != Features.end() && StringRef(*It) == Feature;
 }
 
-llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
+Expected<bool> Config::evaluateChecked(StringRef Expression) const {
   struct Parser {
     const Config &Self;
-    llvm::StringRef Text;
+    StringRef Text;
     size_t Position = 0;
     std::string Error;
     unsigned Depth = 0;
 
-    void fail(llvm::StringRef Reason) {
+    void fail(StringRef Reason) {
       if (Error.empty())
         Error = Reason.str();
     }
@@ -158,7 +157,7 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
               Text[Position] == '\n'))
         ++Position;
     }
-    bool consume(llvm::StringRef Expected) {
+    bool consume(StringRef Expected) {
       skip();
       if (Text.substr(Position).starts_with(Expected)) {
         Position += Expected.size();
@@ -166,7 +165,7 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       }
       return false;
     }
-    std::optional<llvm::StringRef> parseString() {
+    std::optional<StringRef> parseString() {
       skip();
       if (Position >= Text.size()) {
         fail("expected a predicate value");
@@ -177,14 +176,14 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
         size_t Start = Position;
         while (Position < Text.size() && Text[Position] != '"')
           ++Position;
-        llvm::StringRef Value = Text.slice(Start, Position);
+        StringRef Value = Text.slice(Start, Position);
         if (Position < Text.size())
           ++Position;
         return Value;
       }
       size_t Start = Position;
       while (Position < Text.size() &&
-             (llvm::isAlnum(Text[Position]) || Text[Position] == '_' ||
+             (isAlnum(Text[Position]) || Text[Position] == '_' ||
               Text[Position] == '.' || Text[Position] == '-'))
         ++Position;
       if (Start == Position) {
@@ -193,19 +192,19 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       }
       return Text.slice(Start, Position);
     }
-    std::optional<llvm::StringRef> parseIdentifier() {
+    std::optional<StringRef> parseIdentifier() {
       skip();
       size_t Start = Position;
       while (Position < Text.size() &&
-             (llvm::isAlnum(Text[Position]) || Text[Position] == '_' ||
+             (isAlnum(Text[Position]) || Text[Position] == '_' ||
               Text[Position] == '.'))
         ++Position;
       if (Start == Position)
         return std::nullopt;
       return Text.slice(Start, Position);
     }
-    std::optional<llvm::SmallVector<llvm::StringRef, 2>> parseCallArgs() {
-      llvm::SmallVector<llvm::StringRef, 2> Args;
+    std::optional<SmallVector<StringRef, 2>> parseCallArgs() {
+      SmallVector<StringRef, 2> Args;
       if (consume(")"))
         return Args;
       while (true) {
@@ -265,14 +264,14 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       auto Left = parseValue();
       if (!Left)
         return false;
-      llvm::StringRef LeftText = Left->text();
-      for (llvm::StringRef Op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
+      StringRef LeftText = Left->text();
+      for (StringRef Op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
         if (!consume(Op))
           continue;
         auto Right = parseValue();
         if (!Right)
           return false;
-        llvm::StringRef RightText = Right->text();
+        StringRef RightText = Right->text();
         if (LeftText == "target_feature" || LeftText == "feature") {
           bool Enabled = Self.hasFeature(RightText);
           return Op == "==" || Op == "=" ? Enabled : !Enabled;
@@ -311,7 +310,7 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       }
       if (Text[Position] == '@')
         ++Position;
-      llvm::StringRef Name = parseIdentifier().value_or(llvm::StringRef());
+      StringRef Name = parseIdentifier().value_or(StringRef());
       if (Name.empty()) {
         fail("expected a predicate value");
         return std::nullopt;
@@ -322,13 +321,12 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
         auto Args = parseCallArgs();
         if (!Args)
           return std::nullopt;
-        llvm::StringRef First =
-            Args->empty() ? llvm::StringRef() : Args->front();
+        StringRef First = Args->empty() ? StringRef() : Args->front();
         if (Name == "cfg" || Name == "has")
           return PredicateValue::view(Self.has(First) ? "true" : "false");
         if (Name == "cfg_value") {
           auto Value = Self.get(First);
-          return PredicateValue::view(Value ? *Value : llvm::StringRef());
+          return PredicateValue::view(Value ? *Value : StringRef());
         }
         if (Name == "llvm_version")
           return PredicateValue::number(Self.getLLVMVersion());
@@ -370,9 +368,8 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
         fail(Reason);
         return std::nullopt;
       }
-      bool Numeric = !Name.empty() && llvm::all_of(Name, [](char C) {
-        return llvm::isDigit(C);
-      });
+      bool Numeric =
+          !Name.empty() && all_of(Name, [](char C) { return isDigit(C); });
       if (Numeric)
         return PredicateValue::view(Name);
       if (Name == "true")
@@ -408,21 +405,21 @@ llvm::Expected<bool> Config::evaluateChecked(llvm::StringRef Expression) const {
       Parser.fail("unexpected token after predicate");
   }
   if (!Parser.Error.empty())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
-                                   Parser.Error.c_str());
+    return createStringError(inconvertibleErrorCode(), "%s",
+                             Parser.Error.c_str());
   return Value;
 }
 
-bool Config::evaluate(llvm::StringRef Expression) const {
-  llvm::Expected<bool> Result = evaluateChecked(Expression);
+bool Config::evaluate(StringRef Expression) const {
+  Expected<bool> Result = evaluateChecked(Expression);
   if (!Result) {
-    llvm::consumeError(Result.takeError());
+    consumeError(Result.takeError());
     return false;
   }
   return *Result;
 }
 
-bool Config::evaluateAtom(llvm::StringRef Expression) const {
+bool Config::evaluateAtom(StringRef Expression) const {
   Expression = Expression.trim();
   if (Expression.starts_with("cfg")) {
     Expression = Expression.drop_front(3).trim();
@@ -430,12 +427,12 @@ bool Config::evaluateAtom(llvm::StringRef Expression) const {
       Expression = Expression.drop_front().drop_back().trim();
   }
 
-  for (llvm::StringRef Op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
+  for (StringRef Op : {"==", "!=", "<=", ">=", "<", ">", "="}) {
     size_t Position = Expression.find(Op);
-    if (Position == llvm::StringRef::npos)
+    if (Position == StringRef::npos)
       continue;
-    llvm::StringRef Lhs = Expression.take_front(Position).trim();
-    llvm::StringRef Rhs = Expression.drop_front(Position + Op.size()).trim();
+    StringRef Lhs = Expression.take_front(Position).trim();
+    StringRef Rhs = Expression.drop_front(Position + Op.size()).trim();
     if (Rhs.size() >= 2 && Rhs.front() == '"' && Rhs.back() == '"')
       Rhs = Rhs.slice(1, Rhs.size() - 1);
     if (Lhs == "llvm_version" || Lhs == "llvm-version") {
@@ -454,7 +451,7 @@ bool Config::evaluateAtom(llvm::StringRef Expression) const {
         return LLVMVersion > Version;
       return LLVMVersion >= Version;
     }
-    llvm::StringRef Actual;
+    StringRef Actual;
     if (Lhs == "target_arch")
       Actual = Arch;
     else if (Lhs == "target_os")

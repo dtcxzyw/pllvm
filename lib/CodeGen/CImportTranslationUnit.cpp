@@ -54,10 +54,12 @@
 #include <utility>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
 ImportDiagnosticConsumer::ImportDiagnosticConsumer(
-    DiagnosticEngine &Diagnostics, llvm::StringRef Prefix, bool ReportErrors)
+    DiagnosticEngine &Diagnostics, StringRef Prefix, bool ReportErrors)
     : Diagnostics(Diagnostics), Prefix(Prefix.str()),
       ReportErrors(ReportErrors) {}
 
@@ -67,30 +69,30 @@ void ImportDiagnosticConsumer::HandleDiagnostic(
     return;
   if (!ReportErrors)
     return;
-  llvm::SmallString<256> Message;
+  SmallString<256> Message;
   Info.FormatDiagnostic(Message);
   Diagnostics.report(DiagnosticID::err_c_abi, SourceLocation(),
                      {Prefix + Message.str().str()});
 }
 
 std::shared_ptr<clang::CompilerInvocation>
-CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
+CImporter::Impl::makeInvocation(StringRef Path, bool DetailedRecord) {
   // Ask the clang driver for the target configuration. Rebuilding the
   // invocation by hand duplicated driver logic (target flags, Microsoft
   // extensions, system header search) and missed target defaults such as the
   // predefined macros that the Windows SDK expects.
-  llvm::SmallString<256> ClangPath(PLLVM_CLANG_PATH);
+  SmallString<256> ClangPath(PLLVM_CLANG_PATH);
   std::string Clang = ClangPath.str().str();
   if (Clang.empty()) {
-    if (auto Found = llvm::sys::findProgramByName("clang"))
+    if (auto Found = sys::findProgramByName("clang"))
       Clang = *Found;
   }
   if (!Clang.empty()) {
-    llvm::SmallString<256> ClangBin(llvm::sys::path::parent_path(Clang));
-    llvm::SmallString<256> ClangPrefix(llvm::sys::path::parent_path(ClangBin));
-    llvm::SmallString<256> ResourceDir(ClangPrefix);
-    llvm::sys::path::append(ResourceDir, "lib", "clang",
-                            CLANG_VERSION_MAJOR_STRING, "include");
+    SmallString<256> ClangBin(sys::path::parent_path(Clang));
+    SmallString<256> ClangPrefix(sys::path::parent_path(ClangBin));
+    SmallString<256> ResourceDir(ClangPrefix);
+    sys::path::append(ResourceDir, "lib", "clang", CLANG_VERSION_MAJOR_STRING,
+                      "include");
 
     std::vector<std::string> DriverArgs;
     DriverArgs.push_back(Clang);
@@ -137,10 +139,10 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
         Driver.BuildCompilation(DriverArgv));
     if (Compilation && !Diags.hasErrorOccurred()) {
       for (const clang::driver::Command &Job : Compilation->getJobs()) {
-        llvm::ArrayRef<const char *> JobArgs = Job.getArguments();
-        if (!JobArgs.empty() && llvm::StringRef(JobArgs.front()) == "-cc1")
+        ArrayRef<const char *> JobArgs = Job.getArguments();
+        if (!JobArgs.empty() && StringRef(JobArgs.front()) == "-cc1")
           JobArgs = JobArgs.drop_front();
-        if (JobArgs.empty() || llvm::StringRef(JobArgs.front()) != "-triple")
+        if (JobArgs.empty() || StringRef(JobArgs.front()) != "-triple")
           continue;
         auto Invocation = std::make_shared<clang::CompilerInvocation>();
         if (!clang::CompilerInvocation::CreateFromArgs(*Invocation, JobArgs,
@@ -190,14 +192,13 @@ CImporter::Impl::makeInvocation(llvm::StringRef Path, bool DetailedRecord) {
   }
 
   auto &HeaderSearch = Invocation->getHeaderSearchOpts();
-  llvm::SmallString<256> FallbackClangPath(PLLVM_CLANG_PATH);
-  llvm::SmallString<256> FallbackClangBin(
-      llvm::sys::path::parent_path(FallbackClangPath));
-  llvm::SmallString<256> FallbackClangPrefix(
-      llvm::sys::path::parent_path(FallbackClangBin));
-  llvm::SmallString<256> FallbackResourceDir(FallbackClangPrefix);
-  llvm::sys::path::append(FallbackResourceDir, "lib", "clang",
-                          CLANG_VERSION_MAJOR_STRING, "include");
+  SmallString<256> FallbackClangPath(PLLVM_CLANG_PATH);
+  SmallString<256> FallbackClangBin(sys::path::parent_path(FallbackClangPath));
+  SmallString<256> FallbackClangPrefix(
+      sys::path::parent_path(FallbackClangBin));
+  SmallString<256> FallbackResourceDir(FallbackClangPrefix);
+  sys::path::append(FallbackResourceDir, "lib", "clang",
+                    CLANG_VERSION_MAJOR_STRING, "include");
   HeaderSearch.ResourceDir = FallbackResourceDir.str();
   HeaderSearch.AddPath(FallbackResourceDir, clang::frontend::System, false,
                        false);
@@ -310,7 +311,7 @@ public:
   StackOverflowRecovery &operator=(const StackOverflowRecovery &) = delete;
 
   /// Returns false when the callback exhausted the stack.
-  bool run(llvm::function_ref<void()> Fn) {
+  bool run(function_ref<void()> Fn) {
     if (!Installed) {
       Fn();
       return true;
@@ -361,7 +362,7 @@ namespace {
 
 class StackOverflowRecovery {
 public:
-  bool run(llvm::function_ref<void()> Fn) {
+  bool run(function_ref<void()> Fn) {
     Fn();
     return true;
   }
@@ -369,10 +370,8 @@ public:
 } // namespace
 #endif
 
-std::unique_ptr<ParsedUnit>
-CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
-                                      llvm::StringRef DiagnosticPrefix,
-                                      bool DetailedRecord) {
+std::unique_ptr<ParsedUnit> CImporter::Impl::parseTranslationUnit(
+    StringRef Path, StringRef DiagnosticPrefix, bool DetailedRecord) {
   auto Result = std::make_unique<ParsedUnit>();
   auto DiagOpts = std::make_shared<clang::DiagnosticOptions>();
   Result->Diagnostics = new clang::DiagnosticsEngine(
@@ -383,22 +382,21 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
   // can open as the main input. Parse a small wrapper that includes it so the
   // regular include search resolves system headers such as windows.h.
   struct TemporaryInput {
-    llvm::SmallString<256> Path;
+    SmallString<256> Path;
     bool Active = false;
     ~TemporaryInput() {
       if (Active)
-        llvm::sys::fs::remove(Path);
+        sys::fs::remove(Path);
     }
   } TemporaryInputFile;
-  llvm::StringRef InputPath = Path;
-  if (!llvm::sys::fs::exists(Path) && !Path.contains('"') &&
-      !Path.contains('\n')) {
+  StringRef InputPath = Path;
+  if (!sys::fs::exists(Path) && !Path.contains('"') && !Path.contains('\n')) {
     int Fd = -1;
-    if (std::error_code Error = llvm::sys::fs::createTemporaryFile(
+    if (std::error_code Error = sys::fs::createTemporaryFile(
             "pllvm-import", "c", Fd, TemporaryInputFile.Path))
       return nullptr;
     {
-      llvm::raw_fd_ostream Stream(Fd, true);
+      raw_fd_ostream Stream(Fd, true);
       Stream << "#include \"" << Path << "\"\n";
     }
     TemporaryInputFile.Active = true;
@@ -406,7 +404,7 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
   }
   Result->Invocation = makeInvocation(InputPath, DetailedRecord);
   auto Invocation = Result->Invocation;
-  auto FileMgr = llvm::IntrusiveRefCntPtr<clang::FileManager>(
+  auto FileMgr = IntrusiveRefCntPtr<clang::FileManager>(
       new clang::FileManager(clang::FileSystemOptions()));
   StackOverflowRecovery Recovery;
   bool Completed = Recovery.run([&] {
@@ -436,7 +434,7 @@ CImporter::Impl::parseTranslationUnit(llvm::StringRef Path,
 }
 
 void CImporter::Impl::initializeCodeGen(ParsedUnit &Parsed) {
-  Parsed.Context = std::make_unique<llvm::LLVMContext>();
+  Parsed.Context = std::make_unique<LLVMContext>();
   Parsed.CodeGen = clang::CreateLLVMCodeGen(
       Parsed.Unit->getDiagnostics(), "pllvm-c-import",
       Parsed.Unit->getFileManager().getVirtualFileSystemPtr(),
@@ -450,22 +448,22 @@ void CImporter::Impl::initializeCodeGen(ParsedUnit &Parsed) {
 }
 
 std::unique_ptr<ParsedUnit>
-CImporter::Impl::parseExportSource(llvm::StringRef Source,
-                                   llvm::StringRef DiagnosticPrefix) {
+CImporter::Impl::parseExportSource(StringRef Source,
+                                   StringRef DiagnosticPrefix) {
   int Fd = -1;
-  llvm::SmallString<256> Path;
-  if (llvm::sys::fs::createTemporaryFile("pllvm-export", "c", Fd, Path))
+  SmallString<256> Path;
+  if (sys::fs::createTemporaryFile("pllvm-export", "c", Fd, Path))
     return nullptr;
   {
-    llvm::raw_fd_ostream Stream(Fd, true);
+    raw_fd_ostream Stream(Fd, true);
     Stream << Source;
   }
   auto Result = parseTranslationUnit(Path, DiagnosticPrefix, false);
-  llvm::sys::fs::remove(Path);
+  sys::fs::remove(Path);
   return Result;
 }
 
-bool CImporter::Impl::collectLayouts(llvm::StringRef Source,
+bool CImporter::Impl::collectLayouts(StringRef Source,
                                      CImportLayouts &Layouts) {
   std::unique_ptr<ParsedUnit> Unit =
       parseExportSource(Source, "C API declaration error: ");
@@ -474,7 +472,7 @@ bool CImporter::Impl::collectLayouts(llvm::StringRef Source,
   Parsed = Unit.get();
   AST = &Unit->Unit->getASTContext();
   for (clang::Decl *Decl : AST->getTranslationUnitDecl()->decls()) {
-    if (auto *Record = llvm::dyn_cast<clang::RecordDecl>(Decl)) {
+    if (auto *Record = dyn_cast<clang::RecordDecl>(Decl)) {
       std::string Name = Record->getNameAsString();
       if (Name.empty())
         continue;
@@ -495,7 +493,7 @@ bool CImporter::Impl::collectLayouts(llvm::StringRef Source,
         }
       }
       Layouts.Records.push_back(std::move(Info));
-    } else if (auto *Enum = llvm::dyn_cast<clang::EnumDecl>(Decl)) {
+    } else if (auto *Enum = dyn_cast<clang::EnumDecl>(Decl)) {
       std::string Name = Enum->getNameAsString();
       if (Name.empty())
         continue;
@@ -513,7 +511,7 @@ bool CImporter::Impl::collectLayouts(llvm::StringRef Source,
         Info.Members.push_back(std::move(Member));
       }
       Layouts.Enums.push_back(std::move(Info));
-    } else if (auto *Typedef = llvm::dyn_cast<clang::TypedefNameDecl>(Decl)) {
+    } else if (auto *Typedef = dyn_cast<clang::TypedefNameDecl>(Decl)) {
       std::string Name = Typedef->getNameAsString();
       if (Name.empty())
         continue;

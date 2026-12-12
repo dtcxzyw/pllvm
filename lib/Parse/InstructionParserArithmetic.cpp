@@ -5,9 +5,11 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 bool InstructionParserImpl::parseArithmetic() {
-  static const llvm::StringMap<semir::Opcode> BinaryOps = {
+  static const StringMap<semir::Opcode> BinaryOps = {
       {"add", semir::Opcode::Add},   {"fadd", semir::Opcode::FAdd},
       {"sub", semir::Opcode::Sub},   {"fsub", semir::Opcode::FSub},
       {"mul", semir::Opcode::Mul},   {"fmul", semir::Opcode::FMul},
@@ -48,7 +50,7 @@ bool InstructionParserImpl::parseArithmetic() {
     return true;
   }
 
-  static const llvm::StringMap<semir::Opcode> CastOps = {
+  static const StringMap<semir::Opcode> CastOps = {
       {"trunc", semir::Opcode::Trunc},
       {"zext", semir::Opcode::ZExt},
       {"sext", semir::Opcode::SExt},

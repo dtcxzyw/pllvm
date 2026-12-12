@@ -5,6 +5,8 @@
 
 #include "llvm/ADT/STLExtras.h"
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 void ParserImpl::parseFunctionHeaderNodes(TokenIndex Start,

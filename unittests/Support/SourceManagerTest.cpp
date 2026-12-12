@@ -6,6 +6,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 TEST(SourceManager, BufferAndLocations) {
@@ -37,22 +39,20 @@ TEST(SourceManager, CrLfColumnsAreBytes) {
 
 TEST(SourceManager, SearchPathsAndRemapping) {
   SourceManager Manager;
-  llvm::SmallString<128> Directory;
-  ASSERT_FALSE(
-      llvm::sys::fs::createUniqueDirectory("pllvm-sm-test", Directory));
-  llvm::SmallString<128> Path(Directory);
-  llvm::sys::path::append(Path, "input.pll");
+  SmallString<128> Directory;
+  ASSERT_FALSE(sys::fs::createUniqueDirectory("pllvm-sm-test", Directory));
+  SmallString<128> Path(Directory);
+  sys::path::append(Path, "input.pll");
   {
     std::error_code Ec;
-    llvm::raw_fd_ostream Stream(Path, Ec, llvm::sys::fs::OF_Text);
+    raw_fd_ostream Stream(Path, Ec, sys::fs::OF_Text);
     ASSERT_FALSE(Ec);
     Stream << "define void @f() { ret void }\n";
   }
 
   Manager.addSearchPath(Directory);
   auto FileOrErr = Manager.findFile("input.pll");
-  ASSERT_TRUE(static_cast<bool>(FileOrErr))
-      << llvm::toString(FileOrErr.takeError());
+  ASSERT_TRUE(static_cast<bool>(FileOrErr)) << toString(FileOrErr.takeError());
   FileID File = *FileOrErr;
   EXPECT_EQ(Manager.getBufferName(File), Path);
 
@@ -61,9 +61,9 @@ TEST(SourceManager, SearchPathsAndRemapping) {
 
   auto Missing = Manager.findFile("does-not-exist.pll");
   EXPECT_FALSE(static_cast<bool>(Missing));
-  llvm::consumeError(Missing.takeError());
-  llvm::sys::fs::remove(Path);
-  llvm::sys::fs::remove(Directory);
+  consumeError(Missing.takeError());
+  sys::fs::remove(Path);
+  sys::fs::remove(Directory);
 }
 
 TEST(SourceManager, RemapWindowsPathToPosixDisplay) {
@@ -80,5 +80,5 @@ TEST(SourceManager, InvalidFile) {
   EXPECT_EQ(Manager.getBuffer(Invalid), "");
   auto Result = Manager.addFile("/definitely/not/a/pllvm/source.pll");
   EXPECT_FALSE(static_cast<bool>(Result));
-  llvm::consumeError(Result.takeError());
+  consumeError(Result.takeError());
 }

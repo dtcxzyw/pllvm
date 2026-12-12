@@ -10,6 +10,8 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 class DiagnosticEngine;
@@ -43,8 +45,8 @@ struct LoweringOptions {
 };
 
 /// Lowers SemIR to LLVM IR. The returned module is verified.
-llvm::Expected<std::unique_ptr<llvm::Module>>
-lowerToLLVM(semir::Module &Module, llvm::LLVMContext &Context,
+Expected<std::unique_ptr<llvm::Module>>
+lowerToLLVM(semir::Module &Module, LLVMContext &Context,
             const LoweringOptions &Options);
 
 } // namespace pllvm

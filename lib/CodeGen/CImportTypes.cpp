@@ -16,11 +16,12 @@
 #include <algorithm>
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
-void setQualifiedName(llvm::SmallVectorImpl<char> &Out,
-                      llvm::StringRef NameSpace, llvm::StringRef Name,
-                      bool AlwaysSeparate) {
+void setQualifiedName(SmallVectorImpl<char> &Out, StringRef NameSpace,
+                      StringRef Name, bool AlwaysSeparate) {
   Out.clear();
   Out.append(NameSpace.begin(), NameSpace.end());
   if (AlwaysSeparate || !NameSpace.empty())
@@ -32,15 +33,14 @@ uint64_t CImporter::Impl::getTypeSize(semir::TypeId Type) const {
   return semir::getTypeSize(Module, Type, PointerWidth);
 }
 
-const llvm::DataLayout &CImporter::Impl::dataLayout() {
+const DataLayout &CImporter::Impl::dataLayout() {
   if (!TargetDataLayout)
     TargetDataLayout.emplace(AST->getTargetInfo().getDataLayoutString());
   return *TargetDataLayout;
 }
 
 void CImporter::Impl::makeStorageFields(
-    uint64_t Size, uint64_t Align,
-    llvm::SmallVectorImpl<semir::TypeId> &Fields) {
+    uint64_t Size, uint64_t Align, SmallVectorImpl<semir::TypeId> &Fields) {
   if (Size == 0)
     Size = 1;
   semir::TypeId Byte = Module.Types.addInteger(8);
@@ -64,7 +64,7 @@ void CImporter::Impl::makeStorageFields(
 semir::TypeId CImporter::Impl::convertLLVMType(llvm::Type *Type) {
   if (Type->isVoidTy())
     return Module.VoidType;
-  if (auto *Int = llvm::dyn_cast<llvm::IntegerType>(Type))
+  if (auto *Int = dyn_cast<llvm::IntegerType>(Type))
     return Module.Types.addInteger(Int->getBitWidth());
   if (Type->isHalfTy())
     return Module.Types.addFloat(semir::FloatKind::Half);
@@ -82,16 +82,16 @@ semir::TypeId CImporter::Impl::convertLLVMType(llvm::Type *Type) {
     return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
   if (Type->isPointerTy())
     return Module.Types.addPointer(0);
-  if (auto *Array = llvm::dyn_cast<llvm::ArrayType>(Type))
+  if (auto *Array = dyn_cast<llvm::ArrayType>(Type))
     return Module.Types.addArray(convertLLVMType(Array->getElementType()),
                                  Array->getNumElements());
-  if (auto *Vector = llvm::dyn_cast<llvm::VectorType>(Type)) {
-    llvm::ElementCount Count = Vector->getElementCount();
+  if (auto *Vector = dyn_cast<llvm::VectorType>(Type)) {
+    ElementCount Count = Vector->getElementCount();
     return Module.Types.addVector(convertLLVMType(Vector->getElementType()),
                                   Count.getKnownMinValue(), Count.isScalable());
   }
-  if (auto *Struct = llvm::dyn_cast<llvm::StructType>(Type)) {
-    llvm::SmallVector<semir::TypeId, 8> Fields;
+  if (auto *Struct = dyn_cast<llvm::StructType>(Type)) {
+    SmallVector<semir::TypeId, 8> Fields;
     Fields.reserve(Struct->getNumElements());
     for (llvm::Type *Element : Struct->elements())
       Fields.push_back(convertLLVMType(Element));
@@ -101,12 +101,12 @@ semir::TypeId CImporter::Impl::convertLLVMType(llvm::Type *Type) {
 }
 
 semir::TypeId CImporter::Impl::getRecordType(clang::RecordDecl *Decl) {
-  llvm::StringMap<semir::TypeId> &ByNamespace = RecordTypes[Decl];
+  StringMap<semir::TypeId> &ByNamespace = RecordTypes[Decl];
   auto [Existing, Inserted] = ByNamespace.try_emplace(CRecordNamespace);
   if (!Inserted)
     return Existing->second;
-  llvm::StringRef Name = Decl->getName();
-  llvm::SmallString<64> Qualified;
+  StringRef Name = Decl->getName();
+  SmallString<64> Qualified;
   semir::NameId QualifiedName;
   if (!Name.empty()) {
     setQualifiedName(Qualified, CRecordNamespace, Name,
@@ -121,7 +121,7 @@ semir::TypeId CImporter::Impl::getRecordType(clang::RecordDecl *Decl) {
 }
 
 semir::TypeId CImporter::Impl::getEnumType(clang::EnumDecl *Decl) {
-  llvm::StringMap<semir::TypeId> &ByNamespace = EnumTypes[Decl];
+  StringMap<semir::TypeId> &ByNamespace = EnumTypes[Decl];
   auto [Existing, Inserted] = ByNamespace.try_emplace(CRecordNamespace);
   if (!Inserted)
     return Existing->second;
@@ -129,9 +129,9 @@ semir::TypeId CImporter::Impl::getEnumType(clang::EnumDecl *Decl) {
   semir::TypeId Type = Underlying.isNull() ? Module.Types.addInteger(32)
                                            : convertCType(Underlying);
   Existing->second = Type;
-  llvm::StringRef Name = Decl->getName();
+  StringRef Name = Decl->getName();
   if (!Name.empty()) {
-    llvm::SmallString<64> Qualified;
+    SmallString<64> Qualified;
     setQualifiedName(Qualified, CRecordNamespace, Name,
                      /*AlwaysSeparate=*/true);
     Hooks.addNamedType(Qualified, Type);
@@ -183,7 +183,7 @@ semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
     return Module.Types.addInteger(Width);
   }
   if (Type->isRealFloatingType()) {
-    const llvm::fltSemantics *Semantics = nullptr;
+    const fltSemantics *Semantics = nullptr;
     if (Type->isSpecificBuiltinType(clang::BuiltinType::Half) ||
         Type->isSpecificBuiltinType(clang::BuiltinType::Float16))
       return Module.Types.addFloat(semir::FloatKind::Half);
@@ -199,11 +199,11 @@ semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
       Semantics = &AST->getTargetInfo().getLongDoubleFormat();
     else if (Type->isSpecificBuiltinType(clang::BuiltinType::Ibm128))
       Semantics = &AST->getTargetInfo().getIbm128Format();
-    if (Semantics == &llvm::APFloat::x87DoubleExtended())
+    if (Semantics == &APFloat::x87DoubleExtended())
       return Module.Types.addFloat(semir::FloatKind::X86_FP80);
-    if (Semantics == &llvm::APFloat::IEEEquad())
+    if (Semantics == &APFloat::IEEEquad())
       return Module.Types.addFloat(semir::FloatKind::FP128);
-    if (Semantics == &llvm::APFloat::PPCDoubleDouble())
+    if (Semantics == &APFloat::PPCDoubleDouble())
       return Module.Types.addFloat(semir::FloatKind::PPC_FP128);
     return Module.Types.addFloat(
         Type->isSpecificBuiltinType(clang::BuiltinType::LongDouble)
@@ -227,7 +227,7 @@ semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
   if (auto *Enum = Type->getAs<clang::EnumType>())
     return getEnumType(Enum->getDecl());
   if (auto *Array = Type->getAsArrayTypeUnsafe()) {
-    if (auto *Constant = llvm::dyn_cast<clang::ConstantArrayType>(Array))
+    if (auto *Constant = dyn_cast<clang::ConstantArrayType>(Array))
       return Module.Types.addArray(convertCType(Constant->getElementType()),
                                    Constant->getSize().getZExtValue());
     return Module.Types.addPointer(0);
@@ -237,7 +237,7 @@ semir::TypeId CImporter::Impl::convertCType(clang::QualType Type) {
                                   Vector->getNumElements(), false);
   }
   if (auto *Function = Type->getAs<clang::FunctionProtoType>()) {
-    llvm::SmallVector<semir::TypeId, 8> Params;
+    SmallVector<semir::TypeId, 8> Params;
     Params.reserve(Function->getNumParams());
     for (clang::QualType Param : Function->getParamTypes())
       Params.push_back(convertCType(Param));
@@ -266,7 +266,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     uint64_t Align = 1;
     bool BitField = false;
   };
-  llvm::SmallVector<Field, 8> Fields;
+  SmallVector<Field, 8> Fields;
   Fields.reserve(Decl->getNumFields());
   bool Unsupported = false;
   for (clang::FieldDecl *FieldDecl : Decl->fields()) {
@@ -309,8 +309,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
   uint64_t NaturalSize = 0;
   for (const Field &Field : Fields) {
     PackedMatches &= Field.Offset == PackedOffset;
-    NaturalOffset =
-        llvm::alignTo(NaturalOffset, std::max<uint64_t>(Field.Align, 1));
+    NaturalOffset = alignTo(NaturalOffset, std::max<uint64_t>(Field.Align, 1));
     NaturalMatches &= Field.Offset == NaturalOffset;
     PackedOffset += Field.Size;
     NaturalOffset += Field.Size;
@@ -318,7 +317,7 @@ CImporter::Impl::buildCRecordLayout(clang::RecordDecl *Decl) {
     NaturalSize = NaturalOffset;
     MaxAlign = std::max(MaxAlign, Field.Align);
   }
-  NaturalSize = llvm::alignTo(NaturalSize, MaxAlign);
+  NaturalSize = alignTo(NaturalSize, MaxAlign);
   if (PackedMatches && Size == PackedSize && Align == 1) {
     Layout.Packed = true;
   } else if (!(NaturalMatches && Size == NaturalSize && Align == MaxAlign)) {

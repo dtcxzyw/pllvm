@@ -2,6 +2,8 @@
 
 #include "SemaProcMacroContext.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
@@ -125,7 +127,7 @@ Sema::Impl::ProcValue Sema::Impl::evalProcArg(TokenCursor &Cursor) {
 }
 
 void Sema::Impl::reportBuilderError(TokenIndex Location,
-                                    llvm::ArrayRef<std::string> Args) {
+                                    ArrayRef<std::string> Args) {
   if (!Args.empty())
     ProcLastError = Args[0];
   error(DiagnosticID::err_builder, Location, Args);
@@ -133,7 +135,7 @@ void Sema::Impl::reportBuilderError(TokenIndex Location,
 
 std::optional<Sema::Impl::ProcValue>
 Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
-                                    llvm::StringRef Callee) {
+                                    StringRef Callee) {
   auto &Args = Context.Args;
   ProcValue Result;
   auto InstructionValue = [&](semir::InstId Instance) -> ProcValue {
@@ -157,9 +159,9 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
   };
   if (Callee == "@pllvm.function_count" || Callee == "@pllvm.global_count") {
     Result.ValueKind = ProcValue::Kind::Integer;
-    Result.Integer = llvm::APInt(64, Callee == "@pllvm.function_count"
-                                         ? Module.Functions.size()
-                                         : Module.Globals.size());
+    Result.Integer =
+        APInt(64, Callee == "@pllvm.function_count" ? Module.Functions.size()
+                                                    : Module.Globals.size());
     return Result;
   }
   if (Callee == "@pllvm.module_function" || Callee == "@pllvm.module_global") {
@@ -193,7 +195,7 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
   if (Callee == "@pllvm.lookup_function" || Callee == "@pllvm.lookup_global") {
     if (!Context.require(1))
       return Result;
-    llvm::StringRef Name = Context.symbolText(0);
+    StringRef Name = Context.symbolText(0);
     if (Callee == "@pllvm.lookup_function") {
       auto Found = FunctionNames.find(Name);
       if (Found != FunctionNames.end()) {
@@ -242,7 +244,7 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
                 ++Count;
     }
     Result.ValueKind = ProcValue::Kind::Integer;
-    Result.Integer = llvm::APInt(64, Count);
+    Result.Integer = APInt(64, Count);
     return Result;
   }
   if (Callee == "@pllvm.function_param" || Callee == "@pllvm.function_block" ||
@@ -312,13 +314,13 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
       return Result;
     if (Callee == "@pllvm.instruction_opcode") {
       Result.ValueKind = ProcValue::Kind::Integer;
-      Result.Integer = llvm::APInt(
-          64, static_cast<uint32_t>(
-                  Module.Insts.get(semir::InstId(Value.Data)).Kind));
+      Result.Integer =
+          APInt(64, static_cast<uint32_t>(
+                        Module.Insts.get(semir::InstId(Value.Data)).Kind));
     } else {
       Result.ValueKind = ProcValue::Kind::Integer;
       Result.Integer =
-          llvm::APInt(64, Module.Insts.get(semir::InstId(Value.Data)).Flags);
+          APInt(64, Module.Insts.get(semir::InstId(Value.Data)).Flags);
     }
     return Result;
   }
@@ -341,7 +343,7 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
         for (semir::Function &Function : Module.Functions)
           for (semir::BlockId Block : Function.Blocks) {
             auto &Instructions = Module.Blocks.get(Block).Insts;
-            llvm::erase_if(Instructions, [&](semir::InstId Candidate) {
+            erase_if(Instructions, [&](semir::InstId Candidate) {
               return Candidate == Instance;
             });
           }
@@ -355,9 +357,8 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
       semir::FunctionId Parent = Module.Blocks.get(Block).Parent;
       if (Parent.isValid()) {
         auto &Blocks = Module.Functions[Parent.getRawEncoding()].Blocks;
-        llvm::erase_if(Blocks, [&](semir::BlockId Candidate) {
-          return Candidate == Block;
-        });
+        erase_if(Blocks,
+                 [&](semir::BlockId Candidate) { return Candidate == Block; });
       }
     }
     return Result;
@@ -395,7 +396,7 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
     for (size_t F = 0; F != Module.Functions.size(); ++F)
       for (semir::BlockId Block : Module.Functions[F].Blocks)
         for (semir::InstId Instance : Module.Blocks.get(Block).Insts) {
-          llvm::SmallVector<semir::ValueId, 4> Operands(
+          SmallVector<semir::ValueId, 4> Operands(
               Module.Insts.getOperands(Instance));
           bool Changed = false;
           for (semir::ValueId &Operand : Operands)
@@ -412,11 +413,10 @@ Sema::Impl::evalProcModuleQueryCall(ProcMacroContext &Context,
 }
 
 Sema::Impl::ProcValue
-Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
-                               llvm::ArrayRef<ProcValue> Arguments,
+Sema::Impl::evalProcCallValues(StringRef Callee, ArrayRef<ProcValue> Arguments,
                                TokenIndex Location) {
   ProcValue Result;
-  llvm::SmallVector<ProcValue, 8> Args(Arguments.begin(), Arguments.end());
+  SmallVector<ProcValue, 8> Args(Arguments.begin(), Arguments.end());
   Location = normalizeExecutionLocation(Location);
   ProcMacroContext Context(*this, Args, Location);
   for (const ProcValue &Argument : Args) {
@@ -431,8 +431,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
 
   std::string RewrittenCallee;
   if (Callee.starts_with("@pllvm.meta.")) {
-    llvm::StringRef Suffix =
-        Callee.drop_front(llvm::StringRef("@pllvm.meta.").size());
+    StringRef Suffix = Callee.drop_front(StringRef("@pllvm.meta.").size());
     auto TypeArgument = [&](size_t Index) -> std::optional<semir::TypeId> {
       if (Args.size() <= Index ||
           Args[Index].ValueKind != ProcValue::Kind::Type)
@@ -448,9 +447,9 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       }
       Result.ValueKind = ProcValue::Kind::Integer;
       if (Suffix == "type_size")
-        Result.Integer = llvm::APInt(64, getTypeSize(*Type));
+        Result.Integer = APInt(64, getTypeSize(*Type));
       else if (Suffix == "type_align")
-        Result.Integer = llvm::APInt(64, getTypeAlign(*Type));
+        Result.Integer = APInt(64, getTypeAlign(*Type));
       else {
         semir::TypeKind Kind = Module.Types.get(*Type).Kind;
         bool Matches = false;
@@ -470,7 +469,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
           Matches = Kind == semir::TypeKind::Struct;
         else if (Suffix == "type_is_function")
           Matches = Kind == semir::TypeKind::Function;
-        Result.Integer = llvm::APInt(64, Matches ? 1 : 0);
+        Result.Integer = APInt(64, Matches ? 1 : 0);
       }
       return Result;
     }
@@ -485,16 +484,16 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       }
       uint64_t Actual =
           Suffix.starts_with("size") ? getTypeSize(*Type) : getTypeAlign(*Type);
-      llvm::APInt ExpectedValue = Args[1].Integer;
+      APInt ExpectedValue = Args[1].Integer;
       bool Matches;
       if (Suffix.ends_with("_is"))
-        Matches = ExpectedValue == llvm::APInt(64, Actual);
+        Matches = ExpectedValue == APInt(64, Actual);
       else if (Suffix.ends_with("_le"))
-        Matches = llvm::APInt(64, Actual).ule(ExpectedValue);
+        Matches = APInt(64, Actual).ule(ExpectedValue);
       else
-        Matches = llvm::APInt(64, Actual).uge(ExpectedValue);
+        Matches = APInt(64, Actual).uge(ExpectedValue);
       Result.ValueKind = ProcValue::Kind::Integer;
-      Result.Integer = llvm::APInt(64, Matches ? 1 : 0);
+      Result.Integer = APInt(64, Matches ? 1 : 0);
       return Result;
     }
     if (Suffix == "field_index_is" || Suffix == "field_offset_is") {
@@ -516,14 +515,14 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       }
       bool Matches = false;
       if (Suffix == "field_index_is") {
-        Matches = Args[2].Integer == llvm::APInt(64, *Index);
+        Matches = Args[2].Integer == APInt(64, *Index);
       } else {
         std::optional<uint64_t> Offset = semir::getStructFieldOffset(
             Module, *Type, *Index, ConfigData.getPointerWidth());
-        Matches = Offset && Args[2].Integer == llvm::APInt(64, *Offset);
+        Matches = Offset && Args[2].Integer == APInt(64, *Offset);
       }
       Result.ValueKind = ProcValue::Kind::Integer;
-      Result.Integer = llvm::APInt(64, Matches ? 1 : 0);
+      Result.Integer = APInt(64, Matches ? 1 : 0);
       return Result;
     }
     if (Suffix == "struct_field_count" || Suffix == "array_length" ||
@@ -536,13 +535,13 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       const semir::Type &Record = Module.Types.get(*Type);
       Result.ValueKind = ProcValue::Kind::Integer;
       if (Suffix == "struct_field_count")
-        Result.Integer = llvm::APInt(
+        Result.Integer = APInt(
             64, Record.Kind == semir::TypeKind::Struct ? Record.Data1 : 0);
       else if (Suffix == "array_length")
-        Result.Integer = llvm::APInt(
-            64, Record.Kind == semir::TypeKind::Array ? Record.Data1 : 0);
+        Result.Integer =
+            APInt(64, Record.Kind == semir::TypeKind::Array ? Record.Data1 : 0);
       else
-        Result.Integer = llvm::APInt(
+        Result.Integer = APInt(
             64, Record.Kind == semir::TypeKind::Function ? Record.Data2 : 0);
       return Result;
     }
@@ -563,7 +562,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       }
       Result.ValueKind = ProcValue::Kind::Integer;
       if (Suffix == "field_index") {
-        Result.Integer = llvm::APInt(64, *Index);
+        Result.Integer = APInt(64, *Index);
       } else {
         std::optional<uint64_t> Offset = semir::getStructFieldOffset(
             Module, *Type, *Index, ConfigData.getPointerWidth());
@@ -572,7 +571,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
               Location, {"cannot compute the offset of this struct field"});
           return Result;
         }
-        Result.Integer = llvm::APInt(64, *Offset);
+        Result.Integer = APInt(64, *Offset);
       }
       return Result;
     }
@@ -616,7 +615,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
       }
       Result.ValueKind = ProcValue::Kind::Integer;
       Result.Integer =
-          llvm::APInt(64, static_cast<uint32_t>(Module.Types.get(*Type).Kind));
+          APInt(64, static_cast<uint32_t>(Module.Types.get(*Type).Kind));
       return Result;
     }
     if (Suffix == "require_true" || Suffix == "require_false") {
@@ -704,31 +703,31 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
   if (Callee == "@pllvm.clear_error") {
     ProcLastError.clear();
     Result.ValueKind = ProcValue::Kind::Integer;
-    Result.Integer = llvm::APInt(64, 1);
+    Result.Integer = APInt(64, 1);
     return Result;
   }
   if (Callee == "@pllvm.is_valid") {
     bool Valid = !Args.empty() && Context.isValidValue(Args[0]);
     Result.ValueKind = ProcValue::Kind::Integer;
-    Result.Integer = llvm::APInt(64, Valid ? 1 : 0);
+    Result.Integer = APInt(64, Valid ? 1 : 0);
     return Result;
   }
   if (Callee == "@pllvm.verify_module") {
-    llvm::LLVMContext Context;
+    LLVMContext Context;
     LoweringOptions LoweringOpts;
     LoweringOpts.TargetTriple = Options.TargetTriple;
     if (LoweringOpts.TargetTriple.empty())
-      LoweringOpts.TargetTriple = llvm::sys::getDefaultTargetTriple();
+      LoweringOpts.TargetTriple = sys::getDefaultTargetTriple();
     LoweringOpts.DataLayout = Options.DataLayout;
     LoweringOpts.ModuleName = Module.ModulePath;
     auto Lowered = lowerToLLVM(Module, Context, LoweringOpts);
     Result.ValueKind = ProcValue::Kind::Integer;
     if (!Lowered) {
-      std::string Message = llvm::toString(Lowered.takeError());
+      std::string Message = toString(Lowered.takeError());
       reportBuilderError(Location, {"verify_module: " + Message});
-      Result.Integer = llvm::APInt(64, 0);
+      Result.Integer = APInt(64, 0);
     } else {
-      Result.Integer = llvm::APInt(64, 1);
+      Result.Integer = APInt(64, 1);
     }
     return Result;
   }
@@ -767,7 +766,7 @@ Sema::Impl::evalProcCallValues(llvm::StringRef Callee,
                          {"function_type result is not a valid type handle"});
       return Result;
     }
-    llvm::SmallVector<semir::TypeId, 0> Params;
+    SmallVector<semir::TypeId, 0> Params;
     for (uint64_t Id : Args[1].Elements) {
       if (Id >= Module.Types.size()) {
         reportBuilderError(Location,

@@ -3,6 +3,8 @@
 
 #include "pllvm/Parse/Parser.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 SyntaxFragment SyntaxBuilder::collect(const TokenizedBuffer &Tokens,
@@ -19,7 +21,7 @@ SyntaxFragment SyntaxBuilder::collect(const TokenizedBuffer &Tokens,
 }
 
 void SyntaxBuilder::append(SyntaxFragment &Fragment, Token Token,
-                           llvm::StringRef Spelling, uint32_t Line) {
+                           StringRef Spelling, uint32_t Line) {
   Fragment.Tokens.push_back(Token);
   uint32_t Position = static_cast<uint32_t>(Fragment.Tokens.size() - 1);
   Fragment.Spellings.push_back(Spelling.str());
@@ -27,9 +29,8 @@ void SyntaxBuilder::append(SyntaxFragment &Fragment, Token Token,
 }
 
 void SyntaxBuilder::splice(SyntaxFragment &Destination,
-                           const SyntaxFragment &Source,
-                           llvm::StringRef Prefix) {
-  llvm::StringMap<std::string> Renames;
+                           const SyntaxFragment &Source, StringRef Prefix) {
+  StringMap<std::string> Renames;
   for (uint32_t I = 0; I != Source.Tokens.size(); ++I) {
     Token Token = Source.Tokens[I];
     std::string Text = I < Source.Spellings.size() ? Source.Spellings[I] : "";
@@ -55,11 +56,11 @@ bool SyntaxBuilder::buildParsedFragment(SyntaxFragment &Fragment,
                                         DiagnosticEngine &Diagnostics,
                                         FragmentContext Context) {
   bool FunctionBody = Context == FragmentContext::FunctionBody;
-  llvm::SmallVector<Token, 0> Tokens;
-  llvm::DenseMap<uint32_t, std::string> Spellings;
-  llvm::DenseMap<uint32_t, uint32_t> Lines;
+  SmallVector<Token, 0> Tokens;
+  DenseMap<uint32_t, std::string> Spellings;
+  DenseMap<uint32_t, uint32_t> Lines;
   Fragment.ParsedToRaw.clear();
-  auto AddToken = [&](TokenKind Kind, llvm::StringRef Spelling, uint32_t Line,
+  auto AddToken = [&](TokenKind Kind, StringRef Spelling, uint32_t Line,
                       uint32_t RawIndex) {
     uint32_t Index = static_cast<uint32_t>(Tokens.size());
     Tokens.push_back(Token{Kind, 0, 0});
@@ -103,23 +104,21 @@ bool SyntaxBuilder::buildParsedFragment(SyntaxFragment &Fragment,
 
 bool SyntaxBuilder::buildTemplateFragment(
     SyntaxFragment &Fragment, const QuoteTemplate &QuoteTemplate,
-    llvm::ArrayRef<TemplateSlot> RuntimeSlots,
-    llvm::ArrayRef<ParsedCodeArgument> CodeArguments,
-    llvm::ArrayRef<Token> FinalTokens,
-    const llvm::DenseMap<uint32_t, std::string> &Synthetics,
-    const llvm::DenseMap<uint32_t, uint32_t> &Lines,
-    SourceManager &SourceManager, FileID File, DiagnosticEngine &Diagnostics,
-    FragmentContext Context) {
+    ArrayRef<TemplateSlot> RuntimeSlots,
+    ArrayRef<ParsedCodeArgument> CodeArguments, ArrayRef<Token> FinalTokens,
+    const DenseMap<uint32_t, std::string> &Synthetics,
+    const DenseMap<uint32_t, uint32_t> &Lines, SourceManager &SourceManager,
+    FileID File, DiagnosticEngine &Diagnostics, FragmentContext Context) {
   (void)Diagnostics;
   const bool FunctionBody = Context == FragmentContext::FunctionBody;
   std::shared_ptr<ParsedFile> ParsedTemplate =
       FunctionBody ? QuoteTemplate.Body : QuoteTemplate.Module;
-  const llvm::SmallVector<QuoteTemplate::Slot, 0> &TemplateSlots =
+  const SmallVector<QuoteTemplate::Slot, 0> &TemplateSlots =
       FunctionBody ? QuoteTemplate.BodySlots : QuoteTemplate.ModuleSlots;
-  const llvm::SmallVector<uint32_t, 0> &TemplateToSlot =
+  const SmallVector<uint32_t, 0> &TemplateToSlot =
       FunctionBody ? QuoteTemplate.BodyTokenSlot
                    : QuoteTemplate.ModuleTokenSlot;
-  const llvm::SmallVector<uint32_t, 0> &ParsedToTemplate =
+  const SmallVector<uint32_t, 0> &ParsedToTemplate =
       FunctionBody ? QuoteTemplate.BodyToTemplate
                    : QuoteTemplate.ModuleToTemplate;
   if (!ParsedTemplate || RuntimeSlots.size() != TemplateSlots.size() ||
@@ -140,23 +139,23 @@ bool SyntaxBuilder::buildTemplateFragment(
       return false;
   }
 
-  llvm::SmallVector<Token, 0> ParsedTokens;
-  llvm::DenseMap<uint32_t, std::string> ParsedSpellings;
-  llvm::DenseMap<uint32_t, uint32_t> ParsedLines;
-  llvm::SmallVector<uint32_t, 0> ParsedToRaw;
-  llvm::SmallVector<uint32_t, 0> ParsedBegin(ParsedTemplate->Tokens.size(),
-                                             TokenIndex::InvalidIndex);
-  llvm::SmallVector<uint32_t, 0> ParsedEnd(ParsedTemplate->Tokens.size(),
-                                           TokenIndex::InvalidIndex);
-  llvm::SmallVector<uint32_t, 0> SlotFinalBegin(TemplateSlots.size(),
-                                                TokenIndex::InvalidIndex);
-  llvm::SmallVector<uint32_t, 0> SlotFinalEnd(TemplateSlots.size(),
-                                              TokenIndex::InvalidIndex);
-  llvm::SmallVector<uint32_t, 0> RawToFinal(FinalTokens.size(),
-                                            TokenIndex::InvalidIndex);
+  SmallVector<Token, 0> ParsedTokens;
+  DenseMap<uint32_t, std::string> ParsedSpellings;
+  DenseMap<uint32_t, uint32_t> ParsedLines;
+  SmallVector<uint32_t, 0> ParsedToRaw;
+  SmallVector<uint32_t, 0> ParsedBegin(ParsedTemplate->Tokens.size(),
+                                       TokenIndex::InvalidIndex);
+  SmallVector<uint32_t, 0> ParsedEnd(ParsedTemplate->Tokens.size(),
+                                     TokenIndex::InvalidIndex);
+  SmallVector<uint32_t, 0> SlotFinalBegin(TemplateSlots.size(),
+                                          TokenIndex::InvalidIndex);
+  SmallVector<uint32_t, 0> SlotFinalEnd(TemplateSlots.size(),
+                                        TokenIndex::InvalidIndex);
+  SmallVector<uint32_t, 0> RawToFinal(FinalTokens.size(),
+                                      TokenIndex::InvalidIndex);
 
-  auto AppendParsedToken = [&](Token Token, llvm::StringRef Spelling,
-                               uint32_t Line, uint32_t Raw) {
+  auto AppendParsedToken = [&](Token Token, StringRef Spelling, uint32_t Line,
+                               uint32_t Raw) {
     uint32_t Index = static_cast<uint32_t>(ParsedTokens.size());
     ParsedTokens.push_back(Token);
     ParsedSpellings[Index] = Spelling.str();
@@ -166,10 +165,9 @@ bool SyntaxBuilder::buildTemplateFragment(
   };
   // DenseMap::lookup returns an owning string for every token, including the
   // many without a synthetic spelling.
-  auto SyntheticAt = [&](uint32_t Index) -> llvm::StringRef {
+  auto SyntheticAt = [&](uint32_t Index) -> StringRef {
     auto It = Synthetics.find(Index);
-    return It == Synthetics.end() ? llvm::StringRef()
-                                  : llvm::StringRef(It->second);
+    return It == Synthetics.end() ? StringRef() : StringRef(It->second);
   };
 
   for (uint32_t Index = 0; Index != ParsedTemplate->Tokens.size(); ++Index) {
@@ -211,7 +209,7 @@ bool SyntaxBuilder::buildTemplateFragment(
                                std::move(ParsedSpellings),
                                std::move(ParsedLines));
   ParseTree FinalTree;
-  llvm::SmallVector<NodeId, 0> FinalItems;
+  SmallVector<NodeId, 0> FinalItems;
 
   auto MapTemplateBegin = [&](TokenIndex Token) -> TokenIndex {
     uint32_t Index = Token.getRawEncoding();
@@ -243,10 +241,9 @@ bool SyntaxBuilder::buildTemplateFragment(
     return static_cast<int>(SlotIndex);
   };
 
-  auto CloneSubtree =
-      [&](const ParseTree &Source, NodeId Root,
-          llvm::function_ref<TokenIndex(uint32_t)> BeginMap,
-          llvm::function_ref<TokenIndex(uint32_t)> EndMap) -> NodeId {
+  auto CloneSubtree = [&](const ParseTree &Source, NodeId Root,
+                          function_ref<TokenIndex(uint32_t)> BeginMap,
+                          function_ref<TokenIndex(uint32_t)> EndMap) -> NodeId {
     if (!Root.isValid())
       return NodeId();
     uint32_t End = Root.getRawEncoding();
@@ -318,7 +315,7 @@ bool SyntaxBuilder::buildTemplateFragment(
           }
         if (!ArgumentFunction.isValid())
           continue;
-        llvm::SmallVector<NodeId, 0> ArgumentBlocks;
+        SmallVector<NodeId, 0> ArgumentBlocks;
         for (NodeId Block : Argument.Parsed->Tree.children(ArgumentFunction))
           if (Argument.Parsed->Tree.getNodeKind(Block) == NodeKind::BasicBlock)
             ArgumentBlocks.push_back(Block);
@@ -358,7 +355,7 @@ bool SyntaxBuilder::buildTemplateFragment(
       }
 
       uint32_t BlockFirstChild = static_cast<uint32_t>(FinalTree.size());
-      llvm::SmallVector<std::pair<uint32_t, NodeId>, 0> PendingBlocks;
+      SmallVector<std::pair<uint32_t, NodeId>, 0> PendingBlocks;
       for (NodeId Instruction : Instructions) {
         int SlotIndex =
             CodeSlotAt(ParsedTemplate->Tree.getTokenIndex(Instruction));
@@ -509,10 +506,10 @@ bool SyntaxBuilder::buildTemplateFragment(
 }
 
 bool SyntaxBuilder::concatenateParsedFragments(
-    llvm::ArrayRef<SyntaxFragment> Sections, bool FunctionBody,
+    ArrayRef<SyntaxFragment> Sections, bool FunctionBody,
     SourceManager &SourceManager, FileID File,
     std::shared_ptr<ParsedFile> &Parsed,
-    llvm::SmallVectorImpl<uint32_t> &ParsedToRaw) {
+    SmallVectorImpl<uint32_t> &ParsedToRaw) {
   if (Sections.empty())
     return false;
   for (const SyntaxFragment &Section : Sections)
@@ -520,14 +517,14 @@ bool SyntaxBuilder::concatenateParsedFragments(
         Section.ParsedToRaw.size() != Section.Parsed->Tokens.size())
       return false;
 
-  llvm::SmallVector<Token, 0> Tokens;
-  llvm::DenseMap<uint32_t, std::string> Spellings;
-  llvm::DenseMap<uint32_t, uint32_t> Lines;
-  llvm::SmallVector<uint32_t, 0> Raw;
-  llvm::SmallVector<llvm::SmallVector<uint32_t, 0>, 0> Maps(Sections.size());
+  SmallVector<Token, 0> Tokens;
+  DenseMap<uint32_t, std::string> Spellings;
+  DenseMap<uint32_t, uint32_t> Lines;
+  SmallVector<uint32_t, 0> Raw;
+  SmallVector<SmallVector<uint32_t, 0>, 0> Maps(Sections.size());
   for (size_t I = 0; I != Sections.size(); ++I)
     Maps[I].assign(Sections[I].Parsed->Tokens.size(), TokenIndex::InvalidIndex);
-  auto AppendToken = [&](Token Token, llvm::StringRef Spelling, uint32_t Line,
+  auto AppendToken = [&](Token Token, StringRef Spelling, uint32_t Line,
                          uint32_t RawIndex) {
     uint32_t Index = static_cast<uint32_t>(Tokens.size());
     Tokens.push_back(Token);
@@ -536,7 +533,7 @@ bool SyntaxBuilder::concatenateParsedFragments(
     Raw.push_back(RawIndex);
     return Index;
   };
-  auto MapToken = [&](const llvm::SmallVector<uint32_t, 0> &Map,
+  auto MapToken = [&](const SmallVector<uint32_t, 0> &Map,
                       TokenIndex Token) -> TokenIndex {
     uint32_t Index = Token.getRawEncoding();
     if (Index >= Map.size() || Map[Index] == TokenIndex::InvalidIndex)
@@ -562,7 +559,7 @@ bool SyntaxBuilder::concatenateParsedFragments(
     AppendToken(Token{TokenKind::Eof, 0, 0}, "", 0, TokenIndex::InvalidIndex);
 
     ParseTree Tree;
-    llvm::SmallVector<NodeId, 0> Items;
+    SmallVector<NodeId, 0> Items;
     for (size_t SectionIndex = 0; SectionIndex != Sections.size();
          ++SectionIndex) {
       const SyntaxFragment &Section = Sections[SectionIndex];
@@ -646,9 +643,9 @@ bool SyntaxBuilder::concatenateParsedFragments(
   struct BlockData {
     size_t Section = 0;
     NodeId Block;
-    llvm::SmallVector<std::pair<size_t, NodeId>, 0> Instructions;
+    SmallVector<std::pair<size_t, NodeId>, 0> Instructions;
   };
-  llvm::SmallVector<BlockData, 0> Blocks;
+  SmallVector<BlockData, 0> Blocks;
   for (size_t SectionIndex = 0; SectionIndex != Sections.size();
        ++SectionIndex) {
     const SyntaxFragment &Section = Sections[SectionIndex];
@@ -709,7 +706,7 @@ bool SyntaxBuilder::concatenateParsedFragments(
     End = Tree.getNode(NodeId(static_cast<uint32_t>(Tree.size() - 1))).EndToken;
   NodeId Function =
       Tree.addNode(NodeKind::FunctionDefinition, Start, End, FirstChild);
-  llvm::SmallVector<NodeId, 0> Items;
+  SmallVector<NodeId, 0> Items;
   Items.push_back(Function);
   Parsed = std::make_shared<ParsedFile>(
       ParsedFile{TokenizedBuffer(SourceManager, File, std::move(Tokens),
@@ -723,7 +720,7 @@ TokenizedBuffer SyntaxBuilder::materialize(SourceManager &SourceManager,
                                            FileID File, SyntaxFragment Fragment,
                                            uint32_t EofOffset) const {
   Fragment.Tokens.push_back(Token{TokenKind::Eof, EofOffset, 0});
-  llvm::DenseMap<uint32_t, std::string> Spellings;
+  DenseMap<uint32_t, std::string> Spellings;
   for (uint32_t I = 0; I != Fragment.Spellings.size(); ++I)
     Spellings[I] = std::move(Fragment.Spellings[I]);
   return TokenizedBuffer(SourceManager, File, std::move(Fragment.Tokens),

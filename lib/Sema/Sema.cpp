@@ -2,16 +2,18 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 Sema::Impl::Impl(SourceManager &SourceManager, ParsedFile &Parsed,
                  DiagnosticEngine &Diagnostics, SemaOptions SemaConfig)
     : SourceManagerRef(SourceManager), Parsed(Parsed), Diagnostics(Diagnostics),
       Options(std::move(SemaConfig)) {
-  llvm::StringRef Triple = Options.TargetTriple;
+  StringRef Triple = Options.TargetTriple;
   std::string DefaultTriple;
   if (Triple.empty()) {
-    DefaultTriple = llvm::sys::getDefaultTargetTriple();
+    DefaultTriple = sys::getDefaultTargetTriple();
     Triple = DefaultTriple;
   }
   PointerWidth = llvm::Triple(Triple).isArch64Bit() ? 64 : 32;
@@ -24,8 +26,8 @@ Sema::Impl::Impl(SourceManager &SourceManager, ParsedFile &Parsed,
       ConfigData.define(Definition);
       continue;
     }
-    llvm::StringRef Name = llvm::StringRef(Definition).take_front(Equals);
-    llvm::StringRef Value = llvm::StringRef(Definition).drop_front(Equals + 1);
+    StringRef Name = StringRef(Definition).take_front(Equals);
+    StringRef Value = StringRef(Definition).drop_front(Equals + 1);
     if (Name == "feature")
       ConfigData.defineFeature(Value);
     else
@@ -42,12 +44,11 @@ void Sema::Impl::run() {
   validateSourceAttributes();
   prepareTypes();
   bool HasCHeader = false;
-  llvm::StringSet<> CIncludes;
+  StringSet<> CIncludes;
   for (NodeId Item : Parsed.Items) {
     if (!isEnabled(Item))
       continue;
-    llvm::SmallVector<std::string, 0> Headers =
-        getAttributeStrings(Item, "c_header");
+    SmallVector<std::string, 0> Headers = getAttributeStrings(Item, "c_header");
     if (Headers.size() > 1 || (Headers.size() == 1 && HasCHeader)) {
       error(DiagnosticID::err_duplicate_attribute, Item, {"c_header"});
     } else if (!Headers.empty()) {
@@ -102,14 +103,14 @@ void Sema::Impl::run() {
   prepareBuiltinGlobals();
   for (const auto &Entry : Templates) {
     const TemplateDef &Definition = Entry.getValue();
-    llvm::StringRef Name = Entry.getKey();
+    StringRef Name = Entry.getKey();
     if (!FunctionNames.count(Name) && !GlobalNames.count(Name) &&
         !AliasIds.count(Name))
       continue;
     const ParsedFile &File = Definition.File ? *Definition.File : Parsed;
     SourceLocation Location =
         File.Tokens.getLocation(File.Tree.getTokenIndex(Definition.Node));
-    llvm::SmallVector<std::string, 1> Args{Name.str()};
+    SmallVector<std::string, 1> Args{Name.str()};
     Diagnostics.report(DiagnosticID::err_template_name_collision, Location,
                        Args);
   }
@@ -134,7 +135,7 @@ void Sema::Impl::run() {
     if (Info.SourceModule)
       ActiveTemplateModule = Info.SourceModule;
     bool HasMetadata = !Info.MetadataDefs.empty();
-    llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+    StringMap<semir::MetadataId> SavedMetadataDefs;
     if (HasMetadata) {
       SavedMetadataDefs.swap(MetadataDefs);
       MetadataDefs = Info.MetadataDefs;
@@ -152,7 +153,7 @@ void Sema::Impl::run() {
       ParsedFile *SavedFile = ActiveFile;
       if (Info.File)
         ActiveFile = Info.File;
-      llvm::scope_exit RestoreFile([&] { ActiveFile = SavedFile; });
+      scope_exit RestoreFile([&] { ActiveFile = SavedFile; });
       const semir::Function &Function =
           Module.Functions[Info.ID.getRawEncoding()];
       if (Function.MayUnwind)
@@ -177,8 +178,7 @@ void Sema::Impl::run() {
             break;
           if (Inst.Kind != semir::Opcode::Call)
             continue;
-          llvm::ArrayRef<semir::ValueId> Operands =
-              Module.Insts.getOperands(InstId);
+          ArrayRef<semir::ValueId> Operands = Module.Insts.getOperands(InstId);
           if (Operands.empty())
             continue;
           if (!Operands[0].isValid())
@@ -213,10 +213,10 @@ void Sema::Impl::run() {
   }
 
   {
-    llvm::StringMap<semir::ValueId> SavedValues;
+    StringMap<semir::ValueId> SavedValues;
     SavedValues.swap(NamedValues);
     std::vector<std::string> SavedBlockLabels = std::move(NamedBlockLabels);
-    llvm::DenseMap<llvm::StringRef, semir::BlockId> SavedBlocks;
+    DenseMap<StringRef, semir::BlockId> SavedBlocks;
     SavedBlocks.swap(NamedBlocks);
     for (NodeId Item : Parsed.Items) {
       if (this->syntax().Tree.getNodeKind(Item) != NodeKind::MetaItem)
@@ -264,12 +264,12 @@ void Sema::Impl::run() {
 
   if (!Diagnostics.hasErrors()) {
     for (const ImportedModule &Import : Options.ImportedModules) {
-      if (llvm::StringRef(Import.Path).starts_with("pllvm."))
+      if (StringRef(Import.Path).starts_with("pllvm."))
         continue;
       // Collect every name this import asks us to check, then scan the file
       // at most once for all of them.  Scanning per name made an unused glob
       // import quadratic in the number of exposed names.
-      llvm::SmallVector<llvm::StringRef, 0> Keys;
+      SmallVector<StringRef, 0> Keys;
       if (Import.Selected.empty()) {
         Keys.append(Import.ExposedNames.begin(), Import.ExposedNames.end());
       } else {
@@ -277,7 +277,7 @@ void Sema::Impl::run() {
           Keys.push_back(Selected.second.empty() ? Selected.first
                                                  : Selected.second);
       }
-      llvm::SmallVector<bool, 0> Used(Keys.size(), false);
+      SmallVector<bool, 0> Used(Keys.size(), false);
       size_t Remaining = 0;
       for (size_t I = 0; I != Keys.size(); ++I) {
         if (UsedImportedSymbols.contains(Keys[I]))
@@ -286,12 +286,12 @@ void Sema::Impl::run() {
           ++Remaining;
       }
       if (Remaining != 0) {
-        llvm::StringMap<llvm::SmallVector<unsigned, 1>> Pending;
+        StringMap<SmallVector<unsigned, 1>> Pending;
         for (size_t I = 0; I != Keys.size(); ++I)
           if (!Used[I])
             Pending[Keys[I]].push_back(static_cast<unsigned>(I));
         LineCol ImportLine = SourceManagerRef.getLineCol(Import.Location);
-        auto Mark = [&](llvm::StringRef Candidate) {
+        auto Mark = [&](StringRef Candidate) {
           auto Found = Pending.find(Candidate);
           if (Found == Pending.end())
             return;
@@ -306,13 +306,13 @@ void Sema::Impl::run() {
           TokenIndex Index(I);
           if (Parsed.Tokens.getLine(Index) == ImportLine.Line)
             continue;
-          llvm::StringRef Spelling = Parsed.Tokens.getSpelling(Index);
+          StringRef Spelling = Parsed.Tokens.getSpelling(Index);
           if (!Spelling.empty() &&
               (Spelling.front() == '@' || Spelling.front() == '%' ||
                Spelling.front() == '$'))
             Spelling = Spelling.drop_front();
           Mark(Spelling);
-          for (size_t Dot = Spelling.find('.'); Dot != llvm::StringRef::npos;
+          for (size_t Dot = Spelling.find('.'); Dot != StringRef::npos;
                Dot = Spelling.find('.', Dot + 1))
             Mark(Spelling.substr(Dot + 1));
         }
@@ -342,11 +342,11 @@ void Sema::Impl::run() {
       }
     }
   }
-  llvm::SmallVector<llvm::StringRef, 0> MetaNames;
+  SmallVector<StringRef, 0> MetaNames;
   for (const auto &Entry : Templates)
     MetaNames.push_back(Entry.getKey());
-  llvm::sort(MetaNames);
-  for (llvm::StringRef Name : MetaNames) {
+  sort(MetaNames);
+  for (StringRef Name : MetaNames) {
     const TemplateDef &Definition = Templates.find(Name)->second;
     if (Definition.Imported)
       continue;
@@ -362,8 +362,8 @@ void Sema::Impl::run() {
   for (const auto &Entry : MetaFunctions)
     if (Entry.getValue().Tokens == &this->syntax().Tokens)
       MetaNames.push_back(Entry.getKey());
-  llvm::sort(MetaNames);
-  for (llvm::StringRef Name : MetaNames) {
+  sort(MetaNames);
+  for (StringRef Name : MetaNames) {
     const MetaFunctionDef &Definition = MetaFunctions.find(Name)->second;
     semir::MetaItem Item;
     Item.Name = Module.Names.add(Name);
@@ -376,8 +376,8 @@ void Sema::Impl::run() {
   for (const auto &Entry : ProcMacros)
     if (Entry.getValue().Tokens == &this->syntax().Tokens)
       MetaNames.push_back(Entry.getKey());
-  llvm::sort(MetaNames);
-  for (llvm::StringRef Name : MetaNames) {
+  sort(MetaNames);
+  for (StringRef Name : MetaNames) {
     const ProcMacroDef &Definition = ProcMacros.find(Name)->second;
     semir::MetaItem Item;
     Item.Name = Module.Names.add(Name);
@@ -386,7 +386,7 @@ void Sema::Impl::run() {
         sourceText(*Definition.Tokens, Definition.Begin, Definition.End);
     Module.MetaItems.push_back(std::move(Item));
   }
-  auto IsInternalSymbol = [&](llvm::StringRef Name) {
+  auto IsInternalSymbol = [&](StringRef Name) {
     auto Fit = FunctionNames.find(Name);
     if (Fit != FunctionNames.end()) {
       semir::Linkage Link = Module.Functions[Fit->second.getRawEncoding()].Link;
@@ -409,7 +409,7 @@ void Sema::Impl::run() {
   };
   // An inline body is copied into importers, so declarations it references are
   // part of the body's interface even without an explicit `pub declare`.
-  auto ExportReferencedDeclaration = [&](llvm::StringRef Name) {
+  auto ExportReferencedDeclaration = [&](StringRef Name) {
     auto Fit = FunctionNames.find(Name);
     if (Fit != FunctionNames.end()) {
       semir::Function &Referenced =
@@ -442,7 +442,7 @@ void Sema::Impl::run() {
     if (!AlwaysInline)
       continue;
     const ParsedFile &File = Info.File ? *Info.File : Parsed;
-    llvm::StringRef FunctionName = Module.Names.get(Function.Name);
+    StringRef FunctionName = Module.Names.get(Function.Name);
     // The interface carries only this function's source. Internal functions,
     // globals, and aliases referenced by the body stay in the defining object,
     // so an importer would parse the body with unresolved symbols.
@@ -466,11 +466,10 @@ void Sema::Impl::run() {
     Inline.Text = definitionSourceText(File, Info.Node);
     Module.InlineFunctions.push_back(std::move(Inline));
   }
-  llvm::sort(
-      Module.InlineFunctions, [&](const semir::Module::InlineFunction &Left,
-                                  const semir::Module::InlineFunction &Right) {
-        return Module.Names.get(Left.Name) < Module.Names.get(Right.Name);
-      });
+  sort(Module.InlineFunctions, [&](const semir::Module::InlineFunction &Left,
+                                   const semir::Module::InlineFunction &Right) {
+    return Module.Names.get(Left.Name) < Module.Names.get(Right.Name);
+  });
 }
 
 Sema::Sema(SourceManager &SourceManager, ParsedFile &Parsed,
@@ -480,11 +479,11 @@ Sema::Sema(SourceManager &SourceManager, ParsedFile &Parsed,
 
 Sema::~Sema() = default;
 
-llvm::Expected<semir::Module> Sema::run() {
+Expected<semir::Module> Sema::run() {
   P->run();
   if (P->Diagnostics.hasErrors())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "semantic analysis failed");
+    return createStringError(inconvertibleErrorCode(),
+                             "semantic analysis failed");
   return std::move(P->Module);
 }
 

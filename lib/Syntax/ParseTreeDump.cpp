@@ -3,15 +3,17 @@
 
 #include "llvm/Support/raw_ostream.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 static void dumpNode(const TokenizedBuffer &Tokens, const ParseTree &Tree,
-                     NodeId Id, unsigned Indent, llvm::raw_ostream &Os) {
+                     NodeId Id, unsigned Indent, raw_ostream &Os) {
   const Node &Node = Tree.getNode(Id);
   Os.indent(2 * Indent);
   Os << getNodeKindName(Node.Kind);
   if (Node.Token.isValid()) {
-    llvm::StringRef Spelling = Tokens.getSpelling(Node.Token);
+    StringRef Spelling = Tokens.getSpelling(Node.Token);
     if (!Spelling.empty() && Spelling != "end of file")
       Os << " '" << Spelling << "'";
   }
@@ -27,7 +29,7 @@ static void dumpNode(const TokenizedBuffer &Tokens, const ParseTree &Tree,
 }
 
 void dumpParseTree(const TokenizedBuffer &Tokens, const ParseTree &Tree,
-                   llvm::raw_ostream &Os) {
+                   raw_ostream &Os) {
   if (Tree.empty()) {
     Os << "<empty>\n";
     return;

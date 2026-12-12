@@ -17,6 +17,9 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+using namespace llvm::ubi;
+
 namespace pllvm::ubi {
 
 /// Host services used by the libc shims.
@@ -71,12 +74,11 @@ struct Options {
 };
 
 struct Result {
-  llvm::ubi::ProgramExitInfo Exit;
-  llvm::ubi::AnyValue ReturnValue;
+  ProgramExitInfo Exit;
+  AnyValue ReturnValue;
   int ExitCode = 0;
 
-  Result(llvm::ubi::ProgramExitInfo Exit, llvm::ubi::AnyValue ReturnValue,
-         int ExitCode)
+  Result(ProgramExitInfo Exit, AnyValue ReturnValue, int ExitCode)
       : Exit(Exit), ReturnValue(std::move(ReturnValue)), ExitCode(ExitCode) {}
 };
 
@@ -84,16 +86,15 @@ struct Result {
 /// program name; the remaining elements become argv[1..]. Guest stdio calls
 /// write to the host's standard streams; \p Out and \p Err receive interpreter
 /// diagnostics.
-LLVM_ABI llvm::Expected<Result>
-runModule(llvm::Module &M, llvm::ArrayRef<std::string> Args,
-          const Options &Opts, HostEnvironment &Env, llvm::raw_ostream &Out,
-          llvm::raw_ostream &Err);
+LLVM_ABI Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
+                                    const Options &Opts, HostEnvironment &Env,
+                                    raw_ostream &Out, raw_ostream &Err);
 
 /// Convenience overload using a native host clock.
-LLVM_ABI llvm::Expected<Result>
-runModule(llvm::Module &M, llvm::ArrayRef<std::string> Args,
-          const Options &Opts = {}, llvm::raw_ostream &Out = llvm::outs(),
-          llvm::raw_ostream &Err = llvm::errs());
+LLVM_ABI Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
+                                    const Options &Opts = {},
+                                    raw_ostream &Out = outs(),
+                                    raw_ostream &Err = errs());
 
 } // namespace pllvm::ubi
 

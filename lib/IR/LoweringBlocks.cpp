@@ -11,44 +11,46 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/Support/Error.h"
 
+using namespace llvm;
+
 namespace pllvm::lowering {
 
 void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
                           llvm::Function *LlvmFn, bool Reachable) {
   if (BlockId.getRawEncoding() >= Sem.Blocks.size()) {
-    setPendingError(llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "block id " + llvm::Twine(BlockId.getRawEncoding()) +
-            " is outside the block table"));
+    setPendingError(createStringError(inconvertibleErrorCode(),
+                                      "block id " +
+                                          Twine(BlockId.getRawEncoding()) +
+                                          " is outside the block table"));
     return;
   }
   semir::Block &Block = Sem.Blocks.get(BlockId);
-  llvm::BasicBlock *LlvmBlock = getBlock(BlockId);
+  BasicBlock *LlvmBlock = getBlock(BlockId);
   if (!LlvmBlock)
     return;
-  llvm::IRBuilder<> Builder(LlvmBlock);
+  IRBuilder<> Builder(LlvmBlock);
   // The subprogram of the enclosing function cannot change while its blocks
   // are lowered, so look it up once per block instead of per instruction.
-  llvm::DISubprogram *Subprogram =
+  DISubprogram *Subprogram =
       DebugBuilder ? Subprograms.lookup(LlvmFn) : nullptr;
   // A debug record may name an instruction that appears later in the block.
   // Lower such a record after the block so the referenced value exists.
-  llvm::SmallVector<semir::InstId, 2> DeferredDebugRecords;
+  SmallVector<semir::InstId, 2> DeferredDebugRecords;
   for (semir::InstId InstId : Block.Insts) {
     if (PendingError)
       return;
     if (InstId.getRawEncoding() >= Sem.Insts.size()) {
-      setPendingError(llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "instruction id " + llvm::Twine(InstId.getRawEncoding()) +
-              " is outside the instruction table"));
+      setPendingError(
+          createStringError(inconvertibleErrorCode(),
+                            "instruction id " + Twine(InstId.getRawEncoding()) +
+                                " is outside the instruction table"));
       return;
     }
     const semir::Inst &Inst = Sem.Insts.get(InstId);
     bool IsDebugRecord = Inst.Kind == semir::Opcode::DbgValue ||
                          Inst.Kind == semir::Opcode::DbgDeclare;
     if (IsDebugRecord) {
-      llvm::ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
+      ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
       if (!Operands.empty() && !getValue(Operands[0])) {
         DeferredDebugRecords.push_back(InstId);
         continue;
@@ -56,7 +58,7 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
     }
     llvm::Value *Value = lowerInstruction(InstId, Builder, Function, Reachable);
     if (Value) {
-      if (auto *LoweredInstruction = llvm::dyn_cast<llvm::Instruction>(Value)) {
+      if (auto *LoweredInstruction = dyn_cast<llvm::Instruction>(Value)) {
         LoweredInsts[LoweredInstruction] = InstId;
         if (DebugBuilder) {
           auto LocationIt = InstId.getRawEncoding() < Sem.InstDebugLocs.size()
@@ -65,7 +67,7 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
           if (InstId.getRawEncoding() < Sem.Insts.size()) {
             uint32_t DebugLocation = Sem.Insts.getExtra(InstId).DebugLocation;
             if (DebugLocation != ~0u) {
-              if (auto *Location = llvm::dyn_cast_or_null<llvm::DILocation>(
+              if (auto *Location = dyn_cast_or_null<DILocation>(
                       getDebugNode(semir::DebugMetadataId(DebugLocation))))
                 LoweredInstruction->setDebugLoc(Location);
             } else if (Subprogram) {
@@ -74,13 +76,13 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
                 Line = Subprogram->getLine();
               if (Line == 0)
                 Line = 1;
-              LoweredInstruction->setDebugLoc(llvm::DILocation::get(
+              LoweredInstruction->setDebugLoc(DILocation::get(
                   Context, Line, LocationIt.Column ? LocationIt.Column : 1,
                   Subprogram));
             }
           }
           if (!Options.DebugLineTablesOnly) {
-            llvm::StringRef Name = getInstName(InstId);
+            StringRef Name = getInstName(InstId);
             if (!Name.empty()) {
               LoweredInstruction->setName(Name);
               if (!SuppressAutoDebugInfo) {
@@ -96,8 +98,8 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
         }
         for (const semir::MetadataAttachment &Attachment :
              Sem.Insts.getMetadataAttachments(InstId)) {
-          if (auto *Metadata = llvm::dyn_cast_or_null<llvm::MDNode>(
-                  getMetadata(Attachment.ID)))
+          if (auto *Metadata =
+                  dyn_cast_or_null<MDNode>(getMetadata(Attachment.ID)))
             LoweredInstruction->setMetadata(getMetadataKindID(Attachment.Kind),
                                             Metadata);
         }
@@ -114,7 +116,7 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
   }
   if (!DeferredDebugRecords.empty()) {
     // Records cannot trail a block, so anchor them before the terminator.
-    llvm::IRBuilder<> TailBuilder(LlvmBlock);
+    IRBuilder<> TailBuilder(LlvmBlock);
     if (llvm::Instruction *Terminator = LlvmBlock->getTerminator())
       TailBuilder.SetInsertPoint(Terminator);
     for (semir::InstId InstId : DeferredDebugRecords)
@@ -124,18 +126,18 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
 }
 
 void Lowering::orderBlocks(semir::Function &Function,
-                           llvm::SmallVectorImpl<semir::BlockId> &Order,
-                           llvm::DenseSet<uint32_t> &Unreachable) {
+                           SmallVectorImpl<semir::BlockId> &Order,
+                           DenseSet<uint32_t> &Unreachable) {
   Order.clear();
   Unreachable.clear();
   if (Function.Blocks.empty())
     return;
   for (semir::BlockId Block : Function.Blocks) {
     if (Block.getRawEncoding() >= Sem.Blocks.size()) {
-      setPendingError(llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "block id " + llvm::Twine(Block.getRawEncoding()) +
-              " is outside the block table"));
+      setPendingError(createStringError(inconvertibleErrorCode(),
+                                        "block id " +
+                                            Twine(Block.getRawEncoding()) +
+                                            " is outside the block table"));
       return;
     }
   }
@@ -151,27 +153,27 @@ void Lowering::orderBlocks(semir::Function &Function,
   struct Frame {
     semir::BlockId Id;
     unsigned Next = 0;
-    llvm::SmallVector<semir::BlockId, 2> Successors;
+    SmallVector<semir::BlockId, 2> Successors;
   };
   auto CollectSuccessors = [&](semir::BlockId Id,
-                               llvm::SmallVectorImpl<semir::BlockId> &Out) {
+                               SmallVectorImpl<semir::BlockId> &Out) {
     const semir::Block &Block = Sem.Blocks.get(Id);
     if (Block.Insts.empty())
       return;
     semir::InstId Terminator = Block.Insts.back();
     if (Terminator.getRawEncoding() >= Sem.Insts.size()) {
-      setPendingError(llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "instruction id " + llvm::Twine(Terminator.getRawEncoding()) +
-              " is outside the instruction table"));
+      setPendingError(createStringError(
+          inconvertibleErrorCode(), "instruction id " +
+                                        Twine(Terminator.getRawEncoding()) +
+                                        " is outside the instruction table"));
       return;
     }
     for (semir::ValueId Operand : Sem.Insts.getOperands(Terminator)) {
       if (Operand.getRawEncoding() >= Sem.Values.size()) {
-        setPendingError(llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
-            "value id " + llvm::Twine(Operand.getRawEncoding()) +
-                " is outside the value table"));
+        setPendingError(createStringError(inconvertibleErrorCode(),
+                                          "value id " +
+                                              Twine(Operand.getRawEncoding()) +
+                                              " is outside the value table"));
         return;
       }
       const semir::Value &Value = Sem.Values.get(Operand);
@@ -179,22 +181,22 @@ void Lowering::orderBlocks(semir::Function &Function,
         continue;
       semir::BlockId Successor(Value.Data);
       if (Successor.getRawEncoding() >= Sem.Blocks.size()) {
-        setPendingError(llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
-            "block id " + llvm::Twine(Successor.getRawEncoding()) +
-                " is outside the block table"));
+        setPendingError(
+            createStringError(inconvertibleErrorCode(),
+                              "block id " + Twine(Successor.getRawEncoding()) +
+                                  " is outside the block table"));
         return;
       }
-      if (llvm::find(Out, Successor) == Out.end())
+      if (find(Out, Successor) == Out.end())
         Out.push_back(Successor);
     }
   };
 
-  llvm::SmallVector<semir::BlockId, 0> PostOrder;
+  SmallVector<semir::BlockId, 0> PostOrder;
   PostOrder.reserve(Function.Blocks.size());
-  llvm::DenseSet<uint32_t> Seen;
+  DenseSet<uint32_t> Seen;
   Seen.reserve(Function.Blocks.size());
-  llvm::SmallVector<Frame, 16> Stack;
+  SmallVector<Frame, 16> Stack;
 
   semir::BlockId Entry = Function.Blocks.front();
   Seen.insert(Entry.getRawEncoding());

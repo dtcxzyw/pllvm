@@ -5,6 +5,8 @@
 
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 TEST(Version, ReportsChannelAndReleaseLine) {

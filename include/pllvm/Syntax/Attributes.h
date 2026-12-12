@@ -4,11 +4,13 @@
 
 #include "llvm/ADT/StringRef.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Returns whether spelling names an LLVM IR attribute accepted by pllvm's
 /// frontend, including enum, type, integer, and string attributes.
-bool isKnownAttributeName(llvm::StringRef Spelling);
+bool isKnownAttributeName(StringRef Spelling);
 
 } // namespace pllvm
 

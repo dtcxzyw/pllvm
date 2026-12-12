@@ -10,17 +10,19 @@
 #include <optional>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
-llvm::StringRef stripSigil(llvm::StringRef Name) {
+StringRef stripSigil(StringRef Name) {
   if (!Name.empty() && (Name.front() == '%' || Name.front() == '@' ||
                         Name.front() == '$' || Name.front() == '!'))
     return Name.drop_front();
   return Name;
 }
 
-static uint16_t fastMathFlagForName(llvm::StringRef Name) {
-  return llvm::StringSwitch<uint16_t>(Name)
+static uint16_t fastMathFlagForName(StringRef Name) {
+  return StringSwitch<uint16_t>(Name)
       .Case("fast", FMFFast)
       .Case("nnan", FMFNoNaNs)
       .Case("ninf", FMFNoInfs)
@@ -76,8 +78,8 @@ bool parseFastMath(TokenCursor &Cursor, uint16_t &Flags) {
 
 /// LLVM 24's textual calling convention names. Keep this table in sync with
 /// the function-definition table in Sema.
-std::optional<uint16_t> parseCallingConvName(llvm::StringRef Name) {
-  return llvm::StringSwitch<std::optional<uint16_t>>(Name)
+std::optional<uint16_t> parseCallingConvName(StringRef Name) {
+  return StringSwitch<std::optional<uint16_t>>(Name)
       .Case("ccc", 0)
       .Case("fastcc", 8)
       .Case("coldcc", 9)
@@ -127,8 +129,8 @@ std::optional<uint16_t> parseCallingConvName(llvm::StringRef Name) {
       .Default(std::nullopt);
 }
 
-static uint16_t instructionFlagForName(llvm::StringRef Name) {
-  return llvm::StringSwitch<uint16_t>(Name)
+static uint16_t instructionFlagForName(StringRef Name) {
+  return StringSwitch<uint16_t>(Name)
       .Case("nuw", FlagNUW)
       .Case("nsw", FlagNSW)
       .Case("exact", FlagExact)
@@ -158,8 +160,8 @@ uint16_t parseInstructionFlags(TokenCursor &Cursor) {
 }
 
 /// Instruction flags that LLVM IR accepts for each opcode.
-uint16_t allowedInstructionFlags(llvm::StringRef Opcode) {
-  return llvm::StringSwitch<uint16_t>(Opcode)
+uint16_t allowedInstructionFlags(StringRef Opcode) {
+  return StringSwitch<uint16_t>(Opcode)
       .Cases({"add", "sub", "mul", "shl"}, FlagNUW | FlagNSW)
       .Cases({"udiv", "sdiv", "lshr", "ashr"}, FlagExact)
       .Case("or", FlagDisjoint)
@@ -174,7 +176,7 @@ uint16_t allowedInstructionFlags(llvm::StringRef Opcode) {
       .Default(0);
 }
 
-static llvm::StringRef instructionFlagName(uint16_t Flag) {
+static StringRef instructionFlagName(uint16_t Flag) {
   switch (Flag) {
   case FlagNUW:
     return "nuw";
@@ -207,7 +209,7 @@ static llvm::StringRef instructionFlagName(uint16_t Flag) {
   }
 }
 
-llvm::StringRef firstInstructionFlagName(uint16_t Flags) {
+StringRef firstInstructionFlagName(uint16_t Flags) {
   static constexpr uint16_t Bits[] = {
       FlagNUW,      FlagNSW,      FlagExact,      FlagInBounds, FlagVolatile,
       FlagAtomic,   FlagInAlloca, FlagSwiftError, FlagNUSW,     FlagNNeg,
@@ -256,7 +258,7 @@ bool isFloatingPointType(semir::Module &Module, semir::TypeId Type) {
 uint16_t parseAtomicOrdering(TokenCursor &Cursor, TokenIndex &InvalidAt) {
   InvalidAt = TokenIndex();
   uint16_t Ordering = Cursor.at(TokenKind::Identifier)
-                          ? llvm::StringSwitch<uint16_t>(Cursor.spelling())
+                          ? StringSwitch<uint16_t>(Cursor.spelling())
                                 .Case("unordered", 1)
                                 .Case("monotonic", 2)
                                 .Case("acquire", 4)
@@ -273,8 +275,8 @@ uint16_t parseAtomicOrdering(TokenCursor &Cursor, TokenIndex &InvalidAt) {
   return Ordering;
 }
 
-std::optional<uint32_t> atomicOperation(llvm::StringRef Name) {
-  return llvm::StringSwitch<std::optional<uint32_t>>(Name)
+std::optional<uint32_t> atomicOperation(StringRef Name) {
+  return StringSwitch<std::optional<uint32_t>>(Name)
       .Case("xchg", 0)
       .Case("add", 1)
       .Case("sub", 2)
@@ -304,7 +306,7 @@ std::optional<uint32_t> atomicOperation(llvm::StringRef Name) {
 std::string parseString(TokenCursor &Cursor) {
   if (!Cursor.at(TokenKind::String) && !Cursor.at(TokenKind::CString))
     return {};
-  llvm::StringRef Spelling = Cursor.spelling();
+  StringRef Spelling = Cursor.spelling();
   Cursor.advance();
   if (Spelling.starts_with("c\""))
     Spelling = Spelling.drop_front();
@@ -326,10 +328,10 @@ std::string parseString(TokenCursor &Cursor) {
       continue;
     }
     if (I + 2 < Spelling.size() &&
-        llvm::isHexDigit(static_cast<unsigned char>(Next)) &&
-        llvm::isHexDigit(static_cast<unsigned char>(Spelling[I + 2]))) {
-      Result.push_back(static_cast<char>(llvm::hexDigitValue(Next) * 16 +
-                                         llvm::hexDigitValue(Spelling[I + 2])));
+        isHexDigit(static_cast<unsigned char>(Next)) &&
+        isHexDigit(static_cast<unsigned char>(Spelling[I + 2]))) {
+      Result.push_back(static_cast<char>(hexDigitValue(Next) * 16 +
+                                         hexDigitValue(Spelling[I + 2])));
       I += 2;
       continue;
     }
@@ -338,9 +340,9 @@ std::string parseString(TokenCursor &Cursor) {
   return Result;
 }
 
-std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat) {
+std::optional<unsigned> getPredicate(StringRef Name, bool IsFloat) {
   if (IsFloat)
-    return llvm::StringSwitch<std::optional<unsigned>>(Name)
+    return StringSwitch<std::optional<unsigned>>(Name)
         .Case("false", 10)
         .Case("oeq", 11)
         .Case("ogt", 12)
@@ -358,7 +360,7 @@ std::optional<unsigned> getPredicate(llvm::StringRef Name, bool IsFloat) {
         .Case("uno", 24)
         .Case("true", 25)
         .Default(std::nullopt);
-  return llvm::StringSwitch<std::optional<unsigned>>(Name)
+  return StringSwitch<std::optional<unsigned>>(Name)
       .Case("eq", 0)
       .Case("ne", 1)
       .Case("ugt", 2)

@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
@@ -9,7 +11,7 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
   if (Cursor.atEnd())
     return false;
   semir::TypeId DeclaredType;
-  llvm::StringRef DeclaredName;
+  StringRef DeclaredName;
   if (Cursor.at(TokenKind::Identifier) && Cursor.spelling() == "type") {
     Cursor.advance();
     semir::TypeId Type = parseType(Cursor);
@@ -41,7 +43,7 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
     }
   }
   if (Cursor.at(TokenKind::Integer)) {
-    llvm::StringRef Text = Cursor.spelling();
+    StringRef Text = Cursor.spelling();
     bool Negative = false;
     unsigned Radix = 10;
     if (Text.starts_with("0x") || Text.starts_with("0X")) {
@@ -55,7 +57,7 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
           Type.Kind == semir::TypeKind::Byte)
         Bits = Type.Data0;
     }
-    llvm::APInt Integer(Bits, Text, Radix);
+    APInt Integer(Bits, Text, Radix);
     if (Negative)
       Integer = -Integer;
     Cursor.advance();
@@ -63,27 +65,27 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
     return true;
   }
   if (Cursor.at(TokenKind::Float) || Cursor.at(TokenKind::Integer)) {
-    const llvm::fltSemantics *Semantics = &llvm::APFloat::IEEEdouble();
-    llvm::StringRef Name = DeclaredName;
+    const fltSemantics *Semantics = &APFloat::IEEEdouble();
+    StringRef Name = DeclaredName;
     if (Name == "float")
-      Semantics = &llvm::APFloat::IEEEsingle();
+      Semantics = &APFloat::IEEEsingle();
     else if (Name == "half")
-      Semantics = &llvm::APFloat::IEEEhalf();
+      Semantics = &APFloat::IEEEhalf();
     else if (Name == "bfloat")
-      Semantics = &llvm::APFloat::BFloat();
+      Semantics = &APFloat::BFloat();
     else if (Name == "x86_fp80")
-      Semantics = &llvm::APFloat::x87DoubleExtended();
+      Semantics = &APFloat::x87DoubleExtended();
     else if (Name == "fp128")
-      Semantics = &llvm::APFloat::IEEEquad();
+      Semantics = &APFloat::IEEEquad();
     else if (Name == "ppc_fp128")
-      Semantics = &llvm::APFloat::PPCDoubleDouble();
-    llvm::APFloat Floating(*Semantics);
-    llvm::StringRef Text = Cursor.spelling();
+      Semantics = &APFloat::PPCDoubleDouble();
+    APFloat Floating(*Semantics);
+    StringRef Text = Cursor.spelling();
     Cursor.advance();
     auto Status =
-        Floating.convertFromString(Text, llvm::APFloat::rmNearestTiesToEven);
+        Floating.convertFromString(Text, APFloat::rmNearestTiesToEven);
     if (!Status) {
-      llvm::consumeError(Status.takeError());
+      consumeError(Status.takeError());
       return false;
     }
     Value = meta::Value::floating(std::move(Floating));
@@ -124,13 +126,13 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
     std::string FunctionName = stripSigil(Cursor.spelling());
     TokenIndex CallLocation = Cursor.getIndex();
     Cursor.advance();
-    llvm::SmallVector<meta::Value, 4> Arguments;
+    SmallVector<meta::Value, 4> Arguments;
     if (!parseMetaArguments(Cursor, Arguments, AllowBuilder))
       return false;
     auto Result =
         callCompileTime(FunctionName, Arguments, CallLocation, AllowBuilder);
     if (!Result) {
-      llvm::consumeError(Result.takeError());
+      consumeError(Result.takeError());
       return false;
     }
     Value = *Result;
@@ -155,7 +157,7 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
   }
   if (Cursor.at(TokenKind::LBracket)) {
     Cursor.advance();
-    llvm::SmallVector<meta::Value, 4> Elements;
+    SmallVector<meta::Value, 4> Elements;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
       meta::Value Element;
       if (!parseMetaArgument(Cursor, Element, AllowBuilder))
@@ -176,9 +178,9 @@ bool Sema::Impl::parseMetaArgument(TokenCursor &Cursor, meta::Value &Value,
   return false;
 }
 
-bool Sema::Impl::parseMetaArguments(
-    TokenCursor &Cursor, llvm::SmallVectorImpl<meta::Value> &Arguments,
-    bool AllowBuilder) {
+bool Sema::Impl::parseMetaArguments(TokenCursor &Cursor,
+                                    SmallVectorImpl<meta::Value> &Arguments,
+                                    bool AllowBuilder) {
   if (!Cursor.consume(TokenKind::LParen))
     return false;
   while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
@@ -192,7 +194,7 @@ bool Sema::Impl::parseMetaArguments(
   return Cursor.consume(TokenKind::RParen);
 }
 
-llvm::Expected<meta::Value>
+Expected<meta::Value>
 Sema::Impl::evaluateInlineMetaBlock(TokenIndex Open, TokenIndex Close,
                                     semir::TypeId ResultType) {
   meta::FunctionDefinition Function;
@@ -216,16 +218,16 @@ Sema::Impl::evaluateInlineMetaBlock(TokenIndex Open, TokenIndex Close,
   return Engine.execute(Function, {});
 }
 
-bool Sema::Impl::evaluateMetaPredicate(llvm::StringRef Function,
-                                       TokenCursor &Cursor, bool &Condition) {
+bool Sema::Impl::evaluateMetaPredicate(StringRef Function, TokenCursor &Cursor,
+                                       bool &Condition) {
   const meta::MetaFunction *Helper = meta::findMetaFunction(Function);
   if (!Helper)
     return false;
   if (!Cursor.consume(TokenKind::LParen))
     return true;
-  llvm::SmallVector<semir::TypeId, 2> Types;
-  llvm::SmallVector<uint64_t, 2> Integers;
-  llvm::SmallVector<std::string, 2> Strings;
+  SmallVector<semir::TypeId, 2> Types;
+  SmallVector<uint64_t, 2> Integers;
+  SmallVector<std::string, 2> Strings;
   for (size_t I = 0; I != Helper->Params.size(); ++I) {
     if (I != 0)
       Cursor.consume(TokenKind::Comma);
@@ -241,9 +243,9 @@ bool Sema::Impl::evaluateMetaPredicate(llvm::StringRef Function,
         Cursor.advance();
       }
     } else {
-      llvm::APInt Integer = parseMetaIntExpr(Cursor, 64);
+      APInt Integer = parseMetaIntExpr(Cursor, 64);
       if (Integer.getActiveBits() > 64) {
-        llvm::SmallString<40> Text;
+        SmallString<40> Text;
         Integer.toString(Text, 10, true);
         error(DiagnosticID::err_integer_range, Cursor.getIndex(),
               {Text.str().str(), "64"});
@@ -302,8 +304,7 @@ bool Sema::Impl::evaluateMetaPredicate(llvm::StringRef Function,
   return true;
 }
 
-void Sema::Impl::reportStaticAssertFailure(NodeId Node,
-                                           llvm::StringRef Message) {
+void Sema::Impl::reportStaticAssertFailure(NodeId Node, StringRef Message) {
   SourceLocation Location =
       this->syntax().Tree.getLocation(this->syntax().Tokens, Node);
   DiagnosticBuilder Builder = Diagnostics.report(
@@ -356,7 +357,7 @@ void Sema::Impl::parseStaticAssert(NodeId Node) {
     std::string Function = stripSigil(Cursor.spelling());
     TokenIndex Location = Cursor.getIndex();
     Cursor.advance();
-    llvm::SmallVector<meta::Value, 4> Arguments;
+    SmallVector<meta::Value, 4> Arguments;
     if (!parseMetaArguments(Cursor, Arguments)) {
       error(DiagnosticID::err_meta_type, Location,
             {"static assertion predicate arguments"});
@@ -365,7 +366,7 @@ void Sema::Impl::parseStaticAssert(NodeId Node) {
     auto Value = evaluateMetaFunctionValue(Function, Arguments, Location);
     if (!Value) {
       error(DiagnosticID::err_meta_diagnostic, Location,
-            {llvm::toString(Value.takeError())});
+            {toString(Value.takeError())});
       return;
     }
     if (Value->Kind != meta::ValueKind::Integer) {
@@ -412,8 +413,8 @@ void Sema::Impl::parseStaticAssert(NodeId Node) {
     Condition = ConfigData.evaluate(ConditionText);
   } else {
     // Integer comparison over meta constants.
-    llvm::APInt Lhs = parseMetaIntExpr(Cursor, 1024);
-    llvm::StringRef Op;
+    APInt Lhs = parseMetaIntExpr(Cursor, 1024);
+    StringRef Op;
     if (Cursor.at(TokenKind::EqualEqual)) {
       Op = "==";
       Cursor.advance();
@@ -434,7 +435,7 @@ void Sema::Impl::parseStaticAssert(NodeId Node) {
       Cursor.advance();
     }
     if (!Op.empty()) {
-      llvm::APInt Rhs = parseMetaIntExpr(Cursor, 1024);
+      APInt Rhs = parseMetaIntExpr(Cursor, 1024);
       unsigned Width = std::max(Lhs.getBitWidth(), Rhs.getBitWidth());
       Lhs = Lhs.sext(Width);
       Rhs = Rhs.sext(Width);
@@ -469,26 +470,23 @@ void Sema::Impl::parseStaticAssert(NodeId Node) {
   }
 }
 
-llvm::Expected<meta::Value>
-Sema::Impl::resolveTypeValue(llvm::StringRef Spelling, TokenIndex Location) {
+Expected<meta::Value> Sema::Impl::resolveTypeValue(StringRef Spelling,
+                                                   TokenIndex Location) {
   (void)Location;
   FileID File = SourceManagerRef.addBuffer("<meta-type>", Spelling);
   TokenizedBuffer Tokens = Lexer::tokenize(SourceManagerRef, File, Diagnostics);
   if (Tokens.size() < 2)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "empty type spelling");
+    return createStringError(inconvertibleErrorCode(), "empty type spelling");
   TokenCursor Cursor(Tokens, TokenIndex(0), TokenIndex(Tokens.size() - 2));
   semir::TypeId Type = parseType(Cursor);
   if (!Type.isValid())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "invalid type spelling '" + Spelling.str() +
-                                       "'");
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid type spelling '" + Spelling.str() + "'");
   return procSpanValue(meta::ValueKind::Type, Type.getRawEncoding(),
                        TokenIndex(0), TokenIndex(Tokens.size() - 2));
 }
 
-llvm::Expected<meta::Value>
-Sema::Impl::findMetaConstantValue(llvm::StringRef Name) {
+Expected<meta::Value> Sema::Impl::findMetaConstantValue(StringRef Name) {
   const ConstValue *Binding = findLocalConst(Name);
   if (!Binding) {
     auto Found = ConstValues.find(Name);
@@ -496,11 +494,10 @@ Sema::Impl::findMetaConstantValue(llvm::StringRef Name) {
       Binding = &Found->second;
   }
   if (!Binding)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unknown meta constant '$" + Name.str() +
-                                       "'");
-  std::function<llvm::Expected<meta::Value>(semir::ConstantId)> Convert =
-      [&](semir::ConstantId Id) -> llvm::Expected<meta::Value> {
+    return createStringError(inconvertibleErrorCode(),
+                             "unknown meta constant '$" + Name.str() + "'");
+  std::function<Expected<meta::Value>(semir::ConstantId)> Convert =
+      [&](semir::ConstantId Id) -> Expected<meta::Value> {
     const semir::Constant &Constant = Module.Constants.get(Id);
     switch (Constant.Kind) {
     case semir::ConstantKind::Integer:
@@ -521,16 +518,16 @@ Sema::Impl::findMetaConstantValue(llvm::StringRef Name) {
       return meta::Value::list(std::move(Elements));
     }
     default:
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "constant has no compile-time value");
+      return createStringError(inconvertibleErrorCode(),
+                               "constant has no compile-time value");
     }
   };
   auto Value = Convert(Binding->Value);
   if (!Value)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "meta constant '$" + Name.str() +
-                                       "' has no compile-time value: " +
-                                       llvm::toString(Value.takeError()));
+    return createStringError(
+        inconvertibleErrorCode(),
+        "meta constant '$" + Name.str() +
+            "' has no compile-time value: " + toString(Value.takeError()));
   return *Value;
 }
 
@@ -539,14 +536,14 @@ struct MetaValueKey {
   static void append(std::string &Key, const meta::Value &Value) {
     switch (Value.Kind) {
     case meta::ValueKind::Integer: {
-      llvm::SmallString<40> Text;
+      SmallString<40> Text;
       Value.Integer.toString(Text, 10, true);
       Key += "i" + std::to_string(Value.Integer.getBitWidth()) + ":" +
              Text.str().str();
       break;
     }
     case meta::ValueKind::Float: {
-      llvm::SmallString<40> Text;
+      SmallString<40> Text;
       Value.Float.bitcastToAPInt().toString(Text, 16, false);
       Key += "f" + Text.str().str();
       break;
@@ -574,10 +571,8 @@ struct MetaValueKey {
 };
 } // namespace
 
-llvm::Expected<meta::Value>
-Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
-                                      llvm::ArrayRef<meta::Value> Args,
-                                      TokenIndex Location) {
+Expected<meta::Value> Sema::Impl::evaluateMetaFunctionValue(
+    StringRef Name, ArrayRef<meta::Value> Args, TokenIndex Location) {
   std::string Key = Name.str();
   for (const meta::Value &Argument : Args) {
     Key += ":";
@@ -587,15 +582,13 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
   if (Cached != MetaFunctionCache.end())
     return Cached->second;
   if (!ActiveMetaCalls.insert(Key).second)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "recursive meta function '" + Name.str() +
-                                       "'");
+    return createStringError(inconvertibleErrorCode(),
+                             "recursive meta function '" + Name.str() + "'");
   auto DefinitionIt = MetaFunctions.find(Name);
   if (DefinitionIt == MetaFunctions.end()) {
     ActiveMetaCalls.erase(Key);
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unknown meta function '@" + Name.str() +
-                                       "'");
+    return createStringError(inconvertibleErrorCode(),
+                             "unknown meta function '@" + Name.str() + "'");
   }
   const MetaFunctionDef &Definition = DefinitionIt->second;
   ExecutionScope Scope(*this, Definition.Tokens, Location);
@@ -618,7 +611,7 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
   uint32_t End = Definition.BodyOpen.getRawEncoding();
   bool SawDefine = false;
   for (uint32_t I = Begin; I < End; ++I) {
-    llvm::StringRef Spelling = Definition.Tokens->getSpelling(TokenIndex(I));
+    StringRef Spelling = Definition.Tokens->getSpelling(TokenIndex(I));
     if (Spelling == "define") {
       SawDefine = true;
       continue;
@@ -661,15 +654,15 @@ Sema::Impl::evaluateMetaFunctionValue(llvm::StringRef Name,
   return *Result;
 }
 
-llvm::Expected<meta::Value>
-Sema::Impl::callCompileTime(llvm::StringRef Callee,
-                            llvm::ArrayRef<meta::Value> Args,
-                            TokenIndex Location, bool AllowBuilder) {
+Expected<meta::Value> Sema::Impl::callCompileTime(StringRef Callee,
+                                                  ArrayRef<meta::Value> Args,
+                                                  TokenIndex Location,
+                                                  bool AllowBuilder) {
   std::string Name = Callee.str();
-  if (llvm::StringRef(Name).starts_with("@"))
+  if (StringRef(Name).starts_with("@"))
     Name.erase(0, 1);
   bool ConfigBuiltin =
-      llvm::StringSwitch<bool>(Name)
+      StringSwitch<bool>(Name)
           .Cases({"pllvm.cfg", "pllvm.cfg_value", "pllvm.llvm_version",
                   "pllvm.llvm_version_full", "pllvm.llvm_version_at_least",
                   "pllvm.target_triple", "pllvm.target_arch", "pllvm.target_os",
@@ -679,13 +672,13 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
                  true)
           .Default(false);
   if (ConfigBuiltin) {
-    auto StringArg = [&](size_t Index) -> llvm::StringRef {
+    auto StringArg = [&](size_t Index) -> StringRef {
       return Index < Args.size() && Args[Index].Kind == meta::ValueKind::String
-                 ? llvm::StringRef(Args[Index].Text)
-                 : llvm::StringRef();
+                 ? StringRef(Args[Index].Text)
+                 : StringRef();
     };
     auto BoolValue = [&](bool Enabled) {
-      return meta::Value::integer(llvm::APInt(1, Enabled ? 1 : 0));
+      return meta::Value::integer(APInt(1, Enabled ? 1 : 0));
     };
     if (Name == "pllvm.cfg")
       return BoolValue(ConfigData.has(StringArg(0)));
@@ -695,15 +688,14 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
                                Value ? Value->str() : std::string());
     }
     if (Name == "pllvm.llvm_version")
-      return meta::Value::integer(llvm::APInt(64, ConfigData.getLLVMVersion()));
+      return meta::Value::integer(APInt(64, ConfigData.getLLVMVersion()));
     if (Name == "pllvm.llvm_version_full")
       return meta::Value::text(meta::ValueKind::String,
                                ConfigData.getLLVMVersionFull().str());
     if (Name == "pllvm.llvm_version_at_least") {
       if (Args.empty() || Args[0].Kind != meta::ValueKind::Integer)
-        return llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
-            "llvm_version_at_least expects an integer");
+        return createStringError(inconvertibleErrorCode(),
+                                 "llvm_version_at_least expects an integer");
       unsigned Version = static_cast<unsigned>(Args[0].Integer.getZExtValue());
       return BoolValue(ConfigData.getLLVMVersion() >= Version);
     }
@@ -720,8 +712,7 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
       return meta::Value::text(meta::ValueKind::String,
                                ConfigData.getEnvironment().str());
     if (Name == "pllvm.target_pointer_width")
-      return meta::Value::integer(
-          llvm::APInt(64, ConfigData.getPointerWidth()));
+      return meta::Value::integer(APInt(64, ConfigData.getPointerWidth()));
     if (Name == "pllvm.target_cpu")
       return meta::Value::text(meta::ValueKind::String,
                                ConfigData.getTargetCPU().str());
@@ -742,16 +733,16 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
                Value.Kind == meta::ValueKind::Symbol;
       };
       if (Args.size() < 2 || !IsText(Args[0]) || !IsText(Args[1]))
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "str_concat expects two strings");
+        return createStringError(inconvertibleErrorCode(),
+                                 "str_concat expects two strings");
       return meta::Value::text(meta::ValueKind::String,
                                Args[0].Text + Args[1].Text);
     }
     if (Name == "pllvm.int_to_str") {
       if (Args.empty() || Args[0].Kind != meta::ValueKind::Integer)
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "int_to_str expects an integer");
-      llvm::SmallString<32> Text;
+        return createStringError(inconvertibleErrorCode(),
+                                 "int_to_str expects an integer");
+      SmallString<32> Text;
       Args[0].Integer.toString(Text, 10, /*Signed=*/true);
       return meta::Value::text(meta::ValueKind::String, Text.str().str());
     }
@@ -759,23 +750,23 @@ Sema::Impl::callCompileTime(llvm::StringRef Callee,
   if (MetaFunctions.count(Name))
     return evaluateMetaFunctionValue(Name, Args, Location);
   bool MetaReflection =
-      llvm::StringRef(Name).starts_with("pllvm.meta.") || Name == "pllvm.error";
+      StringRef(Name).starts_with("pllvm.meta.") || Name == "pllvm.error";
   // Type construction only interns a type in the module, so it is safe in a
   // pure meta function.
   bool TypeConstructor =
-      llvm::StringSwitch<bool>(Name)
+      StringSwitch<bool>(Name)
           .Cases({"pllvm.integer_type", "pllvm.float_type",
                   "pllvm.pointer_type", "pllvm.array_type", "pllvm.vector_type",
                   "pllvm.struct_type", "pllvm.function_type"},
                  true)
           .Default(false);
-  if (llvm::StringRef(Name).starts_with("pllvm.")) {
+  if (StringRef(Name).starts_with("pllvm.")) {
     if (!AllowBuilder && !MetaReflection && !TypeConstructor)
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
+      return createStringError(
+          inconvertibleErrorCode(),
           "builder intrinsic '@" + Name +
               "' is not available in a pure meta function");
-    llvm::SmallVector<ProcValue, 8> ProcArgs;
+    SmallVector<ProcValue, 8> ProcArgs;
     for (const meta::Value &Argument : Args)
       ProcArgs.push_back(fromMetaValue(Argument));
     ProcValue Result = evalProcCallValues("@" + Name, ProcArgs, Location);
@@ -808,7 +799,7 @@ void Sema::Impl::parseMetaFunction(NodeId Node) {
   Definition.Begin = this->syntax().Tree.getTokenIndex(Node);
   Definition.End = this->syntax().Tree.getEndTokenIndex(Node);
   TokenIndex NameIndex = Cursor.getIndex();
-  if (llvm::StringRef(Definition.Name).starts_with("_pllvm_"))
+  if (StringRef(Definition.Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, NameIndex, {Definition.Name});
   Definition.Tokens = &this->syntax().Tokens;
   Cursor.advance();
@@ -853,18 +844,18 @@ void Sema::Impl::prepareMetaFunctions() {
 
 void Sema::Impl::importMetaDefinitions() {
   for (ImportedModule &Import : Options.ImportedModules) {
-    auto ExposedName = [&](llvm::StringRef SourceName) {
+    auto ExposedName = [&](StringRef SourceName) {
       if (Import.Selected.empty())
         return SourceName;
       for (const auto &Selected : Import.Selected)
         if (Selected.first == SourceName)
-          return llvm::StringRef(Selected.second.empty() ? Selected.first
-                                                         : Selected.second);
-      return llvm::StringRef();
+          return StringRef(Selected.second.empty() ? Selected.first
+                                                   : Selected.second);
+      return StringRef();
     };
     if (Import.Meta) {
       for (const auto &Entry : Import.Meta->MetaFunctions) {
-        llvm::StringRef LocalName = ExposedName(Entry.getKey());
+        StringRef LocalName = ExposedName(Entry.getKey());
         if (LocalName.empty())
           continue;
         if (Import.Selected.empty())
@@ -886,7 +877,7 @@ void Sema::Impl::importMetaDefinitions() {
         }
       }
       for (const auto &Entry : Import.Meta->ProcMacros) {
-        llvm::StringRef LocalName = ExposedName(Entry.getKey());
+        StringRef LocalName = ExposedName(Entry.getKey());
         if (LocalName.empty())
           continue;
         if (Import.Selected.empty())
@@ -932,17 +923,17 @@ void Sema::Impl::importMetaDefinitions() {
           }
         if (!TemplateNode.isValid())
           continue;
-        llvm::StringMap<semir::MetadataId> SavedMetadataDefs;
+        StringMap<semir::MetadataId> SavedMetadataDefs;
         SavedMetadataDefs.swap(MetadataDefs);
         ParsedFile *MetadataFile = Parsed.get();
         ParsedFile *SavedMetadataFile = ActiveFile;
         ActiveFile = MetadataFile;
         prepareMetadata();
         ActiveFile = SavedMetadataFile;
-        llvm::StringMap<semir::MetadataId> TemplateMetadata;
+        StringMap<semir::MetadataId> TemplateMetadata;
         TemplateMetadata.swap(MetadataDefs);
         MetadataDefs.swap(SavedMetadataDefs);
-        llvm::StringMap<TemplateDef> SavedTemplates;
+        StringMap<TemplateDef> SavedTemplates;
         SavedTemplates.swap(Templates);
         ParsedFile *SavedFile = ActiveFile;
         ActiveFile = Parsed.get();
@@ -953,7 +944,7 @@ void Sema::Impl::importMetaDefinitions() {
           continue;
         }
         TemplateDef Definition = std::move(Templates.begin()->second);
-        llvm::StringRef SourceName = Templates.begin()->getKey();
+        StringRef SourceName = Templates.begin()->getKey();
         Templates.swap(SavedTemplates);
         if (Item.HasFastMathDefaults) {
           Definition.HasFastMathDefaults = true;
@@ -965,7 +956,7 @@ void Sema::Impl::importMetaDefinitions() {
         Definition.MetadataDefs = std::move(TemplateMetadata);
         Definition.Imported = true;
         ImportedFiles.push_back(std::move(Parsed));
-        auto InsertTemplate = [&](llvm::StringRef Name) {
+        auto InsertTemplate = [&](StringRef Name) {
           if (Name.empty())
             return;
           auto Existing = Templates.find(Name);
@@ -974,7 +965,7 @@ void Sema::Impl::importMetaDefinitions() {
                 Existing->second.DefiningModule == Definition.DefiningModule &&
                 Existing->second.Name == Definition.Name)
               return;
-            llvm::SmallVector<std::string, 1> Args{Name.str()};
+            SmallVector<std::string, 1> Args{Name.str()};
             Diagnostics.report(DiagnosticID::err_import_collision,
                                Import.Location, Args);
             return;

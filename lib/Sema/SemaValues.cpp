@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 semir::ValueId Sema::Impl::makeConstantValue(semir::TypeId Type,
@@ -16,7 +18,7 @@ semir::ValueId Sema::Impl::makeBlockValue(semir::BlockId Block) {
 }
 
 void Sema::Impl::resolveDeferredLocal(semir::FunctionId Function,
-                                      llvm::StringRef Name,
+                                      StringRef Name,
                                       semir::ValueId Definition) {
   auto FunctionIt = DeferredLocalUses.find(Function.getRawEncoding());
   if (FunctionIt == DeferredLocalUses.end())
@@ -49,7 +51,7 @@ void Sema::Impl::reportUnresolvedDeferredLocals() {
   DeferredLocalUses.clear();
 }
 
-semir::ValueId Sema::Impl::lookupValue(llvm::StringRef Name, TokenIndex Index,
+semir::ValueId Sema::Impl::lookupValue(StringRef Name, TokenIndex Index,
                                        semir::TypeId Expected) {
   auto It = NamedValues.find(Name);
   if (It != NamedValues.end())
@@ -125,7 +127,7 @@ semir::ValueId Sema::Impl::parseValue(semir::TypeId Type, TokenCursor &Cursor,
   bool Leaf = this->syntax().Tree.getNode(Node).Flags ==
               static_cast<uint16_t>(ConstantNodeKind::Leaf);
   std::string NameStorage;
-  llvm::StringRef Name;
+  StringRef Name;
   if (Leaf && (Kind == TokenKind::LocalName || Kind == TokenKind::GlobalName ||
                Kind == TokenKind::MetaName))
     Name = stripSigilRef(this->syntax().Tokens.getSpelling(Start), NameStorage);
@@ -162,8 +164,8 @@ semir::ValueId Sema::Impl::parseValue(semir::TypeId Type, TokenCursor &Cursor,
   return Result;
 }
 
-semir::Opcode Sema::Impl::parseOpcode(llvm::StringRef Spelling) const {
-  return llvm::StringSwitch<semir::Opcode>(Spelling)
+semir::Opcode Sema::Impl::parseOpcode(StringRef Spelling) const {
+  return StringSwitch<semir::Opcode>(Spelling)
       .Case("ret", semir::Opcode::Ret)
       .Cases({"br"}, semir::Opcode::Br)
       .Case("switch", semir::Opcode::Switch)
@@ -405,7 +407,7 @@ std::string Sema::Impl::definitionSourceText(const ParsedFile &File,
       Text += Line != PreviousLine ? '\n' : ' ';
     if (Token.Kind == TokenKind::AttrGroup) {
       unsigned Group = 0;
-      llvm::StringRef Number = Tokens.getSpelling(Index).drop_front();
+      StringRef Number = Tokens.getSpelling(Index).drop_front();
       Number.getAsInteger(10, Group);
       auto Found = AttributeGroups.find(Group);
       bool First = true;
@@ -415,7 +417,7 @@ std::string Sema::Impl::definitionSourceText(const ParsedFile &File,
           if (!First)
             Text += ' ';
           First = false;
-          llvm::StringRef Name = Module.Names.get(Attribute.Name);
+          StringRef Name = Module.Names.get(Attribute.Name);
           if (Attribute.Kind == semir::AttributeKind::String) {
             Text += Name.empty()
                         ? ("\"" + Module.Names.get(Attribute.Text).str() + "\"")

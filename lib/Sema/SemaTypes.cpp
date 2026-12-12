@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::prepareTypes() {
@@ -30,7 +32,7 @@ void Sema::Impl::prepareTypes() {
   }
 }
 
-void Sema::Impl::ensureTypeBody(llvm::StringRef Name) {
+void Sema::Impl::ensureTypeBody(StringRef Name) {
   if (ParsedTypeBodies.contains(Name) || TypeBodiesInProgress.contains(Name))
     return;
   auto It = TypeDefinitionNodesByName.find(Name);
@@ -96,9 +98,9 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
   }
 
   bool Packed = false;
-  llvm::SmallVector<semir::TypeId, 0> Fields;
-  llvm::SmallVector<semir::NameId, 0> FieldNames;
-  llvm::StringSet<> SeenFields;
+  SmallVector<semir::TypeId, 0> Fields;
+  SmallVector<semir::NameId, 0> FieldNames;
+  StringSet<> SeenFields;
   auto ParseField = [&]() {
     TokenIndex FieldTypeLocation = Cursor.getIndex();
     semir::TypeId FieldType = parseType(Cursor);
@@ -159,7 +161,7 @@ void Sema::Impl::parseTypeBody(NodeId Node) {
   // recursion instead of leaving a cyclic body that lowering cannot build.
   bool Recursive = false;
   for (semir::TypeId Field : Fields) {
-    llvm::SmallDenseSet<uint32_t, 8> Visited;
+    SmallDenseSet<uint32_t, 8> Visited;
     if (typeReferences(Field, TypeId, Visited)) {
       Recursive = true;
       break;
@@ -205,9 +207,9 @@ bool Sema::Impl::sameType(semir::TypeId Lhs, semir::TypeId Rhs) const {
   case semir::TypeKind::Struct: {
     if (Left.Data1 != Right.Data1 || Left.Flags != Right.Flags)
       return false;
-    llvm::ArrayRef<semir::TypeId> LeftFields =
+    ArrayRef<semir::TypeId> LeftFields =
         Module.Types.getTypeList(Left.Data0, Left.Data1);
-    llvm::ArrayRef<semir::TypeId> RightFields =
+    ArrayRef<semir::TypeId> RightFields =
         Module.Types.getTypeList(Right.Data0, Right.Data1);
     for (size_t I = 0; I != LeftFields.size(); ++I)
       if (!sameType(LeftFields[I], RightFields[I]))
@@ -219,9 +221,9 @@ bool Sema::Impl::sameType(semir::TypeId Lhs, semir::TypeId Rhs) const {
       return false;
     if (!sameType(semir::TypeId(Left.Data0), semir::TypeId(Right.Data0)))
       return false;
-    llvm::ArrayRef<semir::TypeId> LeftParams =
+    ArrayRef<semir::TypeId> LeftParams =
         Module.Types.getTypeList(Left.Data1, Left.Data2);
-    llvm::ArrayRef<semir::TypeId> RightParams =
+    ArrayRef<semir::TypeId> RightParams =
         Module.Types.getTypeList(Right.Data1, Right.Data2);
     for (size_t I = 0; I != LeftParams.size(); ++I)
       if (!sameType(LeftParams[I], RightParams[I]))
@@ -239,12 +241,12 @@ bool Sema::Impl::sameType(semir::TypeId Lhs, semir::TypeId Rhs) const {
 }
 
 bool Sema::Impl::isCompileTimeOnlyType(semir::TypeId Type) const {
-  llvm::SmallDenseSet<uint32_t, 8> Visited;
+  SmallDenseSet<uint32_t, 8> Visited;
   return isCompileTimeOnlyType(Type, Visited);
 }
 
 bool Sema::Impl::isCompileTimeOnlyType(
-    semir::TypeId Type, llvm::SmallDenseSet<uint32_t, 8> &Visited) const {
+    semir::TypeId Type, SmallDenseSet<uint32_t, 8> &Visited) const {
   if (!Type.isValid())
     return false;
   // Named structs can be recursive; a repeated type adds no new compile-time
@@ -253,7 +255,7 @@ bool Sema::Impl::isCompileTimeOnlyType(
     return false;
   const semir::Type &Record = Module.Types.get(Type);
   if (Record.Kind == semir::TypeKind::TargetExt) {
-    llvm::StringRef Name = Module.Names.get(semir::NameId(Record.Data0));
+    StringRef Name = Module.Names.get(semir::NameId(Record.Data0));
     if (Name == "str" || Name == "list")
       return true;
   }
@@ -278,13 +280,12 @@ bool Sema::Impl::isCompileTimeOnlyType(
 
 bool Sema::Impl::isValidTypePosition(semir::TypeId Type,
                                      TypePosition Position) const {
-  llvm::SmallDenseSet<uint32_t, 8> Active;
+  SmallDenseSet<uint32_t, 8> Active;
   return isValidTypePosition(Type, Position, Active);
 }
 
-bool Sema::Impl::isValidTypePosition(
-    semir::TypeId Type, TypePosition Position,
-    llvm::SmallDenseSet<uint32_t, 8> &Active) const {
+bool Sema::Impl::isValidTypePosition(semir::TypeId Type, TypePosition Position,
+                                     SmallDenseSet<uint32_t, 8> &Active) const {
   if (!Type.isValid() || Type.getRawEncoding() >= Module.Types.size())
     return false;
   // A repeated type on the current path is a recursive type. Recursive value
@@ -379,9 +380,8 @@ bool Sema::Impl::typeContainsX86AMX(semir::TypeId Type) const {
   llvm_unreachable("unhandled type kind");
 }
 
-bool Sema::Impl::typeReferences(
-    semir::TypeId Type, semir::TypeId Target,
-    llvm::SmallDenseSet<uint32_t, 8> &Visited) const {
+bool Sema::Impl::typeReferences(semir::TypeId Type, semir::TypeId Target,
+                                SmallDenseSet<uint32_t, 8> &Visited) const {
   if (!Type.isValid())
     return false;
   if (Type == Target)
@@ -426,7 +426,7 @@ bool Sema::Impl::typeReferences(
 void Sema::Impl::validateRuntimeType(semir::TypeId Type, TokenIndex Location) {
   if (!isCompileTimeOnlyType(Type))
     return;
-  llvm::StringRef Name = "str/list";
+  StringRef Name = "str/list";
   const semir::Type &Record = Module.Types.get(Type);
   if (Record.Kind == semir::TypeKind::TargetExt)
     Name = Module.Names.get(semir::NameId(Record.Data0));
@@ -443,7 +443,7 @@ uint64_t Sema::Impl::getTypeSize(semir::TypeId Type) const {
   return semir::getTypeSize(Module, Type, getPointerWidth());
 }
 
-bool Sema::Impl::isTypeKeyword(llvm::StringRef Spelling) const {
+bool Sema::Impl::isTypeKeyword(StringRef Spelling) const {
   return pllvm::isTypeKeyword(Spelling);
 }
 
@@ -540,8 +540,7 @@ semir::TypeId Sema::Impl::parseType(TokenCursor &Cursor, unsigned Depth) {
   return Type;
 }
 
-semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef Name,
-                                          TokenIndex Location) {
+semir::TypeId Sema::Impl::lookupNamedType(StringRef Name, TokenIndex Location) {
   if (ImportedSymbols.contains(Name))
     UsedImportedSymbols.insert(Name);
   auto It = NamedTypes.find(Name);
@@ -558,12 +557,12 @@ semir::TypeId Sema::Impl::lookupNamedType(llvm::StringRef Name,
   return semir::TypeId();
 }
 
-semir::TypeId Sema::Impl::lookupTypeBinding(llvm::StringRef Name) {
+semir::TypeId Sema::Impl::lookupTypeBinding(StringRef Name) {
   auto It = TypeBindings.find(Name);
   return It == TypeBindings.end() ? semir::TypeId() : It->second;
 }
 
-bool Sema::Impl::lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) {
+bool Sema::Impl::lookupMetaInteger(StringRef Name, uint64_t &Value) {
   auto Constant = getConstValue(Name);
   if (!Constant)
     return false;
@@ -574,12 +573,12 @@ bool Sema::Impl::lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) {
   return true;
 }
 
-semir::TypeId Sema::Impl::evaluateMetaTypeCall(llvm::StringRef Name,
+semir::TypeId Sema::Impl::evaluateMetaTypeCall(StringRef Name,
                                                TokenIndex NameLocation,
                                                TokenIndex Open,
                                                TokenIndex Close) {
   TokenCursor Cursor(this->syntax().Tokens, Open, Close);
-  llvm::SmallVector<meta::Value, 4> Arguments;
+  SmallVector<meta::Value, 4> Arguments;
   if (!parseMetaArguments(Cursor, Arguments, true)) {
     error(DiagnosticID::err_meta_diagnostic, NameLocation,
           {"malformed meta type arguments"});
@@ -588,7 +587,7 @@ semir::TypeId Sema::Impl::evaluateMetaTypeCall(llvm::StringRef Name,
   auto Result = callCompileTime(Name, Arguments, NameLocation, true);
   if (!Result) {
     error(DiagnosticID::err_meta_diagnostic, NameLocation,
-          {llvm::toString(Result.takeError())});
+          {toString(Result.takeError())});
     return {};
   }
   if (Result->Kind != meta::ValueKind::Type) {
@@ -600,7 +599,7 @@ semir::TypeId Sema::Impl::evaluateMetaTypeCall(llvm::StringRef Name,
 }
 
 void Sema::Impl::reportTypeError(DiagnosticID Id, TokenIndex Location,
-                                 llvm::ArrayRef<std::string> Args) {
+                                 ArrayRef<std::string> Args) {
   error(Id, Location, Args);
 }
 
@@ -636,7 +635,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
     std::string Text;
     for (uint32_t I = Begin.getRawEncoding(); I <= End.getRawEncoding(); ++I)
       Text += Tokens.getSpelling(TokenIndex(I)).str();
-    return !llvm::StringRef(Text).getAsInteger(10, Count);
+    return !StringRef(Text).getAsInteger(10, Count);
   };
   if (Kind == TypeNodeKind::Array) {
     NodeId CountNode;
@@ -715,7 +714,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
     return Module.Types.addVector(Element, Count, Scalable);
   }
   if (Kind == TypeNodeKind::Struct) {
-    llvm::SmallVector<semir::TypeId, 0> Fields;
+    SmallVector<semir::TypeId, 0> Fields;
     auto AddField = [&](NodeId FieldNode) {
       semir::TypeId Field = parseNodeType(FieldNode, Depth + 1);
       validateTypePosition(Field, TypePosition::StructField,
@@ -737,7 +736,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
   }
   if (Kind == TypeNodeKind::Function) {
     semir::TypeId Result = Module.VoidType;
-    llvm::SmallVector<semir::TypeId, 0> Params;
+    SmallVector<semir::TypeId, 0> Params;
     bool SawResult = false;
     auto AddParameter = [&](NodeId Child) {
       semir::TypeId Type = parseNodeType(Child, Depth + 1);
@@ -773,7 +772,7 @@ semir::TypeId Sema::Impl::parseNodeType(NodeId Node, unsigned Depth) {
   TokenIndex Begin = Tree.getTokenIndex(Node);
   TokenIndex End = Tree.getEndTokenIndex(Node);
   if (Begin == End) {
-    llvm::StringRef Word = Tokens.getSpelling(Begin);
+    StringRef Word = Tokens.getSpelling(Begin);
     switch (Kind) {
     case TypeNodeKind::Void:
       return Module.VoidType;
@@ -840,7 +839,7 @@ std::string Sema::Impl::typeSpelling(semir::TypeId Type) const {
     if ((Record.Flags & 2) != 0)
       return "opaque";
     std::string Text = (Record.Flags & 1) != 0 ? "<{" : "{";
-    llvm::ArrayRef<semir::TypeId> Fields =
+    ArrayRef<semir::TypeId> Fields =
         Module.Types.getTypeList(Record.Data0, Record.Data1);
     for (size_t I = 0; I != Fields.size(); ++I) {
       if (I != 0)
@@ -852,7 +851,7 @@ std::string Sema::Impl::typeSpelling(semir::TypeId Type) const {
   }
   case semir::TypeKind::Function: {
     std::string Text = typeSpelling(semir::TypeId(Record.Data0)) + " (";
-    llvm::ArrayRef<semir::TypeId> Params =
+    ArrayRef<semir::TypeId> Params =
         Module.Types.getTypeList(Record.Data1, Record.Data2);
     for (size_t I = 0; I != Params.size(); ++I) {
       if (I != 0)

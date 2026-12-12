@@ -11,6 +11,8 @@
 
 #include <cstdint>
 
+using namespace llvm;
+
 namespace pllvm {
 
 class TokenIndex {
@@ -57,28 +59,28 @@ inline const Token &eofToken() {
 class TokenizedBuffer {
 public:
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
-                  llvm::SmallVector<Token, 0> Tokens)
+                  SmallVector<Token, 0> Tokens)
       : SourceManagerRef(&SourceManager), File(File),
         Source(SourceManager.getBuffer(File)), Tokens(std::move(Tokens)) {}
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
-                  llvm::SmallVector<Token, 0> Tokens,
-                  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings)
+                  SmallVector<Token, 0> Tokens,
+                  DenseMap<uint32_t, std::string> SyntheticSpellings)
       : SourceManagerRef(&SourceManager), File(File),
         Source(SourceManager.getBuffer(File)), Tokens(std::move(Tokens)),
         SyntheticSpellings(std::move(SyntheticSpellings)) {}
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
-                  llvm::SmallVector<Token, 0> Tokens,
-                  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings,
-                  llvm::DenseMap<uint32_t, uint32_t> SyntheticLines)
+                  SmallVector<Token, 0> Tokens,
+                  DenseMap<uint32_t, std::string> SyntheticSpellings,
+                  DenseMap<uint32_t, uint32_t> SyntheticLines)
       : TokenizedBuffer(SourceManager, File, std::move(Tokens),
                         std::move(SyntheticSpellings),
                         std::move(SyntheticLines),
-                        llvm::DenseMap<uint32_t, SourceLocation>()) {}
+                        DenseMap<uint32_t, SourceLocation>()) {}
   TokenizedBuffer(SourceManager &SourceManager, FileID File,
-                  llvm::SmallVector<Token, 0> Tokens,
-                  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings,
-                  llvm::DenseMap<uint32_t, uint32_t> SyntheticLines,
-                  llvm::DenseMap<uint32_t, SourceLocation> SyntheticLocations)
+                  SmallVector<Token, 0> Tokens,
+                  DenseMap<uint32_t, std::string> SyntheticSpellings,
+                  DenseMap<uint32_t, uint32_t> SyntheticLines,
+                  DenseMap<uint32_t, SourceLocation> SyntheticLocations)
       : SourceManagerRef(&SourceManager), File(File),
         Source(SourceManager.getBuffer(File)), Tokens(std::move(Tokens)),
         SyntheticSpellings(std::move(SyntheticSpellings)),
@@ -87,21 +89,21 @@ public:
 
   FileID getFileID() const { return File; }
   const SourceManager &getSourceManager() const { return *SourceManagerRef; }
-  llvm::ArrayRef<Token> getTokens() const { return Tokens; }
+  ArrayRef<Token> getTokens() const { return Tokens; }
   size_t size() const { return Tokens.size(); }
   bool empty() const { return Tokens.empty(); }
 
   const Token &getToken(TokenIndex Index) const {
     return Tokens[Index.getRawEncoding()];
   }
-  llvm::StringRef getSpelling(TokenIndex Index) const {
+  StringRef getSpelling(TokenIndex Index) const {
     auto It = SyntheticSpellings.find(Index.getRawEncoding());
     if (It != SyntheticSpellings.end())
       return It->second;
     const Token &Token = getToken(Index);
     return Source.substr(Token.Offset, Token.Length);
   }
-  llvm::StringRef getSpelling(const Token &Token) const {
+  StringRef getSpelling(const Token &Token) const {
     return Source.substr(Token.Offset, Token.Length);
   }
   bool hasSyntheticSpelling(TokenIndex Index) const {
@@ -155,11 +157,11 @@ private:
   FileID File;
   /// The source buffer the token offsets refer to. Buffer storage outlives the
   /// tokenized buffer, so the view stays valid.
-  llvm::StringRef Source;
-  llvm::SmallVector<Token, 0> Tokens;
-  llvm::DenseMap<uint32_t, std::string> SyntheticSpellings;
-  llvm::DenseMap<uint32_t, uint32_t> SyntheticLines;
-  llvm::DenseMap<uint32_t, SourceLocation> SyntheticLocations;
+  StringRef Source;
+  SmallVector<Token, 0> Tokens;
+  DenseMap<uint32_t, std::string> SyntheticSpellings;
+  DenseMap<uint32_t, uint32_t> SyntheticLines;
+  DenseMap<uint32_t, SourceLocation> SyntheticLocations;
 };
 
 } // namespace pllvm

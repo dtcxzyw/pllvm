@@ -4,6 +4,8 @@
 
 #include "pllvm/Meta/Engine.h"
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// Executes a meta function through ORC JIT. Values cross the boundary as
@@ -12,8 +14,8 @@ class JITExecutor {
 public:
   JITExecutor(Runtime &Runtime, DiagnosticEngine &Diagnostics);
 
-  llvm::Expected<Value> execute(const FunctionDefinition &Definition,
-                                llvm::ArrayRef<Value> Arguments);
+  Expected<Value> execute(const FunctionDefinition &Definition,
+                          ArrayRef<Value> Arguments);
 
 private:
   Runtime &RuntimeRef;

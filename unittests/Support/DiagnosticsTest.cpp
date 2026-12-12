@@ -5,6 +5,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 TEST(Diagnostics, FormatsArgumentsAndNotes) {
@@ -29,7 +31,7 @@ TEST(Diagnostics, FormatsArgumentsAndNotes) {
   EXPECT_TRUE(Diagnostics.hasErrors());
 
   std::string Text;
-  llvm::raw_string_ostream Stream(Text);
+  raw_string_ostream Stream(Text);
   Diagnostics.print(Stream);
   EXPECT_NE(Text.find("test.pll:1:1: error: expected 'type'"),
             std::string::npos);
@@ -62,7 +64,7 @@ TEST(Diagnostics, ErrorLimitAndDeterministicOrdering) {
   EXPECT_EQ(Diagnostics.getErrorCount(), 2u);
   EXPECT_EQ(Diagnostics.getSuppressedCount(), 1u);
 
-  Diagnostics.print(llvm::errs());
+  Diagnostics.print(errs());
   const auto &Diags = Diagnostics.getDiagnostics();
   ASSERT_GE(Diags.size(), 2u);
   EXPECT_LE(Diags[0].Location.getOffset(), Diags[1].Location.getOffset());

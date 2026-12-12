@@ -8,6 +8,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -18,7 +20,7 @@ struct ParseResult {
   FileID File;
   ParsedFile Parsed;
 
-  explicit ParseResult(llvm::StringRef Text)
+  explicit ParseResult(StringRef Text)
       : Diagnostics(Source), File(Source.addBuffer("test.pll", Text)),
         Parsed(Parser::parse(Source, File, Diagnostics)) {}
 };
@@ -36,7 +38,7 @@ entry:
 %T = type { i32, i64 }
 )");
   if (Result.Diagnostics.hasErrors())
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_FALSE(Result.Diagnostics.hasErrors());
   ASSERT_EQ(Result.Parsed.Items.size(), 3u);
   EXPECT_EQ(Result.Parsed.Tree.getNodeKind(Result.Parsed.Items[0]),
@@ -49,7 +51,7 @@ entry:
             NodeId(static_cast<uint32_t>(Result.Parsed.Tree.size() - 1)));
 
   std::string Dump;
-  llvm::raw_string_ostream Stream(Dump);
+  raw_string_ostream Stream(Dump);
   dumpParseTree(Result.Parsed.Tokens, Result.Parsed.Tree, Stream);
   EXPECT_NE(Dump.find("FunctionDefinition"), std::string::npos);
   EXPECT_NE(Dump.find("BasicBlock 'entry'"), std::string::npos);
@@ -82,7 +84,7 @@ entry:
 }
 )");
   if (Result.Diagnostics.hasErrors())
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
   ASSERT_FALSE(Result.Diagnostics.hasErrors());
   ASSERT_EQ(Result.Parsed.Items.size(), 8u);
   EXPECT_EQ(Result.Parsed.Tree.getNodeKind(Result.Parsed.Items[0]),

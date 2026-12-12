@@ -2,11 +2,13 @@
 
 #include "SemaProcMacroContext.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 std::optional<Sema::Impl::ProcValue>
 Sema::Impl::evalProcTypeConstructorCall(ProcMacroContext &Context,
-                                        llvm::StringRef Callee) {
+                                        StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -65,7 +67,7 @@ Sema::Impl::evalProcTypeConstructorCall(ProcMacroContext &Context,
                          {"struct_type expects a type list and packed flag"});
       return Result;
     }
-    llvm::SmallVector<semir::TypeId, 0> Fields;
+    SmallVector<semir::TypeId, 0> Fields;
     for (uint64_t Id : Args[0].Elements) {
       semir::TypeId Field(static_cast<uint32_t>(Id));
       if (!validateTypePosition(Field, TypePosition::StructField, Location))
@@ -79,8 +81,7 @@ Sema::Impl::evalProcTypeConstructorCall(ProcMacroContext &Context,
 }
 
 std::optional<Sema::Impl::ProcValue>
-Sema::Impl::evalProcConstantCall(ProcMacroContext &Context,
-                                 llvm::StringRef Callee) {
+Sema::Impl::evalProcConstantCall(ProcMacroContext &Context, StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -95,21 +96,21 @@ Sema::Impl::evalProcConstantCall(ProcMacroContext &Context,
       if (Module.Types.get(Type).Kind == semir::TypeKind::Integer ||
           Module.Types.get(Type).Kind == semir::TypeKind::Byte)
         Bits = Module.Types.get(Type).Data0;
-      llvm::StringRef Text = Context.symbolText(1);
+      StringRef Text = Context.symbolText(1);
       if (Text.starts_with("0x") || Text.starts_with("0X"))
         Text = Text.drop_front(2);
-      Constant = Module.Constants.addInteger(Type, llvm::APInt(Bits, Text, 16));
+      Constant = Module.Constants.addInteger(Type, APInt(Bits, Text, 16));
     } else {
       unsigned Width =
           Args.size() > 2 ? static_cast<unsigned>(procInt(Args[2])) : 64;
-      llvm::APInt Bits(Width ? Width : 64, procInt(Args[1]));
+      APInt Bits(Width ? Width : 64, procInt(Args[1]));
       const semir::Type &TypeRecord = Module.Types.get(Type);
       if (TypeRecord.Kind != semir::TypeKind::Float) {
         reportBuilderError(
             Location, {"constant_float_bits requires a floating-point type"});
         return Result;
       }
-      llvm::APFloat Value(
+      APFloat Value(
           getFloatSemantics(static_cast<semir::FloatKind>(TypeRecord.Data0)),
           Bits);
       Constant = Module.Constants.addFloat(Type, Value);
@@ -131,7 +132,7 @@ Sema::Impl::evalProcConstantCall(ProcMacroContext &Context,
       unsigned Bits = Module.Types.get(Type).Kind == semir::TypeKind::Integer
                           ? Module.Types.get(Type).Data0
                           : 64;
-      Constant = Module.Constants.addInteger(Type, llvm::APInt(Bits, Value));
+      Constant = Module.Constants.addInteger(Type, APInt(Bits, Value));
     } else if (Callee == "@pllvm.constant_zero") {
       Constant = Module.Constants.addSimple(semir::ConstantKind::Zero, Type);
     } else if (Callee == "@pllvm.undef") {
@@ -150,7 +151,7 @@ Sema::Impl::evalProcConstantCall(ProcMacroContext &Context,
 
 std::optional<Sema::Impl::ProcValue>
 Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
-                                       llvm::StringRef Callee) {
+                                       StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -188,8 +189,8 @@ Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
                          {"target_ext_type expects a name and type lists"});
       return Result;
     }
-    llvm::SmallVector<semir::TypeId, 0> Types;
-    llvm::SmallVector<uint32_t, 0> Integers;
+    SmallVector<semir::TypeId, 0> Types;
+    SmallVector<uint32_t, 0> Integers;
     if (Args.size() > 1 && Args[1].ValueKind == ProcValue::Kind::List)
       for (uint64_t Id : Args[1].Elements) {
         if (Id >= Module.Types.size()) {
@@ -220,7 +221,7 @@ Sema::Impl::evalProcTypeDefinitionCall(ProcMacroContext &Context,
     semir::TypeId Type = Module.Types.addNamedStruct(Name);
     if (!Options.ModulePath.empty())
       Module.Types.setStructModule(Type, Module.Names.add(Options.ModulePath));
-    llvm::SmallVector<semir::TypeId, 0> Fields;
+    SmallVector<semir::TypeId, 0> Fields;
     for (uint64_t Id : Args[0].Elements) {
       semir::TypeId Field(static_cast<uint32_t>(Id));
       if (!validateTypePosition(Field, TypePosition::StructField, Location))

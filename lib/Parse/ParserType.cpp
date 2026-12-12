@@ -7,6 +7,8 @@
 
 #include <algorithm>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 void ParserImpl::parseInstructionTypes(TokenIndex Start, TokenIndex End) {
@@ -150,10 +152,10 @@ void ParserImpl::parseInstructionOperands(TokenIndex Start, TokenIndex End) {
   TokenIndex FirstOperand;
   TokenIndex LastOperand;
   uint32_t FirstChild = 0;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> Attachments;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> Bundles;
-  llvm::SmallVector<std::pair<TokenIndex, TokenIndex>, 4> BlockLists;
-  llvm::StringRef OpcodeName;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> Attachments;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> Bundles;
+  SmallVector<std::pair<TokenIndex, TokenIndex>, 4> BlockLists;
+  StringRef OpcodeName;
   auto AddOperand = [&](TokenIndex Begin, TokenIndex Finish, bool Literal) {
     if (!FirstOperand.isValid()) {
       FirstOperand = Begin;
@@ -291,15 +293,15 @@ void ParserImpl::parseInstructionOperands(TokenIndex Start, TokenIndex End) {
       continue;
     }
     if (FollowsType && Kind == TokenKind::Identifier) {
-      llvm::StringRef Name = Scan.spelling();
+      StringRef Name = Scan.spelling();
       bool ConstantExpression =
-          llvm::StringSwitch<bool>(Name)
+          StringSwitch<bool>(Name)
               .Cases({"getelementptr", "bitcast", "ptrtoint", "inttoptr", "add",
                       "sub", "mul", "icmp", "fcmp", "select", "extractvalue",
                       "insertvalue", "shufflevector", "blockaddress"},
                      true)
               .Default(false);
-      bool SimpleConstant = llvm::StringSwitch<bool>(Name)
+      bool SimpleConstant = StringSwitch<bool>(Name)
                                 .Cases({"zeroinitializer", "undef", "poison",
                                         "null", "true", "false"},
                                        true)
@@ -391,8 +393,8 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit, bool Diagnose) {
     bool TemplateArgs = false;
     size_t ValueBase = 0;
   };
-  llvm::SmallVector<ParseTask, 8> Tasks;
-  llvm::SmallVector<NodeId, 8> Values;
+  SmallVector<ParseTask, 8> Tasks;
+  SmallVector<NodeId, 8> Values;
   auto MarkType = [&](NodeId Id, TypeNodeKind Kind) {
     Tree.getNode(Id).Flags = static_cast<uint16_t>(Kind);
     return Id;
@@ -461,7 +463,7 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit, bool Diagnose) {
         break;
       }
       if (Cursor.at(TokenKind::Identifier)) {
-        llvm::StringRef Word = Cursor.spelling();
+        StringRef Word = Cursor.spelling();
         Cursor.advance();
         if (Word == "ptr" && Cursor.atKeyword("addrspace")) {
           Cursor.advance();
@@ -484,8 +486,7 @@ NodeId ParserImpl::parseTypeNode(TokenIndex Limit, bool Diagnose) {
         else if (Word == "target" || Word == "str" || Word == "list")
           Kind = TypeNodeKind::TargetExt;
         else if (Word.starts_with("i") && Word.size() > 1 &&
-                 llvm::all_of(Word.drop_front(),
-                              [](char C) { return llvm::isDigit(C); }))
+                 all_of(Word.drop_front(), [](char C) { return isDigit(C); }))
           Kind = TypeNodeKind::Integer;
         else if (Word == "half" || Word == "bfloat" || Word == "float" ||
                  Word == "double" || Word == "x86_fp80" || Word == "fp128" ||

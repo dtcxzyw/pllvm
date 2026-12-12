@@ -32,12 +32,14 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace pllvm::driver {
 
-static int compileProgram(const Options &Opts, llvm::StringRef Input) {
+static int compileProgram(const Options &Opts, StringRef Input) {
   if (!Opts.Dialect.empty()) {
     unsigned Dialect = 0;
-    if (llvm::StringRef(Opts.Dialect).getAsInteger(10, Dialect) ||
+    if (StringRef(Opts.Dialect).getAsInteger(10, Dialect) ||
         Dialect != LLVM_VERSION_MAJOR) {
       reportError() << "source requires LLVM dialect " << Opts.Dialect
                     << ", but the compiler targets LLVM " << LLVM_VERSION_MAJOR
@@ -46,24 +48,24 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
     }
   }
   SourceManager SourceManager;
-  for (llvm::StringRef Path : Opts.SearchPaths)
+  for (StringRef Path : Opts.SearchPaths)
     SourceManager.addSearchPath(Path);
-  for (llvm::StringRef Path : Opts.SystemSearchPaths)
+  for (StringRef Path : Opts.SystemSearchPaths)
     SourceManager.addSearchPath(Path);
-  for (llvm::StringRef Remap : Opts.PathRemaps) {
+  for (StringRef Remap : Opts.PathRemaps) {
     size_t Equals = Remap.find('=');
-    if (Equals != llvm::StringRef::npos)
+    if (Equals != StringRef::npos)
       SourceManager.addPathRemap(Remap.take_front(Equals),
                                  Remap.drop_front(Equals + 1));
   }
 
   if (Input.ends_with(".plli")) {
-    auto BufferOrErr = llvm::MemoryBuffer::getFile(Input);
+    auto BufferOrErr = MemoryBuffer::getFile(Input);
     if (!BufferOrErr) {
       reportError() << "cannot read interface '" << Input << "'\n";
       return 1;
     }
-    llvm::outs() << (*BufferOrErr)->getBuffer();
+    outs() << (*BufferOrErr)->getBuffer();
     return 0;
   }
 
@@ -74,7 +76,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   TargetConfiguration Target(Opts);
   auto DataLayoutOrErr = Target.dataLayout();
   if (!DataLayoutOrErr) {
-    reportError() << llvm::toString(DataLayoutOrErr.takeError()) << '\n';
+    reportError() << toString(DataLayoutOrErr.takeError()) << '\n';
     return 1;
   }
   std::string DataLayout = std::move(*DataLayoutOrErr);
@@ -85,7 +87,7 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   if ((Opts.EmitLLVM || Opts.EmitLLVMText) && wantsOptimizationRemarks(Opts)) {
     auto FormatOrErr = parseRemarkFormat(Opts);
     if (!FormatOrErr) {
-      reportError() << llvm::toString(FormatOrErr.takeError()) << '\n';
+      reportError() << toString(FormatOrErr.takeError()) << '\n';
       return 1;
     }
     reportWarning() << "optimization remarks and records require object or "
@@ -95,11 +97,11 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
                           std::move(DataLayout), Output, Link);
   std::string ModulePath = Opts.ModulePath;
   if (ModulePath.empty()) {
-    llvm::StringRef Stem = llvm::sys::path::stem(Input);
+    StringRef Stem = sys::path::stem(Input);
     ModulePath = Stem.str();
   }
   std::string InterfaceInput;
-  if (Opts.Iface == "dump" && !llvm::sys::fs::exists(Input)) {
+  if (Opts.Iface == "dump" && !sys::fs::exists(Input)) {
     InterfaceInput = resolveInterfaceModule(Input, Opts.Packages);
     if (!InterfaceInput.empty()) {
       ModulePath = Input.str();
@@ -108,19 +110,18 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
   }
   ModuleUnit *MainUnit = Compiler.compile(Input, ModulePath, false, Opts.Check);
   if (!MainUnit || Diagnostics.hasErrors()) {
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
     return 1;
   }
   if (Diagnostics.getWarningCount() != 0)
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
   if (Opts.DumpParseTree) {
     if (MainUnit->Parsed)
-      dumpParseTree(MainUnit->Parsed->Tokens, MainUnit->Parsed->Tree,
-                    llvm::outs());
+      dumpParseTree(MainUnit->Parsed->Tokens, MainUnit->Parsed->Tree, outs());
     return 0;
   }
   if (Opts.DumpSemIR) {
-    semir::dumpSemIR(*MainUnit->Interface, llvm::outs());
+    semir::dumpSemIR(*MainUnit->Interface, outs());
     return 0;
   }
   if (!Opts.Iface.empty()) {
@@ -129,21 +130,21 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
       return 1;
     }
     const semir::Module &Interface = *MainUnit->Interface;
-    llvm::outs() << "module " << ModulePath << "\n";
+    outs() << "module " << ModulePath << "\n";
     for (const semir::ExportedType &Type : Interface.ExportedTypes)
-      llvm::outs() << "type " << Interface.Names.get(Type.Name) << "\n";
+      outs() << "type " << Interface.Names.get(Type.Name) << "\n";
     for (const semir::ExportedConstant &Constant : Interface.ExportedConstants)
-      llvm::outs() << "constant " << Interface.Names.get(Constant.Name) << "\n";
+      outs() << "constant " << Interface.Names.get(Constant.Name) << "\n";
     for (const semir::MetaItem &Item : Interface.MetaItems) {
-      llvm::StringRef Kind = "function";
+      StringRef Kind = "function";
       if (Item.Kind == semir::MetaItemKind::Template)
         Kind = "template";
       else if (Item.Kind == semir::MetaItemKind::ProcMacro)
         Kind = "proc_macro";
       else if (Item.Kind == semir::MetaItemKind::Macro)
         Kind = "macro";
-      llvm::outs() << "meta " << Kind << " " << Interface.Names.get(Item.Name)
-                   << "\n";
+      outs() << "meta " << Kind << " " << Interface.Names.get(Item.Name)
+             << "\n";
     }
     for (const semir::Function &Function : Interface.Functions) {
       if (Function.IsImported || Function.Link == semir::Linkage::Internal ||
@@ -152,9 +153,8 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
       std::string Name = Interface.Names.get(Function.Name).str();
       if (Opts.Demangle)
         Name = demangle(Name);
-      llvm::outs() << (Function.IsDeclaration ? "declare function "
-                                              : "function ")
-                   << Name << "\n";
+      outs() << (Function.IsDeclaration ? "declare function " : "function ")
+             << Name << "\n";
     }
     for (const semir::Global &Global : Interface.Globals) {
       if (Global.IsImported || Global.Link == semir::Linkage::Internal ||
@@ -163,13 +163,13 @@ static int compileProgram(const Options &Opts, llvm::StringRef Input) {
       std::string Name = Interface.Names.get(Global.Name).str();
       if (Opts.Demangle)
         Name = demangle(Name);
-      llvm::outs() << (Global.IsDeclaration ? "declare global " : "global ")
-                   << Name << "\n";
+      outs() << (Global.IsDeclaration ? "declare global " : "global ") << Name
+             << "\n";
     }
     return 0;
   }
   if (!Compiler.checkDuplicateExternalSymbols()) {
-    Diagnostics.print(llvm::errs());
+    Diagnostics.print(errs());
     return 1;
   }
 
@@ -194,14 +194,14 @@ static int runUbi(const Options &Opts) {
     return 1;
   }
 
-  llvm::LLVMContext LLVMCtx;
+  LLVMContext LLVMCtx;
   std::unique_ptr<llvm::Module> Module;
-  for (llvm::StringRef Input : Opts.Inputs) {
-    llvm::SMDiagnostic ParseError;
+  for (StringRef Input : Opts.Inputs) {
+    SMDiagnostic ParseError;
     std::unique_ptr<llvm::Module> Part =
-        llvm::parseIRFile(Input, ParseError, LLVMCtx);
+        parseIRFile(Input, ParseError, LLVMCtx);
     if (!Part) {
-      ParseError.print(Input.str().c_str(), llvm::errs());
+      ParseError.print(Input.str().c_str(), errs());
       return 1;
     }
     if (!Module) {
@@ -222,7 +222,7 @@ static int runUbi(const Options &Opts) {
   UbiOpts.Seed = Opts.UbiSeed;
   UbiOpts.Entry = Opts.UbiEntry;
 
-  llvm::SmallVector<std::string, 8> GuestArgs;
+  SmallVector<std::string, 8> GuestArgs;
   GuestArgs.push_back(Opts.UbiArgv0.empty() ? Opts.Inputs.front()
                                             : Opts.UbiArgv0);
   GuestArgs.append(Opts.RunArgs.begin(), Opts.RunArgs.end());
@@ -233,10 +233,10 @@ static int runUbi(const Options &Opts) {
   else
     Env = std::make_unique<pllvm::ubi::NativeHostEnvironment>();
 
-  auto Result = pllvm::ubi::runModule(*Module, GuestArgs, UbiOpts, *Env,
-                                      llvm::outs(), llvm::errs());
+  auto Result =
+      pllvm::ubi::runModule(*Module, GuestArgs, UbiOpts, *Env, outs(), errs());
   if (!Result) {
-    reportError() << llvm::toString(Result.takeError()) << '\n';
+    reportError() << toString(Result.takeError()) << '\n';
     return 1;
   }
   return Result->ExitCode;
@@ -244,19 +244,19 @@ static int runUbi(const Options &Opts) {
 #endif
 
 static int runPgoCommand(const Options &Opts) {
-  auto Profdata = llvm::sys::findProgramByName("llvm-profdata");
+  auto Profdata = sys::findProgramByName("llvm-profdata");
   if (!Profdata) {
     reportError() << "llvm-profdata not found\n";
     return 1;
   }
-  llvm::StringRef Command;
+  StringRef Command;
   if (Opts.Pgo == "merge")
     Command = "merge";
   else if (Opts.Pgo == "show")
     Command = "show";
   else
     llvm_unreachable("pgo command validated by the option parser");
-  llvm::SmallVector<llvm::StringRef, 8> Arguments;
+  SmallVector<StringRef, 8> Arguments;
   Arguments.push_back("llvm-profdata");
   Arguments.push_back(Command);
   if (!Opts.Output.empty() && Opts.Pgo == "merge") {
@@ -266,8 +266,8 @@ static int runPgoCommand(const Options &Opts) {
   for (const std::string &Input : Opts.Inputs)
     Arguments.push_back(Input);
   std::string Error;
-  int Result = llvm::sys::ExecuteAndWait(*Profdata, Arguments, std::nullopt, {},
-                                         0, 0, &Error);
+  int Result =
+      sys::ExecuteAndWait(*Profdata, Arguments, std::nullopt, {}, 0, 0, &Error);
   if (Result != 0 && !Error.empty())
     reportError() << Error << '\n';
   return Result;

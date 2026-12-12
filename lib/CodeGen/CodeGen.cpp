@@ -48,20 +48,22 @@
 #include <cstdlib>
 #endif
 
+using namespace llvm;
+
 namespace pllvm::codegen {
 
-static llvm::Error makeError(const llvm::Twine &Message) {
-  return llvm::createStringError(Message);
+static llvm::Error makeError(const Twine &Message) {
+  return createStringError(Message);
 }
 
-static std::string formatTripleVersion(llvm::VersionTuple Version) {
-  return (llvm::Twine(Version.getMajor()) + "." +
-          llvm::Twine(Version.getMinor().value_or(0)) + "." +
-          llvm::Twine(Version.getSubminor().value_or(0)))
+static std::string formatTripleVersion(VersionTuple Version) {
+  return (Twine(Version.getMajor()) + "." +
+          Twine(Version.getMinor().value_or(0)) + "." +
+          Twine(Version.getSubminor().value_or(0)))
       .str();
 }
 
-std::string canonicalizeTriple(llvm::StringRef Triple) {
+std::string canonicalizeTriple(StringRef Triple) {
   llvm::Triple Parsed(Triple);
   // The generic Darwin OS spelling is accepted by clang, but the driver
   // canonicalizes it to macosx and arm64 before code generation. Emitting the
@@ -73,18 +75,18 @@ std::string canonicalizeTriple(llvm::StringRef Triple) {
   if (Parsed.getArch() == llvm::Triple::aarch64)
     Parsed.setArchName("arm64");
 
-  llvm::VersionTuple Version = Parsed.getOSVersion();
+  VersionTuple Version = Parsed.getOSVersion();
   if (Version.empty()) {
     // clang fills an unversioned macOS target with the host OS version. That
     // triple component is a Darwin version, which must be translated to the
     // corresponding macOS version before it is written into a macOS triple.
-    llvm::Triple Host(llvm::sys::getDefaultTargetTriple());
+    llvm::Triple Host(sys::getDefaultTargetTriple());
     if (Host.isOSDarwin())
       Version = Host.getOSVersion();
     if (!Version.empty())
       Parsed.setOSName("darwin" + Version.getAsString());
   }
-  llvm::VersionTuple MacOSVersion;
+  VersionTuple MacOSVersion;
   if (!Version.empty() && Parsed.getMacOSXVersion(MacOSVersion))
     Version = MacOSVersion;
 
@@ -96,21 +98,19 @@ std::string canonicalizeTriple(llvm::StringRef Triple) {
   return Parsed.str();
 }
 
-static std::string normalizeDeploymentVersion(llvm::StringRef Version) {
-  llvm::SmallVector<llvm::StringRef, 3> Parts;
+static std::string normalizeDeploymentVersion(StringRef Version) {
+  SmallVector<StringRef, 3> Parts;
   Version.split(Parts, '.');
   unsigned Numbers[3] = {0, 0, 0};
   for (size_t I = 0; I != Parts.size() && I != 3; ++I) {
     if (Parts[I].getAsInteger(10, Numbers[I]))
       return Version.str();
   }
-  return (llvm::Twine(Numbers[0]) + "." + llvm::Twine(Numbers[1]) + "." +
-          llvm::Twine(Numbers[2]))
+  return (Twine(Numbers[0]) + "." + Twine(Numbers[1]) + "." + Twine(Numbers[2]))
       .str();
 }
 
-std::string withDeploymentTarget(llvm::StringRef Triple,
-                                 llvm::StringRef Version) {
+std::string withDeploymentTarget(StringRef Triple, StringRef Version) {
   llvm::Triple Parsed(canonicalizeTriple(Triple));
   Parsed.setOS(llvm::Triple::MacOSX);
   std::string OSName = "macosx";
@@ -122,25 +122,23 @@ std::string withDeploymentTarget(llvm::StringRef Triple,
 /// Locates the clang driver used for code generation and linking. An explicit
 /// PLLVM_CLANG overrides the clang installed alongside the linked LLVM, and
 /// PATH is the fallback.
-static llvm::Expected<std::string> findClang(llvm::StringRef Purpose) {
-  if (auto Env = llvm::sys::Process::GetEnv("PLLVM_CLANG");
-      Env && !Env->empty()) {
-    if (!llvm::sys::fs::can_execute(*Env))
-      return makeError(llvm::Twine("cannot execute PLLVM_CLANG='") + *Env +
-                       "' for " + Purpose);
+static Expected<std::string> findClang(StringRef Purpose) {
+  if (auto Env = sys::Process::GetEnv("PLLVM_CLANG"); Env && !Env->empty()) {
+    if (!sys::fs::can_execute(*Env))
+      return makeError(Twine("cannot execute PLLVM_CLANG='") + *Env + "' for " +
+                       Purpose);
     return *Env;
   }
-  if (PLLVM_CLANG_PATH[0] != '\0' &&
-      llvm::sys::fs::can_execute(PLLVM_CLANG_PATH))
+  if (PLLVM_CLANG_PATH[0] != '\0' && sys::fs::can_execute(PLLVM_CLANG_PATH))
     return std::string(PLLVM_CLANG_PATH);
-  auto ClangOrErr = llvm::sys::findProgramByName("clang");
+  auto ClangOrErr = sys::findProgramByName("clang");
   if (!ClangOrErr)
     return makeError("cannot find clang for " + Purpose + ": " +
                      ClangOrErr.getError().message());
   return *ClangOrErr;
 }
 
-static llvm::StringRef getOutputKindName(OutputKind Kind) {
+static StringRef getOutputKindName(OutputKind Kind) {
   switch (Kind) {
   case OutputKind::Object:
     return "object file";
@@ -154,32 +152,30 @@ static llvm::StringRef getOutputKindName(OutputKind Kind) {
   llvm_unreachable("unknown output kind");
 }
 
-static llvm::Expected<std::unique_ptr<llvm::raw_fd_ostream>>
-openOutput(llvm::StringRef Output) {
+static Expected<std::unique_ptr<raw_fd_ostream>> openOutput(StringRef Output) {
   std::error_code Error;
-  auto Stream = std::make_unique<llvm::raw_fd_ostream>(Output, Error,
-                                                       llvm::sys::fs::OF_None);
+  auto Stream =
+      std::make_unique<raw_fd_ostream>(Output, Error, sys::fs::OF_None);
   if (Error)
-    return llvm::createStringError(Error, llvm::Twine("cannot write '") +
-                                              Output + "'");
+    return createStringError(Error, Twine("cannot write '") + Output + "'");
   return Stream;
 }
 
 static TargetSettings withSplitDwarfFile(const TargetSettings &Settings,
-                                         llvm::StringRef DwoPath) {
+                                         StringRef DwoPath) {
   TargetSettings Result = Settings;
   if (Result.SplitDwarfFile.empty())
-    Result.SplitDwarfFile = llvm::sys::path::filename(DwoPath).str();
+    Result.SplitDwarfFile = sys::path::filename(DwoPath).str();
   return Result;
 }
 
-static llvm::StringRef clangAction(llvm::StringRef Purpose) {
+static StringRef clangAction(StringRef Purpose) {
   return Purpose == "linking" ? "linking" : "compiling";
 }
 
 /// Forwards the selected color mode to clang so diagnostics produced by the
 /// clang driver and its jobs follow the same policy as pllvm's own.
-static void addColorArguments(llvm::SmallVectorImpl<std::string> &Arguments) {
+static void addColorArguments(SmallVectorImpl<std::string> &Arguments) {
   switch (getColorMode()) {
   case ColorMode::Auto:
     return;
@@ -196,26 +192,26 @@ static void addColorArguments(llvm::SmallVectorImpl<std::string> &Arguments) {
   llvm_unreachable("unknown color mode");
 }
 
-static llvm::Error runSubprocess(llvm::StringRef ClangPath,
-                                 llvm::ArrayRef<std::string> Arguments,
-                                 bool Verbose, llvm::StringRef Purpose) {
-  llvm::SmallVector<llvm::StringRef, 16> Argv;
+static llvm::Error runSubprocess(StringRef ClangPath,
+                                 ArrayRef<std::string> Arguments, bool Verbose,
+                                 StringRef Purpose) {
+  SmallVector<StringRef, 16> Argv;
   Argv.reserve(Arguments.size());
   for (const std::string &Argument : Arguments)
     Argv.push_back(Argument);
   if (Verbose) {
     reportVerbose() << Purpose << ":";
-    for (llvm::StringRef Argument : Argv)
-      llvm::errs() << ' ' << Argument;
-    llvm::errs() << '\n';
+    for (StringRef Argument : Argv)
+      errs() << ' ' << Argument;
+    errs() << '\n';
   }
   std::string Error;
-  int Result = llvm::sys::ExecuteAndWait(ClangPath, Argv, std::nullopt, {}, 0,
-                                         0, &Error);
+  int Result =
+      sys::ExecuteAndWait(ClangPath, Argv, std::nullopt, {}, 0, 0, &Error);
   if (Result != 0) {
     if (!Error.empty())
       reportError() << Error << '\n';
-    return makeError(llvm::Twine("clang failed while ") + clangAction(Purpose));
+    return makeError(Twine("clang failed while ") + clangAction(Purpose));
   }
   return llvm::Error::success();
 }
@@ -223,10 +219,9 @@ static llvm::Error runSubprocess(llvm::StringRef ClangPath,
 /// Runs the clang driver in-process. Returns false without an error when the
 /// driver cannot build a compilation and the caller may fall back to a
 /// subprocess.
-static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
-                                         llvm::ArrayRef<std::string> Arguments,
-                                         bool Verbose,
-                                         llvm::StringRef Purpose) {
+static Expected<bool> runInProcess(StringRef ClangPath,
+                                   ArrayRef<std::string> Arguments,
+                                   bool Verbose, StringRef Purpose) {
   clang::DiagnosticOptions DiagnosticOptions;
   switch (getColorMode()) {
   case ColorMode::Auto:
@@ -238,17 +233,17 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
     DiagnosticOptions.setShowColors(clang::ShowColorsKind::Off);
     break;
   }
-  clang::TextDiagnosticPrinter Printer(llvm::errs(), DiagnosticOptions);
-  llvm::IntrusiveRefCntPtr<clang::DiagnosticIDs> DiagnosticIDs(
+  clang::TextDiagnosticPrinter Printer(errs(), DiagnosticOptions);
+  IntrusiveRefCntPtr<clang::DiagnosticIDs> DiagnosticIDs(
       new clang::DiagnosticIDs());
   clang::DiagnosticsEngine Diagnostics(DiagnosticIDs, DiagnosticOptions,
                                        &Printer, false);
 
-  clang::driver::Driver Driver(ClangPath, llvm::sys::getDefaultTargetTriple(),
+  clang::driver::Driver Driver(ClangPath, sys::getDefaultTargetTriple(),
                                Diagnostics);
   Driver.setCheckInputsExist(false);
 
-  llvm::SmallVector<const char *, 16> Argv;
+  SmallVector<const char *, 16> Argv;
   Argv.reserve(Arguments.size());
   for (const std::string &Argument : Arguments)
     Argv.push_back(Argument.c_str());
@@ -256,8 +251,8 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
   if (Verbose) {
     reportVerbose() << Purpose << ": (in-process)";
     for (const char *Argument : Argv)
-      llvm::errs() << ' ' << Argument;
-    llvm::errs() << '\n';
+      errs() << ' ' << Argument;
+    errs() << '\n';
   }
 
   std::unique_ptr<clang::driver::Compilation> Compilation(
@@ -265,13 +260,13 @@ static llvm::Expected<bool> runInProcess(llvm::StringRef ClangPath,
   if (!Compilation)
     return false;
 
-  llvm::SmallVector<std::pair<int, const clang::driver::Command *>, 4>
+  SmallVector<std::pair<int, const clang::driver::Command *>, 4>
       FailingCommands;
   int Result = Driver.ExecuteCompilation(*Compilation, FailingCommands);
   // ExecuteCompilation reports failed jobs through FailingCommands; its return
   // value is not a reliable success indicator.
   if (Result != 0 || !FailingCommands.empty() || Diagnostics.hasErrorOccurred())
-    return makeError(llvm::Twine("clang failed while ") + clangAction(Purpose));
+    return makeError(Twine("clang failed while ") + clangAction(Purpose));
   return true;
 }
 
@@ -279,53 +274,51 @@ void initializeTargets() {
   static bool Initialized = false;
   if (Initialized)
     return;
-  llvm::InitializeAllTargetInfos();
-  llvm::InitializeAllTargets();
-  llvm::InitializeAllTargetMCs();
-  llvm::InitializeAllAsmPrinters();
-  llvm::InitializeAllAsmParsers();
+  InitializeAllTargetInfos();
+  InitializeAllTargets();
+  InitializeAllTargetMCs();
+  InitializeAllAsmPrinters();
+  InitializeAllAsmParsers();
   Initialized = true;
 }
 
-llvm::CodeGenOptLevel parseOptimizationLevel(llvm::StringRef Level) {
-  return llvm::StringSwitch<llvm::CodeGenOptLevel>(Level)
-      .Cases({"", "0"}, llvm::CodeGenOptLevel::None)
-      .Case("1", llvm::CodeGenOptLevel::Less)
-      .Case("2", llvm::CodeGenOptLevel::Default)
-      .Cases({"3", "s", "z"}, llvm::CodeGenOptLevel::Aggressive)
-      .Default(llvm::CodeGenOptLevel::Default);
+CodeGenOptLevel parseOptimizationLevel(StringRef Level) {
+  return StringSwitch<CodeGenOptLevel>(Level)
+      .Cases({"", "0"}, CodeGenOptLevel::None)
+      .Case("1", CodeGenOptLevel::Less)
+      .Case("2", CodeGenOptLevel::Default)
+      .Cases({"3", "s", "z"}, CodeGenOptLevel::Aggressive)
+      .Default(CodeGenOptLevel::Default);
 }
 
-llvm::Expected<std::unique_ptr<llvm::TargetMachine>>
-createTargetMachine(const TargetSettings &Settings,
-                    llvm::CodeGenOptLevel Level) {
+Expected<std::unique_ptr<TargetMachine>>
+createTargetMachine(const TargetSettings &Settings, CodeGenOptLevel Level) {
   initializeTargets();
 
   std::string TripleStorage = Settings.Triple;
   if (TripleStorage.empty())
-    TripleStorage = llvm::sys::getDefaultTargetTriple();
-  llvm::StringRef TripleName = TripleStorage;
+    TripleStorage = sys::getDefaultTargetTriple();
+  StringRef TripleName = TripleStorage;
   llvm::Triple Triple(TripleName);
 
   std::string Error;
-  const llvm::Target *Target =
-      llvm::TargetRegistry::lookupTarget(Triple, Error);
+  const llvm::Target *Target = TargetRegistry::lookupTarget(Triple, Error);
   if (!Target)
-    return makeError("cannot select target '" + llvm::Twine(TripleName) +
+    return makeError("cannot select target '" + Twine(TripleName) +
                      "': " + Error);
 
-  llvm::TargetOptions TargetOptions;
+  TargetOptions TargetOptions;
   if (!Settings.DebugCompression.empty() &&
       Settings.DebugCompression != "none") {
     if (Settings.DebugCompression == "zlib")
       TargetOptions.MCOptions.CompressDebugSections =
-          llvm::DebugCompressionType::Zlib;
+          DebugCompressionType::Zlib;
     else if (Settings.DebugCompression == "zstd")
       TargetOptions.MCOptions.CompressDebugSections =
-          llvm::DebugCompressionType::Zstd;
+          DebugCompressionType::Zstd;
     else
       return makeError("unknown debug compression '" +
-                       llvm::Twine(Settings.DebugCompression) + "'");
+                       Twine(Settings.DebugCompression) + "'");
   }
   if (!Settings.SplitDwarfFile.empty())
     TargetOptions.MCOptions.SplitDwarfFile = Settings.SplitDwarfFile;
@@ -342,12 +335,11 @@ createTargetMachine(const TargetSettings &Settings,
       Triple.isOSLinux())
     Features = "+m,+a,+f,+d";
 
-  auto Machine = std::unique_ptr<llvm::TargetMachine>(
-      Target->createTargetMachine(Triple, Cpu, Features, TargetOptions,
-                                  std::nullopt, std::nullopt, Level));
+  auto Machine = std::unique_ptr<TargetMachine>(Target->createTargetMachine(
+      Triple, Cpu, Features, TargetOptions, std::nullopt, std::nullopt, Level));
   if (!Machine)
-    return makeError("cannot create target machine for '" +
-                     llvm::Twine(TripleName) + "'");
+    return makeError("cannot create target machine for '" + Twine(TripleName) +
+                     "'");
   return Machine;
 }
 
@@ -366,25 +358,24 @@ void applyTargetAttributes(llvm::Module &Module,
 
 llvm::Error verifyModule(llvm::Module &Module) {
   std::string Message;
-  llvm::raw_string_ostream Stream(Message);
-  if (!llvm::verifyModule(Module, &Stream))
+  raw_string_ostream Stream(Message);
+  if (!verifyModule(Module, &Stream))
     return llvm::Error::success();
   Stream.flush();
   return makeError("invalid module: " + Message);
 }
 
-static llvm::Error writeModuleWithClang(llvm::Module &Module,
-                                        llvm::StringRef Output,
+static llvm::Error writeModuleWithClang(llvm::Module &Module, StringRef Output,
                                         const EmissionSettings &Settings) {
   auto ClangOrErr = findClang("code generation");
   if (!ClangOrErr)
     return ClangOrErr.takeError();
   if (Settings.StripDebugInfo)
-    llvm::StripDebugInfo(Module);
+    StripDebugInfo(Module);
 
   std::string Triple = Settings.Target.Triple;
   if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
+    Triple = sys::getDefaultTargetTriple();
   Triple = canonicalizeTriple(Triple);
   llvm::Triple ParsedTriple(Triple);
   if (!Settings.Target.DeploymentTarget.empty()) {
@@ -397,20 +388,20 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   // the module in the same canonical spelling the driver uses.
   Module.setTargetTriple(llvm::Triple(Triple));
 
-  llvm::SmallString<128> BitcodePath;
+  SmallString<128> BitcodePath;
   if (std::error_code Error =
-          llvm::sys::fs::createTemporaryFile("pllvm", "bc", BitcodePath))
-    return llvm::createStringError(Error, "cannot create temporary bitcode");
+          sys::fs::createTemporaryFile("pllvm", "bc", BitcodePath))
+    return createStringError(Error, "cannot create temporary bitcode");
   {
     std::error_code Error;
-    llvm::raw_fd_ostream Stream(BitcodePath, Error, llvm::sys::fs::OF_None);
+    raw_fd_ostream Stream(BitcodePath, Error, sys::fs::OF_None);
     if (Error)
-      return llvm::createStringError(Error, llvm::Twine("cannot write '") +
-                                                BitcodePath.str() + "'");
-    llvm::WriteBitcodeToFile(Module, Stream);
+      return createStringError(Error, Twine("cannot write '") +
+                                          BitcodePath.str() + "'");
+    WriteBitcodeToFile(Module, Stream);
   }
 
-  llvm::SmallVector<std::string, 16> Arguments;
+  SmallVector<std::string, 16> Arguments;
   Arguments.reserve(32);
   Arguments.push_back(*ClangOrErr);
   addColorArguments(Arguments);
@@ -423,16 +414,16 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   Arguments.push_back("-target");
   Arguments.push_back(Triple);
   switch (Settings.OptLevel) {
-  case llvm::CodeGenOptLevel::None:
+  case CodeGenOptLevel::None:
     Arguments.push_back("-O0");
     break;
-  case llvm::CodeGenOptLevel::Less:
+  case CodeGenOptLevel::Less:
     Arguments.push_back("-O1");
     break;
-  case llvm::CodeGenOptLevel::Default:
+  case CodeGenOptLevel::Default:
     Arguments.push_back("-O2");
     break;
-  case llvm::CodeGenOptLevel::Aggressive:
+  case CodeGenOptLevel::Aggressive:
     Arguments.push_back("-O3");
     break;
   }
@@ -443,9 +434,9 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
     Arguments.push_back(Settings.Target.CPU);
   }
   if (!Settings.Target.Features.empty()) {
-    llvm::SmallVector<llvm::StringRef, 8> Features;
-    llvm::StringRef(Settings.Target.Features).split(Features, ',');
-    for (llvm::StringRef Feature : Features) {
+    SmallVector<StringRef, 8> Features;
+    StringRef(Settings.Target.Features).split(Features, ',');
+    for (StringRef Feature : Features) {
       Feature = Feature.trim();
       if (Feature.empty())
         continue;
@@ -478,7 +469,7 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   if (!Settings.DwarfVersion.empty())
     Arguments.push_back("-gdwarf-" + Settings.DwarfVersion);
   if (!Settings.Sanitizers.empty()) {
-    Arguments.push_back("-fsanitize=" + llvm::join(Settings.Sanitizers, ","));
+    Arguments.push_back("-fsanitize=" + join(Settings.Sanitizers, ","));
   }
   if (Settings.PgoGenerate) {
     Arguments.push_back(Settings.PgoContextSensitive ? "-fcs-profile-generate"
@@ -516,17 +507,17 @@ static llvm::Error writeModuleWithClang(llvm::Module &Module,
   auto Result =
       runInProcess(*ClangOrErr, Arguments, Settings.Verbose, "codegen");
   if (!Result) {
-    llvm::sys::fs::remove(BitcodePath);
+    sys::fs::remove(BitcodePath);
     return Result.takeError();
   }
   llvm::Error Error = llvm::Error::success();
   if (!*Result)
     Error = runSubprocess(*ClangOrErr, Arguments, Settings.Verbose, "codegen");
-  llvm::sys::fs::remove(BitcodePath);
+  sys::fs::remove(BitcodePath);
   return Error;
 }
 
-llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
+llvm::Error writeModule(llvm::Module &Module, StringRef Output,
                         const EmissionSettings &Settings) {
   if (llvm::Error Error = verifyModule(Module))
     return Error;
@@ -537,7 +528,7 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
 
   std::string Triple = Settings.Target.Triple;
   if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
+    Triple = sys::getDefaultTargetTriple();
   Triple = canonicalizeTriple(Triple);
   if (!Settings.Target.DeploymentTarget.empty()) {
     if (!llvm::Triple(Triple).isOSDarwin())
@@ -550,25 +541,25 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
   auto StreamOrErr = openOutput(Output);
   if (!StreamOrErr)
     return StreamOrErr.takeError();
-  llvm::raw_fd_ostream &Stream = **StreamOrErr;
+  raw_fd_ostream &Stream = **StreamOrErr;
 
   switch (Settings.Kind) {
   case OutputKind::LLVMText:
     Module.print(Stream, nullptr);
     return llvm::Error::success();
   case OutputKind::Bitcode:
-    llvm::WriteBitcodeToFile(Module, Stream);
+    WriteBitcodeToFile(Module, Stream);
     return llvm::Error::success();
   case OutputKind::Object:
   case OutputKind::Assembly:
     break;
   }
 
-  llvm::SmallString<256> DwoPath;
+  SmallString<256> DwoPath;
   if (Settings.SplitDwarf) {
     DwoPath =
         Settings.SplitDwarfOutput.empty() ? Output : Settings.SplitDwarfOutput;
-    llvm::sys::path::replace_extension(DwoPath, "dwo");
+    sys::path::replace_extension(DwoPath, "dwo");
   }
   auto MachineOrErr = createTargetMachine(
       Settings.SplitDwarf ? withSplitDwarfFile(Settings.Target, DwoPath)
@@ -576,33 +567,33 @@ llvm::Error writeModule(llvm::Module &Module, llvm::StringRef Output,
       Settings.OptLevel);
   if (!MachineOrErr)
     return MachineOrErr.takeError();
-  llvm::TargetMachine &Machine = **MachineOrErr;
+  TargetMachine &Machine = **MachineOrErr;
 
   Module.setDataLayout(Machine.createDataLayout());
 
   if (Settings.StripDebugInfo)
-    llvm::StripDebugInfo(Module);
+    StripDebugInfo(Module);
 
-  llvm::CodeGenFileType FileType = Settings.Kind == OutputKind::Assembly
-                                       ? llvm::CodeGenFileType::AssemblyFile
-                                       : llvm::CodeGenFileType::ObjectFile;
+  CodeGenFileType FileType = Settings.Kind == OutputKind::Assembly
+                                 ? CodeGenFileType::AssemblyFile
+                                 : CodeGenFileType::ObjectFile;
 
-  std::unique_ptr<llvm::raw_fd_ostream> DwoStream;
-  if (Settings.SplitDwarf && FileType == llvm::CodeGenFileType::ObjectFile) {
+  std::unique_ptr<raw_fd_ostream> DwoStream;
+  if (Settings.SplitDwarf && FileType == CodeGenFileType::ObjectFile) {
     std::error_code DwoError;
-    DwoStream = std::make_unique<llvm::raw_fd_ostream>(DwoPath, DwoError,
-                                                       llvm::sys::fs::OF_None);
+    DwoStream =
+        std::make_unique<raw_fd_ostream>(DwoPath, DwoError, sys::fs::OF_None);
     if (DwoError)
-      return llvm::createStringError(DwoError, llvm::Twine("cannot write '") +
-                                                   DwoPath.str() + "'");
+      return createStringError(DwoError,
+                               Twine("cannot write '") + DwoPath.str() + "'");
   }
 
-  llvm::legacy::PassManager PassManager;
+  legacy::PassManager PassManager;
   if (Machine.addPassesToEmitFile(PassManager, Stream, DwoStream.get(),
                                   FileType))
     return makeError("target cannot emit a " +
-                     llvm::Twine(getOutputKindName(Settings.Kind)) + " for '" +
-                     llvm::Twine(Triple) + "'");
+                     Twine(getOutputKindName(Settings.Kind)) + " for '" +
+                     Twine(Triple) + "'");
   PassManager.run(Module);
   return llvm::Error::success();
 }
@@ -612,18 +603,17 @@ llvm::Error linkModule(std::unique_ptr<llvm::Module> Source,
   if (llvm::Linker::linkModules(Destination, std::move(Source),
                                 llvm::Linker::Flags::OverrideFromSrc))
     return makeError("cannot link module '" +
-                     llvm::Twine(Destination.getModuleIdentifier()) + "'");
+                     Twine(Destination.getModuleIdentifier()) + "'");
   return llvm::Error::success();
 }
 
-llvm::Error
-emitCodeGenUnits(llvm::Module &Module, unsigned Units,
-                 llvm::function_ref<llvm::Error(llvm::Module &)> Emit) {
+llvm::Error emitCodeGenUnits(llvm::Module &Module, unsigned Units,
+                             function_ref<llvm::Error(llvm::Module &)> Emit) {
   if (Units <= 1)
     return Emit(Module);
 
   llvm::Error FirstError = llvm::Error::success();
-  llvm::SplitModule(
+  SplitModule(
       Module, Units,
       [&](std::unique_ptr<llvm::Module> Partition) {
         if (!Partition || FirstError)
@@ -635,24 +625,21 @@ emitCodeGenUnits(llvm::Module &Module, unsigned Units,
   return FirstError;
 }
 
-static llvm::object::Archive::Kind
-archiveKindForTriple(llvm::StringRef Triple) {
-  llvm::Triple Parsed(Triple.empty() ? llvm::sys::getDefaultTargetTriple()
-                                     : Triple);
+static object::Archive::Kind archiveKindForTriple(StringRef Triple) {
+  llvm::Triple Parsed(Triple.empty() ? sys::getDefaultTargetTriple() : Triple);
   if (Parsed.isOSBinFormatCOFF())
-    return llvm::object::Archive::K_COFF;
+    return object::Archive::K_COFF;
   if (Parsed.isOSBinFormatMachO())
-    return llvm::object::Archive::K_DARWIN;
-  return llvm::object::Archive::K_GNU;
+    return object::Archive::K_DARWIN;
+  return object::Archive::K_GNU;
 }
 
 /// Returns true when LinkArgs already select Option, including options
 /// forwarded through -Wl, or /link.
-static bool hasLinkerOption(llvm::ArrayRef<std::string> LinkArgs,
-                            llvm::StringRef Option) {
-  for (llvm::StringRef Arg : LinkArgs) {
+static bool hasLinkerOption(ArrayRef<std::string> LinkArgs, StringRef Option) {
+  for (StringRef Arg : LinkArgs) {
     std::string Lower = Arg.lower();
-    if (llvm::StringRef(Lower).contains(Option))
+    if (StringRef(Lower).contains(Option))
       return true;
   }
   return false;
@@ -671,12 +658,12 @@ public:
   explicit ScopedHostLibEnv(bool Hide) {
     if (!Hide)
       return;
-    if (auto Value = llvm::sys::Process::GetEnv("LIB")) {
+    if (auto Value = sys::Process::GetEnv("LIB")) {
       Lib = *Value;
       HaveLib = true;
       _putenv_s("LIB", "");
     }
-    if (auto Value = llvm::sys::Process::GetEnv("LIBPATH")) {
+    if (auto Value = sys::Process::GetEnv("LIBPATH")) {
       LibPath = *Value;
       HaveLibPath = true;
       _putenv_s("LIBPATH", "");
@@ -703,96 +690,92 @@ private:
 } // namespace
 #endif
 
-llvm::Error writeStaticArchive(llvm::ArrayRef<std::string> Objects,
-                               llvm::StringRef Output, llvm::StringRef Triple) {
-  llvm::SmallVector<llvm::NewArchiveMember, 8> Members;
-  llvm::SmallVector<std::string, 8> MemberNames;
+llvm::Error writeStaticArchive(ArrayRef<std::string> Objects, StringRef Output,
+                               StringRef Triple) {
+  SmallVector<NewArchiveMember, 8> Members;
+  SmallVector<std::string, 8> MemberNames;
   Members.reserve(Objects.size());
   MemberNames.reserve(Objects.size());
   for (const std::string &Object : Objects) {
-    auto Member =
-        llvm::NewArchiveMember::getFile(Object, /*Deterministic=*/true);
+    auto Member = NewArchiveMember::getFile(Object, /*Deterministic=*/true);
     if (!Member)
       return Member.takeError();
     Members.push_back(std::move(*Member));
     // Archive members are named by file name so the archive does not embed the
     // directory of the object or a random temporary name.
-    MemberNames.push_back(llvm::sys::path::filename(Object).str());
+    MemberNames.push_back(sys::path::filename(Object).str());
   }
   for (size_t I = 0; I != Members.size(); ++I)
     Members[I].MemberName = MemberNames[I];
-  return llvm::writeArchive(Output, Members,
-                            llvm::SymtabWritingMode::NormalSymtab,
-                            archiveKindForTriple(Triple),
-                            /*Deterministic=*/true, /*Thin=*/false);
+  return writeArchive(Output, Members, SymtabWritingMode::NormalSymtab,
+                      archiveKindForTriple(Triple),
+                      /*Deterministic=*/true, /*Thin=*/false);
 }
 
 /// dsymutil gathers the DWARF from the temporary object files into a .dSYM
 /// bundle. It must run before linkProgram removes those objects, because the
 /// linked image only records their paths in its debug map.
-static llvm::Error createDSYM(llvm::StringRef Output,
-                              llvm::StringRef TripleName, bool Verbose) {
+static llvm::Error createDSYM(StringRef Output, StringRef TripleName,
+                              bool Verbose) {
   llvm::Triple TargetTriple(TripleName);
   if (!TargetTriple.isOSDarwin())
     return llvm::Error::success();
   // Cross-linking a Darwin target from another host still needs a Darwin
   // dsymutil. Do not make that path depend on a host tool that may be absent.
-  if (!llvm::Triple(llvm::sys::getDefaultTargetTriple()).isOSDarwin())
+  if (!llvm::Triple(sys::getDefaultTargetTriple()).isOSDarwin())
     return llvm::Error::success();
 
-  auto DsymOrErr = llvm::sys::findProgramByName("dsymutil");
+  auto DsymOrErr = sys::findProgramByName("dsymutil");
   if (!DsymOrErr)
     return makeError("cannot find dsymutil for the debug information: " +
                      DsymOrErr.getError().message());
 
-  llvm::SmallString<256> DSYMPath(Output);
+  SmallString<256> DSYMPath(Output);
   DSYMPath += ".dSYM";
-  if (llvm::sys::fs::exists(DSYMPath)) {
+  if (sys::fs::exists(DSYMPath)) {
     std::error_code Error;
-    if (llvm::sys::fs::is_directory(DSYMPath))
-      Error = llvm::sys::fs::remove_directories(DSYMPath);
+    if (sys::fs::is_directory(DSYMPath))
+      Error = sys::fs::remove_directories(DSYMPath);
     else
-      Error = llvm::sys::fs::remove(DSYMPath);
+      Error = sys::fs::remove(DSYMPath);
     if (Error)
-      return llvm::createStringError(Error, llvm::Twine("cannot replace '") +
-                                                DSYMPath + "'");
+      return createStringError(Error,
+                               Twine("cannot replace '") + DSYMPath + "'");
   }
 
-  llvm::SmallVector<llvm::StringRef, 4> Arguments;
+  SmallVector<StringRef, 4> Arguments;
   Arguments.push_back(*DsymOrErr);
   Arguments.push_back(Output);
   Arguments.push_back("-o");
   Arguments.push_back(DSYMPath);
   if (Verbose) {
     reportVerbose() << "dsymutil:";
-    for (llvm::StringRef Argument : Arguments)
-      llvm::errs() << ' ' << Argument;
-    llvm::errs() << '\n';
+    for (StringRef Argument : Arguments)
+      errs() << ' ' << Argument;
+    errs() << '\n';
   }
   std::string Error;
-  int Result = llvm::sys::ExecuteAndWait(*DsymOrErr, Arguments, std::nullopt,
-                                         {}, 0, 0, &Error);
+  int Result = sys::ExecuteAndWait(*DsymOrErr, Arguments, std::nullopt, {}, 0,
+                                   0, &Error);
   if (Result != 0) {
     if (!Error.empty())
       reportError() << Error << '\n';
-    return makeError("dsymutil failed for '" + llvm::Twine(Output) + "'");
+    return makeError("dsymutil failed for '" + Twine(Output) + "'");
   }
   return llvm::Error::success();
 }
 
-llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
-                           llvm::StringRef Output,
+llvm::Error linkExecutable(ArrayRef<std::string> Objects, StringRef Output,
                            const LinkSettings &Settings) {
   auto ClangOrErr = findClang("linking");
   if (!ClangOrErr)
     return ClangOrErr.takeError();
-  llvm::SmallString<256> ResolvedClang;
-  if (!llvm::sys::fs::real_path(*ClangOrErr, ResolvedClang))
+  SmallString<256> ResolvedClang;
+  if (!sys::fs::real_path(*ClangOrErr, ResolvedClang))
     *ClangOrErr = ResolvedClang.str().str();
 
-  std::string TargetName = Settings.Triple.empty()
-                               ? llvm::sys::getDefaultTargetTriple()
-                               : Settings.Triple;
+  std::string TargetName =
+      Settings.Triple.empty() ? sys::getDefaultTargetTriple() : Settings.Triple;
   TargetName = canonicalizeTriple(TargetName);
   llvm::Triple Triple(TargetName);
   if (!Settings.DeploymentTarget.empty()) {
@@ -805,13 +788,13 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
   if (!Settings.RPaths.empty() && Triple.isOSWindows())
     return makeError("--rpath is not supported for Windows targets");
 #if defined(_WIN32)
-  llvm::Triple HostTriple(llvm::sys::getDefaultTargetTriple());
+  llvm::Triple HostTriple(sys::getDefaultTargetTriple());
   bool CrossArch = Triple.isOSWindows() && HostTriple.isOSWindows() &&
                    Triple.getArch() != HostTriple.getArch();
   ScopedHostLibEnv HideHostLibEnv(CrossArch);
 #endif
 
-  llvm::SmallVector<std::string, 16> Arguments;
+  SmallVector<std::string, 16> Arguments;
   Arguments.reserve(16 + Objects.size() + Settings.ExtraObjects.size() +
                     Settings.SearchPaths.size() + Settings.Libraries.size() +
                     Settings.LinkArgs.size());
@@ -832,7 +815,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
       // A relocatable dylib names itself relative to an rpath. Consumers add
       // the search path with --rpath or [build].rpath.
       Arguments.push_back("-Wl,-install_name,@rpath/" +
-                          llvm::sys::path::filename(Output).str());
+                          sys::path::filename(Output).str());
     }
     if (Triple.isOSWindows()) {
       // lld-link names the import library after /IMPLIB. Derive one unless the
@@ -840,7 +823,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
       if (!hasLinkerOption(Settings.LinkArgs, "/implib") &&
           !hasLinkerOption(Settings.LinkArgs, "-implib")) {
         Arguments.push_back("-Xlinker");
-        Arguments.push_back((llvm::Twine("/IMPLIB:") + Output + ".lib").str());
+        Arguments.push_back((Twine("/IMPLIB:") + Output + ".lib").str());
       }
     }
   }
@@ -863,7 +846,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     if (!Triple.isOSWindows())
       return makeError("--subsystem is only supported for Windows targets");
     Arguments.push_back("-Xlinker");
-    std::string SubsystemName = llvm::StringRef(Settings.Subsystem).upper();
+    std::string SubsystemName = StringRef(Settings.Subsystem).upper();
     Arguments.push_back("/SUBSYSTEM:" + SubsystemName);
   }
   if (!Settings.EntryPoint.empty() &&
@@ -877,7 +860,7 @@ llvm::Error linkExecutable(llvm::ArrayRef<std::string> Objects,
     Arguments.push_back("/DEBUG");
   }
   if (!Settings.Sanitizers.empty()) {
-    Arguments.push_back("-fsanitize=" + llvm::join(Settings.Sanitizers, ","));
+    Arguments.push_back("-fsanitize=" + join(Settings.Sanitizers, ","));
   }
   if (Settings.LTO == "thin")
     Arguments.push_back("-flto=thin");

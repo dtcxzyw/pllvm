@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::prepareMetadata() {
@@ -23,14 +25,14 @@ void Sema::Impl::prepareMetadata() {
       Cursor.advance();
     if (!Cursor.at(TokenKind::MetadataName))
       return {};
-    llvm::StringRef Spelling = Cursor.spelling();
+    StringRef Spelling = Cursor.spelling();
     if (!Spelling.starts_with("!DI"))
       return {};
     return Spelling.drop_front().str();
   };
   auto DebugKindForTag =
-      [](llvm::StringRef Tag) -> std::optional<semir::DebugMetadataKind> {
-    return llvm::StringSwitch<std::optional<semir::DebugMetadataKind>>(Tag)
+      [](StringRef Tag) -> std::optional<semir::DebugMetadataKind> {
+    return StringSwitch<std::optional<semir::DebugMetadataKind>>(Tag)
         .Case("DIFile", semir::DebugMetadataKind::File)
         .Case("DICompileUnit", semir::DebugMetadataKind::CompileUnit)
         .Case("DIBasicType", semir::DebugMetadataKind::BasicType)
@@ -50,7 +52,7 @@ void Sema::Impl::prepareMetadata() {
         .Default(std::nullopt);
   };
 
-  llvm::SmallVector<Pending, 0> PendingEntries;
+  SmallVector<Pending, 0> PendingEntries;
   for (NodeId Item : this->syntax().Items) {
     NodeKind Kind = this->syntax().Tree.getNodeKind(Item);
     if (Kind != NodeKind::MetadataDefinition && Kind != NodeKind::NamedMetadata)
@@ -107,8 +109,7 @@ void Sema::Impl::prepareMetadata() {
       return;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
       if (Cursor.at(TokenKind::Identifier)) {
-        unsigned Operation =
-            llvm::dwarf::getOperationEncoding(Cursor.spelling());
+        unsigned Operation = dwarf::getOperationEncoding(Cursor.spelling());
         if (Operation == 0) {
           error(DiagnosticID::err_unsupported_construct, Cursor.getIndex(),
                 {"DIExpression operand '" + Cursor.spelling().str() + "'"});
@@ -172,7 +173,7 @@ void Sema::Impl::prepareMetadata() {
     if (Cursor.at(TokenKind::GlobalName)) {
       semir::Metadata Node;
       Node.Kind = semir::MetadataKind::Global;
-      llvm::StringRef ValueName = Cursor.spelling();
+      StringRef ValueName = Cursor.spelling();
       if (ValueName.starts_with("@"))
         ValueName = ValueName.drop_front();
       Node.Name = Module.Names.add(ValueName);
@@ -198,7 +199,7 @@ void Sema::Impl::prepareMetadata() {
         Node.IntValue = parseMetadataInteger(Cursor.spelling(), Width);
         Cursor.advance();
       } else {
-        Node.IntValue = llvm::APInt(Width, 0);
+        Node.IntValue = APInt(Width, 0);
       }
       return Module.Metadata.add(Node);
     }
@@ -216,15 +217,14 @@ void Sema::Impl::prepareMetadata() {
       Node.Kind = semir::MetadataKind::Float;
       Node.Data0 = static_cast<uint32_t>(Kind);
       if (Cursor.at(TokenKind::Float)) {
-        const llvm::fltSemantics &Semantics = getFloatSemantics(Kind);
-        llvm::APFloat Value(Semantics);
-        llvm::Expected<llvm::APFloat::opStatus> Status =
-            Value.convertFromString(Cursor.spelling(),
-                                    llvm::APFloat::rmNearestTiesToEven);
+        const fltSemantics &Semantics = getFloatSemantics(Kind);
+        APFloat Value(Semantics);
+        Expected<APFloat::opStatus> Status = Value.convertFromString(
+            Cursor.spelling(), APFloat::rmNearestTiesToEven);
         if (Status) {
           Node.IntValue = Value.bitcastToAPInt();
         } else {
-          llvm::consumeError(Status.takeError());
+          consumeError(Status.takeError());
         }
         Cursor.advance();
       }
@@ -241,7 +241,7 @@ void Sema::Impl::prepareMetadata() {
     if (Cursor.at(TokenKind::Exclaim) &&
         Cursor.peek(1).Kind == TokenKind::LBrace) {
       Cursor.advance(2);
-      llvm::SmallVector<semir::MetadataId, 0> Operands;
+      SmallVector<semir::MetadataId, 0> Operands;
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
         Operands.push_back(ParseMetadataValue(Cursor));
         if (!Cursor.consume(TokenKind::Comma))
@@ -340,20 +340,18 @@ void Sema::Impl::prepareMetadata() {
     }
     return Value;
   };
-  auto FieldError = [&](TokenIndex Location, llvm::StringRef Tag,
-                        llvm::StringRef Field) {
+  auto FieldError = [&](TokenIndex Location, StringRef Tag, StringRef Field) {
     error(DiagnosticID::err_unsupported_construct, Location,
           {"!" + Tag.str() + " field " + Field.str()});
   };
   auto TakeString = [&](DiValue &Value, semir::NameId &Slot, TokenIndex Loc,
-                        llvm::StringRef Tag, llvm::StringRef Field) {
+                        StringRef Tag, StringRef Field) {
     if (Value.ValueKind != DiValue::Kind::String)
       return FieldError(Loc, Tag, Field);
     Slot = Module.Names.add(Value.Text);
   };
   auto TakeDebug = [&](DiValue &Value, semir::DebugMetadataId &Slot,
-                       TokenIndex Loc, llvm::StringRef Tag,
-                       llvm::StringRef Field) {
+                       TokenIndex Loc, StringRef Tag, StringRef Field) {
     if (Value.IsNull) {
       Slot = semir::DebugMetadataId();
       return;
@@ -364,20 +362,19 @@ void Sema::Impl::prepareMetadata() {
     Slot = Id;
   };
   auto TakeUInt = [&](DiValue &Value, uint32_t &Slot, TokenIndex Loc,
-                      llvm::StringRef Tag, llvm::StringRef Field) {
+                      StringRef Tag, StringRef Field) {
     if (Value.ValueKind != DiValue::Kind::Integer)
       return FieldError(Loc, Tag, Field);
     Slot = static_cast<uint32_t>(Value.Integer);
   };
-  auto TakeBool = [&](DiValue &Value, bool &Slot, TokenIndex Loc,
-                      llvm::StringRef Tag, llvm::StringRef Field) {
+  auto TakeBool = [&](DiValue &Value, bool &Slot, TokenIndex Loc, StringRef Tag,
+                      StringRef Field) {
     if (Value.ValueKind != DiValue::Kind::Boolean)
       return FieldError(Loc, Tag, Field);
     Slot = Value.Boolean;
   };
   auto TakeElements = [&](DiValue &Value, semir::DebugMetadata &Node,
-                          TokenIndex Loc, llvm::StringRef Tag,
-                          llvm::StringRef Field) {
+                          TokenIndex Loc, StringRef Tag, StringRef Field) {
     if (Value.ValueKind != DiValue::Kind::Metadata || Value.IsNull)
       return FieldError(Loc, Tag, Field);
     Node.ElementsMetadata = Value.Metadata;
@@ -387,16 +384,15 @@ void Sema::Impl::prepareMetadata() {
     do {
       if (!Cursor.at(TokenKind::Identifier))
         break;
-      llvm::StringRef Name = Cursor.spelling();
-      Bits |= Subprogram
-                  ? static_cast<uint32_t>(llvm::DISubprogram::getFlag(Name))
-                  : static_cast<uint32_t>(llvm::DINode::getFlag(Name));
+      StringRef Name = Cursor.spelling();
+      Bits |= Subprogram ? static_cast<uint32_t>(DISubprogram::getFlag(Name))
+                         : static_cast<uint32_t>(DINode::getFlag(Name));
       Cursor.advance();
     } while (Cursor.consume(TokenKind::Pipe));
     return Bits;
   };
-  auto EmissionKind = [](llvm::StringRef Name) -> uint32_t {
-    return llvm::StringSwitch<uint32_t>(Name)
+  auto EmissionKind = [](StringRef Name) -> uint32_t {
+    return StringSwitch<uint32_t>(Name)
         .Case("NoDebug", 0)
         .Case("FullDebug", 1)
         .Case("LineTablesOnly", 2)
@@ -404,7 +400,7 @@ void Sema::Impl::prepareMetadata() {
         .Default(1);
   };
 
-  auto ParseDebugFields = [&](llvm::StringRef Tag, TokenCursor &Cursor,
+  auto ParseDebugFields = [&](StringRef Tag, TokenCursor &Cursor,
                               semir::DebugMetadata &Node) {
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
       if (!Cursor.at(TokenKind::Identifier)) {
@@ -424,8 +420,7 @@ void Sema::Impl::prepareMetadata() {
         Node.SubprogramFlags = ParseFlags(Cursor, true);
       } else if (Field == "cc") {
         if (Cursor.at(TokenKind::Identifier)) {
-          Node.CallingConv =
-              llvm::dwarf::getCallingConvention(Cursor.spelling());
+          Node.CallingConv = dwarf::getCallingConvention(Cursor.spelling());
           Cursor.advance();
         } else {
           DiValue Value = ParseDiValue(Cursor);
@@ -433,7 +428,7 @@ void Sema::Impl::prepareMetadata() {
         }
       } else if (Field == "tag") {
         if (Cursor.at(TokenKind::Identifier)) {
-          Node.Tag = llvm::dwarf::getTag(Cursor.spelling());
+          Node.Tag = dwarf::getTag(Cursor.spelling());
           Cursor.advance();
         } else {
           DiValue Value = ParseDiValue(Cursor);
@@ -441,7 +436,7 @@ void Sema::Impl::prepareMetadata() {
         }
       } else if (Field == "language") {
         if (Cursor.at(TokenKind::Identifier)) {
-          Node.Language = llvm::dwarf::getLanguage(Cursor.spelling());
+          Node.Language = dwarf::getLanguage(Cursor.spelling());
           Cursor.advance();
         } else {
           DiValue Value = ParseDiValue(Cursor);
@@ -449,7 +444,7 @@ void Sema::Impl::prepareMetadata() {
         }
       } else if (Field == "encoding") {
         if (Cursor.at(TokenKind::Identifier)) {
-          Node.Encoding = llvm::dwarf::getAttributeEncoding(Cursor.spelling());
+          Node.Encoding = dwarf::getAttributeEncoding(Cursor.spelling());
           Cursor.advance();
         } else {
           DiValue Value = ParseDiValue(Cursor);
@@ -646,7 +641,7 @@ void Sema::Impl::prepareMetadata() {
 
 bool Sema::Impl::parseMetadataAttachment(
     TokenCursor &Cursor,
-    llvm::SmallVectorImpl<semir::MetadataAttachment> &Attachments) {
+    SmallVectorImpl<semir::MetadataAttachment> &Attachments) {
   if (!Cursor.at(TokenKind::MetadataName))
     return false;
   std::string Kind = Cursor.spelling().str();
@@ -657,7 +652,7 @@ bool Sema::Impl::parseMetadataAttachment(
     return false;
   semir::MetadataId Metadata = parseMetadataOperand(Cursor);
   Attachments.push_back(
-      {Metadata, Module.Names.add(llvm::StringRef(Kind).drop_front())});
+      {Metadata, Module.Names.add(StringRef(Kind).drop_front())});
   return true;
 }
 
@@ -676,15 +671,14 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     Cursor.advance();
     bool InlinePayload = Cursor.at(TokenKind::LParen);
     if (InlinePayload) {
-      llvm::StringRef Base = llvm::StringRef(Name).drop_front();
+      StringRef Base = StringRef(Name).drop_front();
       if (Base == "DIExpression") {
         semir::Metadata Node;
         Node.Kind = semir::MetadataKind::DIExpression;
         Cursor.advance();
         while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
           if (Cursor.at(TokenKind::Identifier)) {
-            unsigned Operation =
-                llvm::dwarf::getOperationEncoding(Cursor.spelling());
+            unsigned Operation = dwarf::getOperationEncoding(Cursor.spelling());
             if (Operation == 0)
               error(DiagnosticID::err_unsupported_construct, Cursor.getIndex(),
                     {"DIExpression operand '" + Cursor.spelling().str() + "'"});
@@ -739,7 +733,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
   if (Cursor.at(TokenKind::Exclaim) &&
       Cursor.peek(1).Kind == TokenKind::LBrace) {
     Cursor.advance(2);
-    llvm::SmallVector<semir::MetadataId, 0> Operands;
+    SmallVector<semir::MetadataId, 0> Operands;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBrace)) {
       Operands.push_back(parseMetadataOperand(Cursor, Depth + 1));
       if (!Cursor.consume(TokenKind::Comma))
@@ -764,7 +758,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
   if (Cursor.at(TokenKind::GlobalName)) {
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Global;
-    llvm::StringRef Name = Cursor.spelling();
+    StringRef Name = Cursor.spelling();
     if (Name.starts_with("@"))
       Name = Name.drop_front();
     Node.Name = Module.Names.add(Name);
@@ -788,7 +782,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     semir::Metadata Node;
     Node.Kind = semir::MetadataKind::Integer;
     Node.Data0 = 1;
-    Node.IntValue = llvm::APInt(1, Cursor.atKeyword("true") ? 1 : 0);
+    Node.IntValue = APInt(1, Cursor.atKeyword("true") ? 1 : 0);
     Cursor.advance();
     return Module.Metadata.add(Node);
   }
@@ -808,7 +802,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     if (Cursor.at(TokenKind::GlobalName)) {
       semir::Metadata Node;
       Node.Kind = semir::MetadataKind::Global;
-      llvm::StringRef Name = Cursor.spelling();
+      StringRef Name = Cursor.spelling();
       if (Name.starts_with("@"))
         Name = Name.drop_front();
       Node.Name = Module.Names.add(Name);
@@ -834,7 +828,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     if (Cursor.at(TokenKind::GlobalName)) {
       semir::Metadata Node;
       Node.Kind = semir::MetadataKind::Global;
-      llvm::StringRef Name = Cursor.spelling();
+      StringRef Name = Cursor.spelling();
       if (Name.starts_with("@"))
         Name = Name.drop_front();
       Node.Name = Module.Names.add(Name);
@@ -848,7 +842,7 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
       Node.IntValue = parseMetadataInteger(Cursor.spelling(), Width);
       Cursor.advance();
     } else {
-      Node.IntValue = llvm::APInt(Width, 0);
+      Node.IntValue = APInt(Width, 0);
     }
     return Module.Metadata.add(Node);
   }
@@ -859,14 +853,14 @@ semir::MetadataId Sema::Impl::parseMetadataOperand(TokenCursor &Cursor,
     Node.Kind = semir::MetadataKind::Float;
     Node.Data0 = static_cast<uint32_t>(Kind);
     if (Cursor.at(TokenKind::Float)) {
-      const llvm::fltSemantics &Semantics = getFloatSemantics(Kind);
-      llvm::APFloat Value(Semantics);
-      llvm::Expected<llvm::APFloat::opStatus> Status = Value.convertFromString(
-          Cursor.spelling(), llvm::APFloat::rmNearestTiesToEven);
+      const fltSemantics &Semantics = getFloatSemantics(Kind);
+      APFloat Value(Semantics);
+      Expected<APFloat::opStatus> Status = Value.convertFromString(
+          Cursor.spelling(), APFloat::rmNearestTiesToEven);
       if (Status)
         Node.IntValue = Value.bitcastToAPInt();
       else
-        llvm::consumeError(Status.takeError());
+        consumeError(Status.takeError());
       Cursor.advance();
     }
     return Module.Metadata.add(Node);

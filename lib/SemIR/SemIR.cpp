@@ -8,6 +8,8 @@
 #include <atomic>
 #include <memory>
 
+using namespace llvm;
+
 namespace pllvm {
 namespace semir {
 
@@ -32,7 +34,7 @@ bool isTerminator(Opcode Opcode) {
   }
 }
 
-llvm::StringRef getOpcodeName(Opcode Opcode) {
+StringRef getOpcodeName(Opcode Opcode) {
 #define PLLVM_OPCODE(NAME)                                                     \
   case Opcode::NAME:                                                           \
     return #NAME;
@@ -122,15 +124,15 @@ class LayoutTypes {
 public:
   LayoutTypes(const Module &Module, unsigned PointerWidthBits)
       : Layout(Module.DataLayout.empty()
-                   ? llvm::StringRef(PointerWidthBits == 32
-                                         ? "e-p:32:32-i64:64-i128:128-"
-                                           "f80:128-n8:16:32:64-S128"
-                                         : "e-p:64:64-i64:64-i128:128-"
-                                           "f80:128-n8:16:32:64-S128")
-                   : llvm::StringRef(Module.DataLayout)),
+                   ? StringRef(PointerWidthBits == 32
+                                   ? "e-p:32:32-i64:64-i128:128-"
+                                     "f80:128-n8:16:32:64-S128"
+                                   : "e-p:64:64-i64:64-i128:128-"
+                                     "f80:128-n8:16:32:64-S128")
+                   : StringRef(Module.DataLayout)),
         ModuleRef(Module) {}
 
-  const llvm::DataLayout &layout() const { return Layout; }
+  const DataLayout &layout() const { return Layout; }
 
   llvm::Type *get(TypeId TypeIdValue) {
     auto Cached = Cache.find(TypeIdValue.getRawEncoding());
@@ -183,13 +185,13 @@ public:
       break;
     case TypeKind::Vector:
       if (llvm::Type *Element = get(TypeId(Record.Data0)))
-        Result = llvm::FixedVectorType::get(Element, Record.Data1);
+        Result = FixedVectorType::get(Element, Record.Data1);
       break;
     case TypeKind::Struct: {
       auto *Structure = llvm::StructType::create(Context);
       Result = Structure;
       Cache[TypeIdValue.getRawEncoding()] = Result;
-      llvm::SmallVector<llvm::Type *, 0> Fields;
+      SmallVector<llvm::Type *, 0> Fields;
       for (TypeId Field :
            ModuleRef.Types.getTypeList(Record.Data0, Record.Data1)) {
         llvm::Type *FieldType = get(Field);
@@ -213,10 +215,10 @@ public:
   }
 
 private:
-  llvm::LLVMContext Context;
-  llvm::DataLayout Layout;
+  LLVMContext Context;
+  DataLayout Layout;
   const Module &ModuleRef;
-  llvm::DenseMap<uint32_t, llvm::Type *> Cache;
+  DenseMap<uint32_t, llvm::Type *> Cache;
 };
 
 struct CachedLayout {
@@ -280,20 +282,18 @@ std::optional<uint64_t> getStructFieldOffset(const Module &Module,
   if (Record.Kind != TypeKind::Struct || Index >= Record.Data1)
     return std::nullopt;
   LayoutTypes &Types = layoutFor(Module, PointerWidthBits);
-  auto *Struct =
-      llvm::dyn_cast_or_null<llvm::StructType>(Types.get(TypeIdValue));
+  auto *Struct = dyn_cast_or_null<llvm::StructType>(Types.get(TypeIdValue));
   if (!Struct || !Struct->isSized())
     return std::nullopt;
   return Types.layout().getStructLayout(Struct)->getElementOffset(Index);
 }
 
-std::optional<unsigned> findStructFieldIndex(const Module &Module,
-                                             TypeId TypeIdValue,
-                                             llvm::StringRef Name) {
+std::optional<unsigned>
+findStructFieldIndex(const Module &Module, TypeId TypeIdValue, StringRef Name) {
   const Type &Record = Module.Types.get(TypeIdValue);
   if (Record.Kind != TypeKind::Struct)
     return std::nullopt;
-  llvm::ArrayRef<NameId> Names = Module.Types.getStructFieldNames(TypeIdValue);
+  ArrayRef<NameId> Names = Module.Types.getStructFieldNames(TypeIdValue);
   for (unsigned I = 0; I != Names.size(); ++I) {
     if (Names[I].isValid() && Module.Names.get(Names[I]) == Name)
       return I;

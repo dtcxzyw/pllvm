@@ -8,94 +8,91 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 
+using namespace llvm;
+
 namespace pllvm::builder {
 
-Handle Builder::metadataString(llvm::StringRef Text) {
-  return P->Store.pushMetadata(llvm::MDString::get(Module->getContext(), Text));
+Handle Builder::metadataString(StringRef Text) {
+  return P->Store.pushMetadata(MDString::get(Module->getContext(), Text));
 }
 
 Handle Builder::metadataInteger(uint32_t Value) {
-  llvm::Metadata *Metadata =
-      llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
-          llvm::Type::getInt32Ty(Module->getContext()), Value));
+  llvm::Metadata *Metadata = ConstantAsMetadata::get(
+      ConstantInt::get(llvm::Type::getInt32Ty(Module->getContext()), Value));
   return P->Store.pushMetadata(Metadata);
 }
 
-llvm::StringRef Builder::metadataKind(Handle MetadataHandle) const {
+StringRef Builder::metadataKind(Handle MetadataHandle) const {
   auto *Metadata = P->Store.metadata(MetadataHandle);
   if (!Metadata)
     return {};
-  if (llvm::isa<llvm::DIFile>(Metadata))
+  if (isa<DIFile>(Metadata))
     return "di_file";
-  if (llvm::isa<llvm::DICompileUnit>(Metadata))
+  if (isa<DICompileUnit>(Metadata))
     return "di_compile_unit";
-  if (llvm::isa<llvm::DISubroutineType>(Metadata))
+  if (isa<DISubroutineType>(Metadata))
     return "di_subroutine_type";
-  if (llvm::isa<llvm::DISubprogram>(Metadata))
+  if (isa<DISubprogram>(Metadata))
     return "di_subprogram";
-  if (llvm::isa<llvm::DICompositeType>(Metadata))
+  if (isa<DICompositeType>(Metadata))
     return "di_composite_type";
-  if (llvm::isa<llvm::DIBasicType>(Metadata))
+  if (isa<DIBasicType>(Metadata))
     return "di_basic_type";
-  if (llvm::isa<llvm::DIDerivedType>(Metadata))
+  if (isa<DIDerivedType>(Metadata))
     return "di_derived_type";
-  if (llvm::isa<llvm::DILocalVariable>(Metadata))
+  if (isa<DILocalVariable>(Metadata))
     return "di_local_variable";
-  if (llvm::isa<llvm::DILexicalBlock>(Metadata))
+  if (isa<DILexicalBlock>(Metadata))
     return "di_lexical_block";
-  if (llvm::isa<llvm::DILocation>(Metadata))
+  if (isa<DILocation>(Metadata))
     return "di_location";
-  if (llvm::isa<llvm::DIType>(Metadata))
+  if (isa<DIType>(Metadata))
     return "di_type";
-  if (llvm::isa<llvm::DINode>(Metadata))
+  if (isa<DINode>(Metadata))
     return "di_node";
-  if (llvm::isa<llvm::MDString>(Metadata))
+  if (isa<MDString>(Metadata))
     return "md_string";
-  if (llvm::isa<llvm::ValueAsMetadata>(Metadata))
+  if (isa<ValueAsMetadata>(Metadata))
     return "value";
-  if (llvm::isa<llvm::MDNode>(Metadata))
+  if (isa<MDNode>(Metadata))
     return "md_node";
   return "metadata";
 }
 
 unsigned Builder::metadataOperandCount(Handle MetadataHandle) const {
-  auto *Node =
-      llvm::dyn_cast_or_null<llvm::MDNode>(P->Store.metadata(MetadataHandle));
+  auto *Node = dyn_cast_or_null<MDNode>(P->Store.metadata(MetadataHandle));
   return Node ? Node->getNumOperands() : 0;
 }
 
 Handle Builder::metadataOperand(Handle MetadataHandle, unsigned Index) const {
-  auto *Node =
-      llvm::dyn_cast_or_null<llvm::MDNode>(P->Store.metadata(MetadataHandle));
+  auto *Node = dyn_cast_or_null<MDNode>(P->Store.metadata(MetadataHandle));
   if (!Node || Index >= Node->getNumOperands())
     return InvalidHandle;
   return P->Store.addMetadata(Node->getOperand(Index).get());
 }
 
-llvm::StringRef Builder::metadataStringValue(Handle MetadataHandle) const {
-  auto *String =
-      llvm::dyn_cast_or_null<llvm::MDString>(P->Store.metadata(MetadataHandle));
-  return String ? String->getString() : llvm::StringRef();
+StringRef Builder::metadataStringValue(Handle MetadataHandle) const {
+  auto *String = dyn_cast_or_null<MDString>(P->Store.metadata(MetadataHandle));
+  return String ? String->getString() : StringRef();
 }
 
 uint64_t Builder::metadataIntegerValue(Handle MetadataHandle) const {
-  auto *Value = llvm::dyn_cast_or_null<llvm::ValueAsMetadata>(
-      P->Store.metadata(MetadataHandle));
-  auto *Integer =
-      Value ? llvm::dyn_cast<llvm::ConstantInt>(Value->getValue()) : nullptr;
+  auto *Value =
+      dyn_cast_or_null<ValueAsMetadata>(P->Store.metadata(MetadataHandle));
+  auto *Integer = Value ? dyn_cast<ConstantInt>(Value->getValue()) : nullptr;
   return Integer ? Integer->getZExtValue() : 0;
 }
 
 Handle Builder::instructionMetadata(Handle InstructionHandle,
-                                    llvm::StringRef Kind) const {
-  auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(
-      P->Store.value(InstructionHandle));
+                                    StringRef Kind) const {
+  auto *Instruction =
+      dyn_cast_or_null<llvm::Instruction>(P->Store.value(InstructionHandle));
   if (!Instruction)
     return InvalidHandle;
   return P->Store.addMetadata(Instruction->getMetadata(Kind));
 }
 
-bool Builder::addModuleFlag(Handle Metadata, llvm::StringRef Name,
+bool Builder::addModuleFlag(Handle Metadata, StringRef Name,
                             unsigned Behavior) {
   if (!P->Store.hasMetadata(Metadata)) {
     P->setError("invalid metadata handle");
@@ -117,7 +114,7 @@ bool Builder::eraseMetadata(Handle MetadataHandle) {
 }
 
 bool Builder::eraseNamedMetadata(Handle MetadataHandle) {
-  llvm::NamedMDNode *Node = P->Store.namedMetadata(MetadataHandle);
+  NamedMDNode *Node = P->Store.namedMetadata(MetadataHandle);
   if (!Node) {
     P->setError("invalid named metadata handle");
     return false;
@@ -128,14 +125,12 @@ bool Builder::eraseNamedMetadata(Handle MetadataHandle) {
 }
 
 Handle Builder::metadataIntegerWidth(unsigned Bits, uint64_t Value) {
-  return P->Store.pushMetadata(
-      llvm::ConstantAsMetadata::get(llvm::ConstantInt::get(
-          llvm::IntegerType::get(Module->getContext(), Bits ? Bits : 1),
-          Value)));
+  return P->Store.pushMetadata(ConstantAsMetadata::get(ConstantInt::get(
+      llvm::IntegerType::get(Module->getContext(), Bits ? Bits : 1), Value)));
 }
 
-Handle Builder::metadataNode(llvm::ArrayRef<Handle> Operands) {
-  llvm::SmallVector<llvm::Metadata *, 8> Metadata;
+Handle Builder::metadataNode(ArrayRef<Handle> Operands) {
+  SmallVector<llvm::Metadata *, 8> Metadata;
   for (Handle Operand : Operands) {
     if (!P->Store.hasMetadata(Operand)) {
       P->setError("invalid metadata operand handle");
@@ -143,12 +138,11 @@ Handle Builder::metadataNode(llvm::ArrayRef<Handle> Operands) {
     }
     Metadata.push_back(P->Store.metadata(Operand));
   }
-  return P->Store.pushMetadata(
-      llvm::MDNode::get(Module->getContext(), Metadata));
+  return P->Store.pushMetadata(MDNode::get(Module->getContext(), Metadata));
 }
 
-Handle Builder::metadataDistinctNode(llvm::ArrayRef<Handle> Operands) {
-  llvm::SmallVector<llvm::Metadata *, 8> Values;
+Handle Builder::metadataDistinctNode(ArrayRef<Handle> Operands) {
+  SmallVector<llvm::Metadata *, 8> Values;
   for (Handle Operand : Operands) {
     llvm::Metadata *Metadata = P->Store.metadata(Operand);
     if (!Metadata) {
@@ -158,41 +152,40 @@ Handle Builder::metadataDistinctNode(llvm::ArrayRef<Handle> Operands) {
     Values.push_back(Metadata);
   }
   return P->Store.addMetadata(
-      llvm::MDNode::getDistinct(Module->getContext(), Values));
+      MDNode::getDistinct(Module->getContext(), Values));
 }
 
 Handle Builder::metadataFloat(double Value) {
-  return P->Store.addMetadata(llvm::ConstantAsMetadata::get(
-      llvm::ConstantFP::get(Module->getContext(), llvm::APFloat(Value))));
+  return P->Store.addMetadata(ConstantAsMetadata::get(
+      ConstantFP::get(Module->getContext(), APFloat(Value))));
 }
 
 Handle Builder::metadataNull() {
-  return P->Store.addMetadata(
-      llvm::ConstantAsMetadata::get(llvm::ConstantPointerNull::get(
-          llvm::PointerType::get(Module->getContext(), 0))));
+  return P->Store.addMetadata(ConstantAsMetadata::get(ConstantPointerNull::get(
+      llvm::PointerType::get(Module->getContext(), 0))));
 }
 
 Handle Builder::metadataGlobal(Handle ValueHandle) {
   llvm::Value *Value = P->Store.value(ValueHandle);
-  if (!Value || !llvm::isa<llvm::GlobalValue>(Value)) {
+  if (!Value || !isa<llvm::GlobalValue>(Value)) {
     P->setError("metadataGlobal requires a global value");
     return InvalidHandle;
   }
-  return P->Store.addMetadata(llvm::ValueAsMetadata::get(Value));
+  return P->Store.addMetadata(ValueAsMetadata::get(Value));
 }
 
-bool Builder::attachValueMetadata(Handle ValueHandle, llvm::StringRef Kind,
+bool Builder::attachValueMetadata(Handle ValueHandle, StringRef Kind,
                                   Handle MetadataHandle) {
   llvm::Value *Value = P->Store.value(ValueHandle);
   auto *Metadata = P->Store.metadata(MetadataHandle);
-  auto *Node = llvm::dyn_cast_or_null<llvm::MDNode>(Metadata);
+  auto *Node = dyn_cast_or_null<MDNode>(Metadata);
   if (!Value || !Node) {
     P->setError("attachValueMetadata requires a value and an MDNode");
     return false;
   }
-  if (auto *Instruction = llvm::dyn_cast<llvm::Instruction>(Value))
+  if (auto *Instruction = dyn_cast<llvm::Instruction>(Value))
     Instruction->setMetadata(Kind, Node);
-  else if (auto *Global = llvm::dyn_cast<llvm::GlobalObject>(Value))
+  else if (auto *Global = dyn_cast<GlobalObject>(Value))
     Global->setMetadata(Kind, Node);
   else {
     P->setError("attachValueMetadata requires an instruction or global value");
@@ -201,15 +194,15 @@ bool Builder::attachValueMetadata(Handle ValueHandle, llvm::StringRef Kind,
   return true;
 }
 
-bool Builder::attachMetadata(Handle Instruction, llvm::StringRef Kind,
+bool Builder::attachMetadata(Handle Instruction, StringRef Kind,
                              Handle Metadata) {
   llvm::Value *Value = P->Store.value(Instruction);
-  auto *Inst = llvm::dyn_cast_or_null<llvm::Instruction>(Value);
+  auto *Inst = dyn_cast_or_null<llvm::Instruction>(Value);
   if (!Inst || !P->Store.hasMetadata(Metadata)) {
     P->setError("invalid metadata attachment");
     return false;
   }
-  auto *Node = llvm::dyn_cast<llvm::MDNode>(P->Store.metadata(Metadata));
+  auto *Node = dyn_cast<MDNode>(P->Store.metadata(Metadata));
   if (!Node) {
     P->setError("metadata attachment requires an MDNode");
     return false;
@@ -218,15 +211,14 @@ bool Builder::attachMetadata(Handle Instruction, llvm::StringRef Kind,
   return true;
 }
 
-Handle Builder::namedMetadata(llvm::StringRef Name,
-                              llvm::ArrayRef<Handle> Operands) {
-  llvm::NamedMDNode *Named = Module->getOrInsertNamedMetadata(Name);
+Handle Builder::namedMetadata(StringRef Name, ArrayRef<Handle> Operands) {
+  NamedMDNode *Named = Module->getOrInsertNamedMetadata(Name);
   for (Handle Operand : Operands) {
     if (!P->Store.hasMetadata(Operand)) {
       P->setError("invalid named metadata operand");
       return InvalidHandle;
     }
-    auto *Node = llvm::dyn_cast<llvm::MDNode>(P->Store.metadata(Operand));
+    auto *Node = dyn_cast<MDNode>(P->Store.metadata(Operand));
     if (!Node) {
       P->setError("named metadata requires MDNode operands");
       return InvalidHandle;

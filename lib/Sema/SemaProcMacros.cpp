@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 void Sema::Impl::parseProcMacroDefinition(NodeId Node) {
@@ -19,7 +21,7 @@ void Sema::Impl::parseProcMacroDefinition(NodeId Node) {
   Definition.Begin = this->syntax().Tree.getTokenIndex(Node);
   Definition.End = this->syntax().Tree.getEndTokenIndex(Node);
   TokenIndex NameIndex = Cursor.getIndex();
-  if (llvm::StringRef(Definition.Name).starts_with("_pllvm_"))
+  if (StringRef(Definition.Name).starts_with("_pllvm_"))
     error(DiagnosticID::err_reserved_symbol, NameIndex, {Definition.Name});
   Definition.Tokens = &this->syntax().Tokens;
   Cursor.advance();
@@ -73,10 +75,10 @@ void Sema::Impl::prepareProcMacros() {
 
 Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
     uint32_t InsertionPointId, semir::Opcode Kind, semir::TypeId Type,
-    llvm::ArrayRef<semir::ValueId> Operands, TokenIndex Location,
-    uint16_t Flags, uint32_t Alignment, uint16_t Predicate, uint32_t Extra0,
-    uint32_t Extra1, uint32_t Extra2, uint8_t Tail, uint16_t CallingConv,
-    uint16_t FastMath, llvm::StringRef Name) {
+    ArrayRef<semir::ValueId> Operands, TokenIndex Location, uint16_t Flags,
+    uint32_t Alignment, uint16_t Predicate, uint32_t Extra0, uint32_t Extra1,
+    uint32_t Extra2, uint8_t Tail, uint16_t CallingConv, uint16_t FastMath,
+    StringRef Name) {
   if (InsertionPointId >= InsertionPoints.size()) {
     error(DiagnosticID::err_builder, Location,
           {"instruction creation requires an insertion point"});
@@ -110,7 +112,7 @@ Sema::Impl::ProcValue Sema::Impl::emitProcInstruction(
     if (Record.Kind != semir::ValueKind::Instruction)
       continue;
     semir::InstId Definition(Record.Data);
-    const auto *Position = llvm::find(TargetBlock.Insts, Definition);
+    const auto *Position = find(TargetBlock.Insts, Definition);
     if (Position == TargetBlock.Insts.end())
       continue;
     size_t DefinitionIndex =
@@ -265,7 +267,7 @@ meta::Value Sema::Impl::toMetaValue(const ProcValue &Value) const {
             meta::Value::handle(meta::ValueKind::InsertionPoint, Id));
         break;
       case ProcValue::Kind::Integer:
-        Elements.push_back(meta::Value::integer(llvm::APInt(64, Id)));
+        Elements.push_back(meta::Value::integer(APInt(64, Id)));
         break;
       case ProcValue::Kind::String:
         Elements.push_back(
@@ -276,7 +278,7 @@ meta::Value Sema::Impl::toMetaValue(const ProcValue &Value) const {
             meta::Value::text(meta::ValueKind::Symbol, std::string()));
         break;
       case ProcValue::Kind::Float:
-        Elements.push_back(meta::Value::floating(llvm::APFloat(0.0)));
+        Elements.push_back(meta::Value::floating(APFloat(0.0)));
         break;
       case ProcValue::Kind::List:
       case ProcValue::Kind::Code:
@@ -447,15 +449,15 @@ Sema::Impl::fromMetaValue(const meta::Value &Value) const {
     break;
   case meta::ValueKind::Null:
     Result.ValueKind = ProcValue::Kind::Integer;
-    Result.Integer = llvm::APInt(64, 0);
+    Result.Integer = APInt(64, 0);
     break;
   }
   return Result;
 }
 
 bool Sema::Impl::parseProcMacroArguments(
-    llvm::StringRef Name, TokenCursor &Invocation, TokenIndex Location,
-    llvm::SmallVectorImpl<meta::Value> &Arguments) {
+    StringRef Name, TokenCursor &Invocation, TokenIndex Location,
+    SmallVectorImpl<meta::Value> &Arguments) {
   auto MacroIt = ProcMacros.find(Name);
   if (MacroIt == ProcMacros.end()) {
     error(DiagnosticID::err_macro_invalid, Location, {"unknown proc macro"});
@@ -466,10 +468,10 @@ bool Sema::Impl::parseProcMacroArguments(
       *Definition.Tokens, Definition.ParamsBegin, Definition.ParamsEnd, false);
   if (!ParsedParameters) {
     error(DiagnosticID::err_macro_invalid, Location,
-          {llvm::toString(ParsedParameters.takeError())});
+          {toString(ParsedParameters.takeError())});
     return false;
   }
-  const llvm::SmallVector<meta::Parameter, 0> &Parameters = *ParsedParameters;
+  const SmallVector<meta::Parameter, 0> &Parameters = *ParsedParameters;
   if (!Invocation.consume(TokenKind::LParen)) {
     error(DiagnosticID::err_macro_invalid, Location,
           {"expected '(' after proc macro name"});
@@ -523,14 +525,14 @@ bool Sema::Impl::parseProcMacroArguments(
               {"proc macro argument expects an integer"});
         break;
       }
-      llvm::StringRef Text = Invocation.spelling();
+      StringRef Text = Invocation.spelling();
       unsigned Radix = 10;
       if (Text.starts_with("0x") || Text.starts_with("0X")) {
         Text = Text.drop_front(2);
         Radix = 16;
       }
       unsigned Bits = Parameter.Bits ? Parameter.Bits : 64;
-      llvm::APInt Value(Bits, Text, Radix);
+      APInt Value(Bits, Text, Radix);
       if (Negative)
         Value = -Value;
       Invocation.advance();
@@ -553,11 +555,11 @@ bool Sema::Impl::parseProcMacroArguments(
               {"proc macro argument expects a floating-point value"});
         break;
       }
-      llvm::APFloat Value(llvm::APFloat::IEEEdouble());
+      APFloat Value(APFloat::IEEEdouble());
       auto Status = Value.convertFromString(Invocation.spelling(),
-                                            llvm::APFloat::rmNearestTiesToEven);
+                                            APFloat::rmNearestTiesToEven);
       if (!Status) {
-        llvm::consumeError(Status.takeError());
+        consumeError(Status.takeError());
         error(DiagnosticID::err_macro_invalid, Invocation.getIndex(),
               {"invalid floating-point proc macro argument"});
         break;
@@ -637,18 +639,20 @@ bool Sema::Impl::parseProcMacroArguments(
   return true;
 }
 
-void Sema::Impl::executeProcMacro(llvm::StringRef Name, TokenCursor &Invocation,
+void Sema::Impl::executeProcMacro(StringRef Name, TokenCursor &Invocation,
                                   semir::BlockId CurrentBlock,
                                   TokenIndex Location) {
-  llvm::SmallVector<meta::Value, 4> Arguments;
+  SmallVector<meta::Value, 4> Arguments;
   if (!parseProcMacroArguments(Name, Invocation, Location, Arguments))
     return;
   executeProcMacroWithArguments(Name, Arguments, CurrentBlock, 0, Location);
 }
 
-void Sema::Impl::executeProcMacroWithArguments(
-    llvm::StringRef Name, llvm::ArrayRef<meta::Value> Arguments,
-    semir::BlockId CurrentBlock, size_t InsertIndex, TokenIndex Location) {
+void Sema::Impl::executeProcMacroWithArguments(StringRef Name,
+                                               ArrayRef<meta::Value> Arguments,
+                                               semir::BlockId CurrentBlock,
+                                               size_t InsertIndex,
+                                               TokenIndex Location) {
 
   auto MacroIt = ProcMacros.find(Name);
   if (MacroIt == ProcMacros.end()) {
@@ -661,10 +665,10 @@ void Sema::Impl::executeProcMacroWithArguments(
       *Definition.Tokens, Definition.ParamsBegin, Definition.ParamsEnd, false);
   if (!ParsedParameters) {
     error(DiagnosticID::err_macro_invalid, Location,
-          {llvm::toString(ParsedParameters.takeError())});
+          {toString(ParsedParameters.takeError())});
     return;
   }
-  const llvm::SmallVector<meta::Parameter, 0> &Parameters = *ParsedParameters;
+  const SmallVector<meta::Parameter, 0> &Parameters = *ParsedParameters;
 
   meta::FunctionDefinition Function;
   Function.Name = Name.str();
@@ -699,7 +703,7 @@ void Sema::Impl::executeProcMacroWithArguments(
   ActiveProcInvocation = SavedInvocation;
   if (!Result) {
     error(DiagnosticID::err_macro_invalid, Location,
-          {llvm::toString(Result.takeError())});
+          {toString(Result.takeError())});
     return;
   }
 }

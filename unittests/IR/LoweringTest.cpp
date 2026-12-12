@@ -10,6 +10,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -20,28 +22,28 @@ struct LowerResult {
   FileID File;
   ParsedFile Parsed;
   std::optional<semir::Module> Sem;
-  std::unique_ptr<llvm::LLVMContext> Context;
+  std::unique_ptr<LLVMContext> Context;
   std::unique_ptr<llvm::Module> Module;
   std::string Error;
 
-  explicit LowerResult(llvm::StringRef Text)
+  explicit LowerResult(StringRef Text)
       : Diagnostics(Source), File(Source.addBuffer("test.pll", Text)),
         Parsed(Parser::parse(Source, File, Diagnostics)) {
     Sema Sema(Source, Parsed, Diagnostics, SemaOptions());
     auto Result = Sema.run();
     if (!Result) {
-      llvm::consumeError(Result.takeError());
+      consumeError(Result.takeError());
       return;
     }
     Sem = std::move(*Result);
-    Context = std::make_unique<llvm::LLVMContext>();
+    Context = std::make_unique<LLVMContext>();
     LoweringOptions Options;
     Options.TargetTriple = "x86_64-unknown-linux-gnu";
     auto ModuleResult = lowerToLLVM(*Sem, *Context, Options);
     if (ModuleResult)
       Module = std::move(*ModuleResult);
     else
-      Error = llvm::toString(ModuleResult.takeError());
+      Error = toString(ModuleResult.takeError());
   }
 };
 
@@ -55,17 +57,17 @@ entry:
 }
 )");
   if (!Result.Module) {
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
     FAIL() << "lowering failed: " << Result.Error;
   }
-  EXPECT_FALSE(llvm::verifyModule(*Result.Module, &llvm::errs()));
+  EXPECT_FALSE(verifyModule(*Result.Module, &errs()));
   llvm::Function *Add = Result.Module->getFunction("add");
   ASSERT_NE(Add, nullptr);
   EXPECT_EQ(Add->arg_size(), 2u);
   ASSERT_EQ(Add->size(), 1u);
   EXPECT_EQ(Add->front().size(), 2u);
   std::string Text;
-  llvm::raw_string_ostream Stream(Text);
+  raw_string_ostream Stream(Text);
   Result.Module->print(Stream, nullptr);
   EXPECT_NE(Text.find("define i32 @add(i32 %a, i32 %b)"), std::string::npos);
   EXPECT_NE(Text.find("add i32"), std::string::npos);
@@ -88,10 +90,10 @@ join:
 }
 )");
   if (!Result.Module) {
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
     FAIL() << "lowering failed: " << Result.Error;
   }
-  EXPECT_FALSE(llvm::verifyModule(*Result.Module, &llvm::errs()));
+  EXPECT_FALSE(verifyModule(*Result.Module, &errs()));
   EXPECT_NE(Result.Module->getGlobalVariable("g"), nullptr);
   llvm::Function *Fn = Result.Module->getFunction("abs");
   ASSERT_NE(Fn, nullptr);
@@ -105,10 +107,10 @@ TEST(Lowering, AggregateConstants) {
 @str = global [6 x i8] c"hello\00"
 )");
   if (!Result.Module) {
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
     FAIL() << "lowering failed: " << Result.Error;
   }
-  EXPECT_FALSE(llvm::verifyModule(*Result.Module, &llvm::errs()));
+  EXPECT_FALSE(verifyModule(*Result.Module, &errs()));
   ASSERT_NE(Result.Module->getGlobalVariable("a"), nullptr);
   ASSERT_NE(Result.Module->getGlobalVariable("b"), nullptr);
   ASSERT_NE(Result.Module->getGlobalVariable("str"), nullptr);
@@ -133,8 +135,8 @@ no:
   ASSERT_TRUE(Second.Module != nullptr) << Second.Error;
   std::string FirstText;
   std::string SecondText;
-  llvm::raw_string_ostream FirstStream(FirstText);
-  llvm::raw_string_ostream SecondStream(SecondText);
+  raw_string_ostream FirstStream(FirstText);
+  raw_string_ostream SecondStream(SecondText);
   First.Module->print(FirstStream, nullptr);
   Second.Module->print(SecondStream, nullptr);
   FirstStream.flush();
@@ -168,19 +170,19 @@ entry:
 }
 )");
   if (!Result.Module) {
-    Result.Diagnostics.print(llvm::errs());
+    Result.Diagnostics.print(errs());
     FAIL() << "lowering failed: " << Result.Error;
   }
-  EXPECT_FALSE(llvm::verifyModule(*Result.Module, &llvm::errs()));
+  EXPECT_FALSE(verifyModule(*Result.Module, &errs()));
   llvm::Function *F = Result.Module->getFunction("f");
   ASSERT_NE(F, nullptr);
   llvm::CallInst *Tail = nullptr;
   llvm::CallInst *Fast = nullptr;
-  llvm::AllocaInst *Inalloca = nullptr;
-  llvm::AllocaInst *Swifterror = nullptr;
-  llvm::TruncInst *Trunc = nullptr;
+  AllocaInst *Inalloca = nullptr;
+  AllocaInst *Swifterror = nullptr;
+  TruncInst *Trunc = nullptr;
   for (llvm::Instruction &Inst : F->getEntryBlock()) {
-    if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst)) {
+    if (auto *Call = dyn_cast<llvm::CallInst>(&Inst)) {
       if (Call->getCalledFunction() &&
           Call->getCalledFunction()->getName() == "g")
         Tail = Call;
@@ -188,13 +190,13 @@ entry:
           Call->getCalledFunction()->getName() == "gf")
         Fast = Call;
     }
-    if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(&Inst)) {
+    if (auto *Alloca = dyn_cast<AllocaInst>(&Inst)) {
       if (Alloca->isUsedWithInAlloca())
         Inalloca = Alloca;
       if (Alloca->isSwiftError())
         Swifterror = Alloca;
     }
-    if (auto *Cast = llvm::dyn_cast<llvm::TruncInst>(&Inst))
+    if (auto *Cast = dyn_cast<TruncInst>(&Inst))
       Trunc = Cast;
   }
   ASSERT_NE(Tail, nullptr);
@@ -213,15 +215,15 @@ entry:
   EXPECT_EQ(Dll->getPartition(), "part.f");
   EXPECT_EQ(Dll->getDLLStorageClass(),
             llvm::GlobalValue::DLLExportStorageClass);
-  llvm::GlobalVariable *Gexp = Result.Module->getGlobalVariable("gexp");
+  GlobalVariable *Gexp = Result.Module->getGlobalVariable("gexp");
   ASSERT_NE(Gexp, nullptr);
   EXPECT_EQ(Gexp->getPartition(), "part.g");
   EXPECT_EQ(Gexp->getDLLStorageClass(),
             llvm::GlobalValue::DLLExportStorageClass);
-  llvm::GlobalAlias *Atls = Result.Module->getNamedAlias("atls");
+  GlobalAlias *Atls = Result.Module->getNamedAlias("atls");
   ASSERT_NE(Atls, nullptr);
   EXPECT_EQ(Atls->getThreadLocalMode(), llvm::GlobalValue::InitialExecTLSModel);
-  llvm::GlobalAlias *Aexp = Result.Module->getNamedAlias("aexp");
+  GlobalAlias *Aexp = Result.Module->getNamedAlias("aexp");
   ASSERT_NE(Aexp, nullptr);
   EXPECT_EQ(Aexp->getPartition(), "part.a");
   EXPECT_EQ(Aexp->getDLLStorageClass(),
@@ -259,12 +261,12 @@ entry:
   Record.Data0 = static_cast<uint32_t>(Module.Types.typeListSize() + 1);
   Record.Data1 = 1;
 
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   LoweringOptions Options;
   Options.TargetTriple = "x86_64-unknown-linux-gnu";
   auto Lowered = lowerToLLVM(Module, Context, Options);
   ASSERT_FALSE(bool(Lowered));
-  std::string Error = llvm::toString(Lowered.takeError());
+  std::string Error = toString(Lowered.takeError());
   EXPECT_NE(Error.find("malformed type record"), std::string::npos) << Error;
   EXPECT_NE(Error.find("out of range"), std::string::npos) << Error;
 }

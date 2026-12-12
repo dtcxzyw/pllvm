@@ -15,31 +15,32 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
 
 struct ParityHost : meta::InterpreterHost {
-  llvm::StringMap<MetaFunctionDefinition> Functions;
+  StringMap<MetaFunctionDefinition> Functions;
 
   const MetaFunctionDefinition *
-  findMetaFunction(llvm::StringRef Name) const override {
+  findMetaFunction(StringRef Name) const override {
     auto Found = Functions.find(Name);
     return Found == Functions.end() ? nullptr : &Found->second;
   }
-  std::optional<llvm::APInt>
-  findMetaConstant(llvm::StringRef Name) const override {
+  std::optional<APInt> findMetaConstant(StringRef Name) const override {
     (void)Name;
     return std::nullopt;
   }
-  llvm::StringRef dataLayout() const override {
+  StringRef dataLayout() const override {
     return "e-p:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
   }
 };
 
 class ParityTest : public ::testing::Test {
 protected:
-  MetaFunctionDefinition define(llvm::StringRef Name) {
+  MetaFunctionDefinition define(StringRef Name) {
     MetaFunctionDefinition Definition;
     Definition.Name = Name.str();
     Definition.Tokens = new TokenizedBuffer(
@@ -99,21 +100,21 @@ protected:
     return Definition;
   }
 
-  void setSource(llvm::StringRef Text) {
+  void setSource(StringRef Text) {
     Source = Text.str();
     File = SourceManagerRef.addBuffer("parity.pll", Source);
   }
 
-  std::optional<int64_t>
-  evaluateInterpreter(llvm::StringRef Name, llvm::ArrayRef<int64_t> Args = {}) {
+  std::optional<int64_t> evaluateInterpreter(StringRef Name,
+                                             ArrayRef<int64_t> Args = {}) {
     Host.Functions[Name] = define(Name);
-    llvm::SmallVector<llvm::APInt, 4> Arguments;
+    SmallVector<APInt, 4> Arguments;
     for (int64_t Argument : Args)
-      Arguments.push_back(llvm::APInt(64, static_cast<uint64_t>(Argument)));
+      Arguments.push_back(APInt(64, static_cast<uint64_t>(Argument)));
     meta::Interpreter Interpreter(Host, Diagnostics);
     auto Result = Interpreter.evaluate(Name, Arguments);
     if (!Result) {
-      llvm::consumeError(Result.takeError());
+      consumeError(Result.takeError());
       return std::nullopt;
     }
     return static_cast<int64_t>(Result->getZExtValue());
@@ -140,7 +141,7 @@ protected:
   DiagnosticEngine Diagnostics{SourceManagerRef};
   FileID File = SourceManagerRef.addBuffer(
       "parity.pll", "meta define void @x() {\nentry:\n  ret void\n}\n");
-  llvm::SmallVector<const TokenizedBuffer *, 0> Owned;
+  SmallVector<const TokenizedBuffer *, 0> Owned;
 
   void TearDown() override {
     for (const TokenizedBuffer *Tokens : Owned)
@@ -184,7 +185,7 @@ TEST_F(ParityTest, IntegerBinaryOperationsMatchJIT) {
     int64_t B;
     int64_t Expected;
   };
-  llvm::SmallVector<Built, 0> Entries;
+  SmallVector<Built, 0> Entries;
 
   for (const Case &TestCase : Cases) {
     setSource(std::string("meta define i64 @f(i64 %a, i64 %b) {\nentry:\n  "
@@ -262,7 +263,7 @@ TEST_F(ParityTest, ControlFlowCallsMemoryAndAggregatesMatchJIT) {
   builder::Handle Called = Builder.call(Entry, Helper, {Argument});
   builder::Handle Seven = Builder.constantInteger(I64, 7);
   builder::Handle Condition =
-      Builder.icmp(llvm::CmpInst::ICMP_EQ, Entry, Called, Seven);
+      Builder.icmp(CmpInst::ICMP_EQ, Entry, Called, Seven);
   builder::Handle Branches[] = {Condition, Yes, No};
   EXPECT_EQ(Builder.instruction(llvm::Instruction::CondBr, Entry, Branches,
                                 builder::InvalidHandle),
@@ -402,7 +403,7 @@ TEST_F(ParityTest, ErrorPathsAreReported) {
   meta::Interpreter Interpreter(Host, Diagnostics);
   auto Result = Interpreter.evaluate("bad");
   ASSERT_FALSE(static_cast<bool>(Result));
-  std::string InterpreterError = llvm::toString(Result.takeError());
+  std::string InterpreterError = toString(Result.takeError());
   EXPECT_NE(InterpreterError.find("line 3:"), std::string::npos)
       << InterpreterError;
 
@@ -410,14 +411,14 @@ TEST_F(ParityTest, ErrorPathsAreReported) {
   Host.Functions["dead"] = define("dead");
   auto Dead = Interpreter.evaluate("dead");
   ASSERT_FALSE(static_cast<bool>(Dead));
-  std::string DeadError = llvm::toString(Dead.takeError());
+  std::string DeadError = toString(Dead.takeError());
   EXPECT_NE(DeadError.find("unreachable"), std::string::npos) << DeadError;
 
   setSource("meta define i64 @badblock() {\nentry:\n  br label %missing\n}\n");
   Host.Functions["badblock"] = define("badblock");
   auto BadBlock = Interpreter.evaluate("badblock");
   ASSERT_FALSE(static_cast<bool>(BadBlock));
-  std::string BadBlockError = llvm::toString(BadBlock.takeError());
+  std::string BadBlockError = toString(BadBlock.takeError());
   EXPECT_NE(BadBlockError.find("unknown block"), std::string::npos)
       << BadBlockError;
 
@@ -425,7 +426,7 @@ TEST_F(ParityTest, ErrorPathsAreReported) {
   ASSERT_TRUE(Jit.Valid);
   auto Missing = Jit.JIT->lookup("missing_symbol");
   ASSERT_FALSE(static_cast<bool>(Missing));
-  std::string JitError = llvm::toString(Missing.takeError());
+  std::string JitError = toString(Missing.takeError());
   EXPECT_FALSE(JitError.empty());
 }
 
@@ -452,14 +453,12 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
                               "one",   "ord", "ueq", "ugt", "uge", "ult",
                               "ule",   "une", "uno", "true"};
   const unsigned PredicatesValues[] = {
-      llvm::CmpInst::FCMP_FALSE, llvm::CmpInst::FCMP_OEQ,
-      llvm::CmpInst::FCMP_OGT,   llvm::CmpInst::FCMP_OGE,
-      llvm::CmpInst::FCMP_OLT,   llvm::CmpInst::FCMP_OLE,
-      llvm::CmpInst::FCMP_ONE,   llvm::CmpInst::FCMP_ORD,
-      llvm::CmpInst::FCMP_UEQ,   llvm::CmpInst::FCMP_UGT,
-      llvm::CmpInst::FCMP_UGE,   llvm::CmpInst::FCMP_ULT,
-      llvm::CmpInst::FCMP_ULE,   llvm::CmpInst::FCMP_UNE,
-      llvm::CmpInst::FCMP_UNO,   llvm::CmpInst::FCMP_TRUE};
+      CmpInst::FCMP_FALSE, CmpInst::FCMP_OEQ, CmpInst::FCMP_OGT,
+      CmpInst::FCMP_OGE,   CmpInst::FCMP_OLT, CmpInst::FCMP_OLE,
+      CmpInst::FCMP_ONE,   CmpInst::FCMP_ORD, CmpInst::FCMP_UEQ,
+      CmpInst::FCMP_UGT,   CmpInst::FCMP_UGE, CmpInst::FCMP_ULT,
+      CmpInst::FCMP_ULE,   CmpInst::FCMP_UNE, CmpInst::FCMP_UNO,
+      CmpInst::FCMP_TRUE};
 
   JITState Jit;
   ASSERT_TRUE(Jit.Valid);
@@ -474,7 +473,7 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
     int64_t B;
     int64_t Expected;
   };
-  llvm::SmallVector<Built, 0> Entries;
+  SmallVector<Built, 0> Entries;
 
   for (const BinaryCase &TestCase : BinaryCases) {
     setSource(std::string("meta define i64 @") + TestCase.Name +
@@ -549,7 +548,7 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
   builder::Handle NanY =
       Builder.cast(llvm::Instruction::BitCast, NanEntry, NanB, F64);
   builder::Handle NanCmp =
-      Builder.fcmp(llvm::CmpInst::FCMP_UNO, NanEntry, NanX, NanY);
+      Builder.fcmp(CmpInst::FCMP_UNO, NanEntry, NanX, NanY);
   builder::Handle NanOut =
       Builder.cast(llvm::Instruction::ZExt, NanEntry, NanCmp, I64);
   EXPECT_EQ(Builder.ret(NanEntry, NanOut), builder::InvalidHandle);
@@ -648,11 +647,11 @@ TEST_F(ParityTest, CompleteCastsMatchJIT) {
     int64_t Input;
     int64_t Expected;
   };
-  llvm::SmallVector<Built, 0> Entries;
+  SmallVector<Built, 0> Entries;
 
-  auto AddFunction = [&](llvm::StringRef Name,
-                         llvm::function_ref<builder::Handle(
-                             builder::Handle Block, builder::Handle Argument)>
+  auto AddFunction = [&](StringRef Name,
+                         function_ref<builder::Handle(builder::Handle Block,
+                                                      builder::Handle Argument)>
                              Body) {
     builder::Handle Function = Builder.function(FnType, Name);
     builder::Handle Entry = Builder.block(Function, "entry");
@@ -806,7 +805,7 @@ TEST_F(ParityTest, SwitchAndIndirectBranchMatchJIT) {
   builder::Handle IndirectArg = Builder.parameter(IndirectEntry, I64, "c");
   builder::Handle Zero = Builder.constantInteger(I64, 0);
   builder::Handle Condition =
-      Builder.icmp(llvm::CmpInst::ICMP_NE, IndirectEntry, IndirectArg, Zero);
+      Builder.icmp(CmpInst::ICMP_NE, IndirectEntry, IndirectArg, Zero);
   builder::Handle AddressA =
       Builder.constantBlockAddress(IndirectFunction, IndirectBlockA);
   builder::Handle AddressB =
@@ -844,11 +843,11 @@ TEST_F(ParityTest, SwitchAndIndirectBranchMatchJIT) {
 TEST_F(ParityTest, IntegerComparisonsSelectGepAndShuffleMatchJIT) {
   const char *Predicates[] = {"eq",  "ne",  "ugt", "uge", "ult",
                               "ule", "sgt", "sge", "slt", "sle"};
-  const unsigned PredicateValues[] = {
-      llvm::CmpInst::ICMP_EQ,  llvm::CmpInst::ICMP_NE,  llvm::CmpInst::ICMP_UGT,
-      llvm::CmpInst::ICMP_UGE, llvm::CmpInst::ICMP_ULT, llvm::CmpInst::ICMP_ULE,
-      llvm::CmpInst::ICMP_SGT, llvm::CmpInst::ICMP_SGE, llvm::CmpInst::ICMP_SLT,
-      llvm::CmpInst::ICMP_SLE};
+  const unsigned PredicateValues[] = {CmpInst::ICMP_EQ,  CmpInst::ICMP_NE,
+                                      CmpInst::ICMP_UGT, CmpInst::ICMP_UGE,
+                                      CmpInst::ICMP_ULT, CmpInst::ICMP_ULE,
+                                      CmpInst::ICMP_SGT, CmpInst::ICMP_SGE,
+                                      CmpInst::ICMP_SLT, CmpInst::ICMP_SLE};
 
   setSource("meta define i64 @helper(i64 %a, i64 %b) {\nentry:\n"
             "  %r = add i64 %a, %b\n  ret i64 %r\n}\n"
@@ -896,7 +895,7 @@ TEST_F(ParityTest, IntegerComparisonsSelectGepAndShuffleMatchJIT) {
     int64_t B;
     int64_t Expected;
   };
-  llvm::SmallVector<CompareCase, 0> Compares;
+  SmallVector<CompareCase, 0> Compares;
   for (unsigned I = 0; I != 10; ++I) {
     std::string Name = std::string("icmp_") + Predicates[I];
     setSource(std::string("meta define i64 @") + Name +
@@ -929,7 +928,7 @@ TEST_F(ParityTest, IntegerComparisonsSelectGepAndShuffleMatchJIT) {
   builder::Handle SelectA = Builder.parameter(SelectEntry, I64, "a");
   builder::Handle SelectB = Builder.parameter(SelectEntry, I64, "b");
   builder::Handle SelectCondition =
-      Builder.icmp(llvm::CmpInst::ICMP_SLT, SelectEntry, SelectA, SelectB);
+      Builder.icmp(CmpInst::ICMP_SLT, SelectEntry, SelectA, SelectB);
   builder::Handle SelectTen = Builder.constantInteger(I64, 10);
   builder::Handle SelectTwenty = Builder.constantInteger(I64, 20);
   builder::Handle Selected =

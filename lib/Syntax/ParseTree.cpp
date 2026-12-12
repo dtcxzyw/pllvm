@@ -3,11 +3,12 @@
 
 #include <algorithm>
 
+using namespace llvm;
+
 namespace pllvm {
 
-NodeId
-ParseTree::appendSubtree(const ParseTree &Source, NodeId Root,
-                         llvm::function_ref<TokenIndex(TokenIndex)> MapToken) {
+NodeId ParseTree::appendSubtree(const ParseTree &Source, NodeId Root,
+                                function_ref<TokenIndex(TokenIndex)> MapToken) {
   if (!Root.isValid() || Root.getRawEncoding() >= Source.Nodes.size())
     return NodeId();
   uint32_t End = Root.getRawEncoding();
@@ -84,7 +85,7 @@ namespace {
 
 struct NodeKindName {
   NodeKind Kind;
-  llvm::StringLiteral Name;
+  StringLiteral Name;
 };
 
 // clang-format off
@@ -165,7 +166,7 @@ const NodeKindName NodeKindNames[] = {
 
 } // namespace
 
-llvm::StringRef getNodeKindName(NodeKind Kind) {
+StringRef getNodeKindName(NodeKind Kind) {
   for (const auto &Entry : NodeKindNames) {
     if (Entry.Kind == Kind)
       return Entry.Name;

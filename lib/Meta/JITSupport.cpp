@@ -6,6 +6,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 extern "C" {
 uint64_t pllvmMetaJitPendingError(char *Buffer, size_t Capacity);
 }
@@ -22,15 +24,14 @@ std::string takePendingMetaJitError() {
   return Message;
 }
 
-llvm::StringRef stripSigil(llvm::StringRef Spelling) {
+StringRef stripSigil(StringRef Spelling) {
   if (!Spelling.empty() && (Spelling.front() == '@' ||
                             Spelling.front() == '%' || Spelling.front() == '$'))
     Spelling = Spelling.drop_front();
   return Spelling;
 }
 
-bool parseIntegerLiteral(llvm::StringRef Text, unsigned Width,
-                         llvm::APInt &Value) {
+bool parseIntegerLiteral(StringRef Text, unsigned Width, APInt &Value) {
   bool Negative = Text.consume_front("-");
   if (!Negative)
     Text.consume_front("+");
@@ -42,14 +43,14 @@ bool parseIntegerLiteral(llvm::StringRef Text, unsigned Width,
   uint64_t Magnitude = 0;
   if (Text.empty() || Text.getAsInteger(Radix, Magnitude))
     return false;
-  Value = llvm::APInt(Width ? Width : 64, Magnitude,
-                      /*isSigned=*/false, /*implicitTrunc=*/true);
+  Value = APInt(Width ? Width : 64, Magnitude,
+                /*isSigned=*/false, /*implicitTrunc=*/true);
   if (Negative)
     Value = -Value;
   return true;
 }
 
-bool floatKindForName(llvm::StringRef Name, unsigned &Kind) {
+bool floatKindForName(StringRef Name, unsigned &Kind) {
   if (Name == "half")
     Kind = static_cast<unsigned>(FloatKind::Half);
   else if (Name == "bfloat")
@@ -69,7 +70,7 @@ bool floatKindForName(llvm::StringRef Name, unsigned &Kind) {
   return true;
 }
 
-bool integerTypeBits(llvm::StringRef Name, unsigned &Bits) {
+bool integerTypeBits(StringRef Name, unsigned &Bits) {
   if (!Name.starts_with("i") || Name.size() == 1)
     return false;
   uint64_t Width = 0;
@@ -79,9 +80,9 @@ bool integerTypeBits(llvm::StringRef Name, unsigned &Bits) {
   return true;
 }
 
-void appendDefinitionKey(llvm::SmallVectorImpl<char> &Key,
+void appendDefinitionKey(SmallVectorImpl<char> &Key,
                          const FunctionDefinition &Definition) {
-  llvm::raw_svector_ostream Stream(Key);
+  raw_svector_ostream Stream(Key);
   Stream << reinterpret_cast<uintptr_t>(Definition.Tokens) << ':'
          << Definition.BodyOpen.getRawEncoding() << ':'
          << Definition.BodyClose.getRawEncoding() << ':'

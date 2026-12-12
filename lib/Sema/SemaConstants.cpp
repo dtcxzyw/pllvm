@@ -2,10 +2,11 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
-std::optional<semir::ConstantId>
-Sema::Impl::getConstValue(llvm::StringRef Name) {
+std::optional<semir::ConstantId> Sema::Impl::getConstValue(StringRef Name) {
   if (ImportedSymbols.contains(Name))
     UsedImportedSymbols.insert(Name);
   if (const ConstValue *Local = findLocalConst(Name))
@@ -77,26 +78,26 @@ semir::ConstantId Sema::Impl::materializeMetaConstant(semir::TypeId Type,
     if (Value.Kind == meta::ValueKind::Float)
       return Module.Constants.addFloat(Type, Value.Float);
     if (Value.Kind == meta::ValueKind::Integer) {
-      llvm::APFloat Floating(
+      APFloat Floating(
           getFloatSemantics(static_cast<semir::FloatKind>(Record.Data0)));
       Floating.convertFromAPInt(Value.Integer, false,
-                                llvm::APFloat::rmNearestTiesToEven);
+                                APFloat::rmNearestTiesToEven);
       return Module.Constants.addFloat(Type, Floating);
     }
     error(DiagnosticID::err_meta_type, Location, {"floating-point meta value"});
     return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
   }
   if (Record.Kind == semir::TypeKind::TargetExt) {
-    llvm::StringRef Name = Module.Names.get(semir::NameId(Record.Data0));
+    StringRef Name = Module.Names.get(semir::NameId(Record.Data0));
     if (Name == "str" && Value.Kind == meta::ValueKind::String)
       return Module.Constants.addString(Type, Value.Text);
     if (Name == "list" && (Value.Kind == meta::ValueKind::List ||
                            Value.Kind == meta::ValueKind::Aggregate)) {
-      llvm::ArrayRef<semir::TypeId> Parameters =
+      ArrayRef<semir::TypeId> Parameters =
           Module.Types.getTypeList(Record.Data1, Record.Data2);
       semir::TypeId ElementType =
           Parameters.empty() ? Module.VoidType : Parameters.front();
-      llvm::SmallVector<semir::ConstantId, 0> Elements;
+      SmallVector<semir::ConstantId, 0> Elements;
       for (const meta::Value &Element : Value.Elements)
         Elements.push_back(
             materializeMetaConstant(ElementType, Element, Location));
@@ -108,8 +109,7 @@ semir::ConstantId Sema::Impl::materializeMetaConstant(semir::TypeId Type,
   return Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
 }
 
-const Sema::Impl::ConstValue *
-Sema::Impl::findLocalConst(llvm::StringRef Name) const {
+const Sema::Impl::ConstValue *Sema::Impl::findLocalConst(StringRef Name) const {
   for (auto It = LocalConstScopes.rbegin(); It != LocalConstScopes.rend();
        ++It) {
     auto Found = It->Values.find(Name);
@@ -119,7 +119,7 @@ Sema::Impl::findLocalConst(llvm::StringRef Name) const {
   return nullptr;
 }
 
-void Sema::Impl::storeConstant(llvm::StringRef Name, ConstValue Value,
+void Sema::Impl::storeConstant(StringRef Name, ConstValue Value,
                                TokenIndex Location) {
   if (!LocalConstScopes.empty()) {
     auto &Scope = LocalConstScopes.back().Values;
@@ -141,7 +141,7 @@ void Sema::Impl::storeConstant(llvm::StringRef Name, ConstValue Value,
                                         ConstValues[Name].Value});
 }
 
-bool Sema::Impl::ensureConstParsed(llvm::StringRef Name) {
+bool Sema::Impl::ensureConstParsed(StringRef Name) {
   if (findLocalConst(Name) || ConstBindings.count(Name) ||
       ConstValues.count(Name))
     return true;
@@ -202,7 +202,7 @@ void Sema::Impl::parseConst(NodeId Node) {
     }
     auto Evaluated = evaluateInlineMetaBlock(Open, Close, Type);
     if (!Evaluated) {
-      std::string Message = llvm::toString(Evaluated.takeError());
+      std::string Message = toString(Evaluated.takeError());
       error(DiagnosticID::err_meta_diagnostic, NameIndex, {Message});
       Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
     } else {
@@ -213,7 +213,7 @@ void Sema::Impl::parseConst(NodeId Node) {
   }
   if (TypeKind == semir::TypeKind::TargetExt &&
       Module.Names.get(semir::NameId(TypeData0)) == "list") {
-    llvm::ArrayRef<semir::TypeId> Parameters =
+    ArrayRef<semir::TypeId> Parameters =
         Module.Types.getTypeList(TypeRecord.Data1, TypeRecord.Data2);
     semir::TypeId ElementType =
         Parameters.empty() ? Module.VoidType : Parameters.front();
@@ -222,7 +222,7 @@ void Sema::Impl::parseConst(NodeId Node) {
         error(DiagnosticID::err_expected_token, Cursor.getIndex(),
               {"[", Cursor.spelling().str()});
       } else {
-        llvm::SmallVector<semir::ConstantId, 0> Elements;
+        SmallVector<semir::ConstantId, 0> Elements;
         while (!Cursor.atEnd() && !Cursor.at(TokenKind::RBracket)) {
           Elements.push_back(parseConstant(ElementType, Cursor));
           if (!Cursor.consume(TokenKind::Comma))
@@ -241,15 +241,15 @@ void Sema::Impl::parseConst(NodeId Node) {
     std::string FunctionName = stripSigil(Cursor.spelling());
     TokenIndex CallLocation = Cursor.getIndex();
     Cursor.advance();
-    llvm::SmallVector<meta::Value, 4> Arguments;
+    SmallVector<meta::Value, 4> Arguments;
     bool Parsed = parseMetaArguments(Cursor, Arguments);
     auto Evaluated =
-        Parsed ? callCompileTime(FunctionName, Arguments, CallLocation, false)
-               : llvm::Expected<meta::Value>(
-                     llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                             "malformed meta call arguments"));
+        Parsed
+            ? callCompileTime(FunctionName, Arguments, CallLocation, false)
+            : Expected<meta::Value>(createStringError(
+                  inconvertibleErrorCode(), "malformed meta call arguments"));
     if (!Evaluated) {
-      std::string Message = llvm::toString(Evaluated.takeError());
+      std::string Message = toString(Evaluated.takeError());
       error(DiagnosticID::err_meta_diagnostic, CallLocation, {Message});
       Value = Module.Constants.addSimple(semir::ConstantKind::Undef, Type);
     } else if (TypeKind == semir::TypeKind::Integer) {
@@ -265,10 +265,10 @@ void Sema::Impl::parseConst(NodeId Node) {
       if (Evaluated->Kind == meta::ValueKind::Float) {
         Value = Module.Constants.addFloat(Type, Evaluated->Float);
       } else if (Evaluated->Kind == meta::ValueKind::Integer) {
-        llvm::APFloat Floating(getFloatSemantics(
+        APFloat Floating(getFloatSemantics(
             static_cast<semir::FloatKind>(Module.Types.get(Type).Data0)));
         Floating.convertFromAPInt(Evaluated->Integer, false,
-                                  llvm::APFloat::rmNearestTiesToEven);
+                                  APFloat::rmNearestTiesToEven);
         Value = Module.Constants.addFloat(Type, Floating);
       } else {
         error(DiagnosticID::err_meta_type, CallLocation,
@@ -293,10 +293,10 @@ void Sema::Impl::parseConst(NodeId Node) {
     return;
   }
   if (TypeKind == semir::TypeKind::Integer) {
-    llvm::APInt Result = parseMetaIntExpr(Cursor, 1024);
+    APInt Result = parseMetaIntExpr(Cursor, 1024);
     unsigned Bits = TypeData0;
     if (!Result.isSignedIntN(Bits) && !Result.isIntN(Bits)) {
-      llvm::SmallString<32> Text;
+      SmallString<32> Text;
       Result.toString(Text, 10, true);
       error(DiagnosticID::err_integer_range, NameIndex,
             {Text.str().str(), std::to_string(Bits)});
@@ -336,7 +336,7 @@ void Sema::Impl::evaluateFunctionConstants(const FunctionInfo &Info) {
     // a binary search over the file's line table, and these words are rare.
     if (Kind != TokenKind::Identifier)
       continue;
-    llvm::StringRef Word = this->syntax().Tokens.getSpelling(CurrentTokenIndex);
+    StringRef Word = this->syntax().Tokens.getSpelling(CurrentTokenIndex);
     if (Word != "const" && Word != "static_assert")
       continue;
     bool LineStart = Index == Begin ||
@@ -377,17 +377,16 @@ void Sema::Impl::evaluateFunctionConstants(const FunctionInfo &Info) {
   }
 }
 
-llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
-                                         unsigned MinPrecedence,
-                                         unsigned Depth) {
+APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
+                                   unsigned MinPrecedence, unsigned Depth) {
   // Values carry their own width: Width is only the minimum evaluation width.
   // Literals and operations widen as needed so evaluation is arbitrary
   // precision and never wraps, matching the documented language semantics.
   if (Depth > 256) {
     error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-    return llvm::APInt(Width, 0);
+    return APInt(Width, 0);
   }
-  auto ParsePrimary = [&]() -> llvm::APInt {
+  auto ParsePrimary = [&]() -> APInt {
     if (Cursor.at(TokenKind::LParen)) {
       Cursor.advance();
       // Bound nesting here so the balanced group is consumed even when the
@@ -403,9 +402,9 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
             --Nesting;
           Cursor.advance();
         }
-        return llvm::APInt(Width, 0);
+        return APInt(Width, 0);
       }
-      llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 0, Depth + 1);
+      APInt Value = parseMetaIntExpr(Cursor, Width, 0, Depth + 1);
       expect(Cursor, TokenKind::RParen, ")");
       return Value;
     }
@@ -414,7 +413,7 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       bool Negative = Cursor.at(TokenKind::Minus);
       bool Complement = Cursor.at(TokenKind::Tilde);
       Cursor.advance();
-      llvm::APInt Value = parseMetaIntExpr(Cursor, Width, 12, Depth + 1);
+      APInt Value = parseMetaIntExpr(Cursor, Width, 12, Depth + 1);
       if (Negative)
         return -Value.sext(Value.getBitWidth() + 1);
       if (Complement)
@@ -422,7 +421,7 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       return Value;
     }
     if (Cursor.at(TokenKind::Identifier)) {
-      llvm::StringRef Keyword = Cursor.spelling();
+      StringRef Keyword = Cursor.spelling();
       if (Keyword == "sizeof" || Keyword == "alignof" ||
           Keyword == "offsetof") {
         TokenIndex Location = Cursor.getIndex();
@@ -430,14 +429,14 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
         if (!Cursor.consume(TokenKind::LParen)) {
           error(DiagnosticID::err_expected_token, Cursor.getIndex(),
                 {"(", Cursor.spelling().str()});
-          return llvm::APInt(Width, 0);
+          return APInt(Width, 0);
         }
         semir::TypeId Type = parseType(Cursor);
         if (Keyword == "sizeof" || Keyword == "alignof") {
           expect(Cursor, TokenKind::RParen, ")");
           uint64_t Size =
               Keyword == "sizeof" ? getTypeSize(Type) : getTypeAlign(Type);
-          return llvm::APInt(Width, Size);
+          return APInt(Width, Size);
         }
         if (!Cursor.consume(TokenKind::Comma)) {
           error(DiagnosticID::err_expected_token, Cursor.getIndex(),
@@ -447,13 +446,13 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
           error(DiagnosticID::err_expected_token, Cursor.getIndex(),
                 {".", Cursor.spelling().str()});
           expect(Cursor, TokenKind::RParen, ")");
-          return llvm::APInt(Width, 0);
+          return APInt(Width, 0);
         }
         if (!Cursor.at(TokenKind::Identifier)) {
           error(DiagnosticID::err_expected_token, Cursor.getIndex(),
                 {"field name", Cursor.spelling().str()});
           expect(Cursor, TokenKind::RParen, ")");
-          return llvm::APInt(Width, 0);
+          return APInt(Width, 0);
         }
         std::string FieldName = Cursor.spelling().str();
         Cursor.advance();
@@ -470,16 +469,16 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
           }
           error(DiagnosticID::err_unknown_field, Location,
                 {TypeName, FieldName});
-          return llvm::APInt(Width, 0);
+          return APInt(Width, 0);
         }
         std::optional<uint64_t> Offset = semir::getStructFieldOffset(
             Module, Type, *Field, getPointerWidth());
         if (!Offset) {
           error(DiagnosticID::err_invalid_constant, Location,
                 {"cannot compute the offset of field '" + FieldName + "'"});
-          return llvm::APInt(Width, 0);
+          return APInt(Width, 0);
         }
-        return llvm::APInt(Width, *Offset);
+        return APInt(Width, *Offset);
       }
     }
     if (Cursor.at(TokenKind::MetaName)) {
@@ -489,25 +488,25 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       auto Constant = getConstValue(Name);
       if (!Constant) {
         error(DiagnosticID::err_unknown_symbol, Location, {Name});
-        return llvm::APInt(Width, 0);
+        return APInt(Width, 0);
       }
       if (!Constant->isValid()) {
         error(DiagnosticID::err_unknown_symbol, Location, {Name});
-        return llvm::APInt(Width, 0);
+        return APInt(Width, 0);
       }
       if (Module.Constants.get(*Constant).Kind !=
           semir::ConstantKind::Integer) {
         error(DiagnosticID::err_constant, Location,
               {"constant is not an integer"});
-        return llvm::APInt(Width, 0);
+        return APInt(Width, 0);
       }
-      llvm::APInt Value = Module.Constants.getInteger(*Constant);
+      APInt Value = Module.Constants.getInteger(*Constant);
       if (Value.getBitWidth() < Width)
         Value = Value.sext(Width);
       return Value;
     }
     if (Cursor.at(TokenKind::Integer)) {
-      llvm::StringRef Text = Cursor.spelling();
+      StringRef Text = Cursor.spelling();
       Cursor.advance();
       bool Negative = false;
       if (Text.starts_with("-")) {
@@ -523,19 +522,19 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
       // literal is never truncated. The extra bit keeps it a signed value.
       unsigned Bits =
           std::max(Width, static_cast<unsigned>(Text.size()) * 4 + 1);
-      llvm::APInt Value(Bits, Text, Radix);
+      APInt Value(Bits, Text, Radix);
       if (Negative)
         Value = -Value.sext(Bits + 1);
       return Value;
     }
     error(DiagnosticID::err_expected_constant, Cursor.getIndex());
     Cursor.advance();
-    return llvm::APInt(Width, 0);
+    return APInt(Width, 0);
   };
 
-  llvm::APInt Lhs = ParsePrimary();
+  APInt Lhs = ParsePrimary();
   while (true) {
-    llvm::StringRef Op;
+    StringRef Op;
     unsigned Precedence = 0;
     if (Cursor.at(TokenKind::Pipe)) {
       Op = "|";
@@ -563,8 +562,7 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
     if (Precedence < MinPrecedence)
       break;
     Cursor.advance();
-    llvm::APInt Rhs =
-        parseMetaIntExpr(Cursor, Width, Precedence + 1, Depth + 1);
+    APInt Rhs = parseMetaIntExpr(Cursor, Width, Precedence + 1, Depth + 1);
     if (Op == "|" || Op == "^" || Op == "&") {
       unsigned Bits = std::max(Lhs.getBitWidth(), Rhs.getBitWidth());
       Lhs = Lhs.sext(Bits);
@@ -578,19 +576,19 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
     } else if (Op == "<<" || Op == ">>") {
       if (Rhs.isNegative()) {
         error(DiagnosticID::err_negative_shift, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
+        Lhs = APInt(Width, 0);
       } else if (Rhs.getActiveBits() > 64 ||
                  Rhs.getLimitedValue() > (1u << 20)) {
         error(DiagnosticID::err_constant_limit, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
+        Lhs = APInt(Width, 0);
       } else {
         unsigned Count = static_cast<unsigned>(Rhs.getLimitedValue());
         if (Op == "<<") {
           unsigned Bits = Lhs.getBitWidth() + Count + 1;
           Lhs = Lhs.sext(Bits) << Count;
         } else if (Count >= Lhs.getBitWidth()) {
-          Lhs = Lhs.isNegative() ? llvm::APInt::getAllOnes(Lhs.getBitWidth())
-                                 : llvm::APInt(Width, 0);
+          Lhs = Lhs.isNegative() ? APInt::getAllOnes(Lhs.getBitWidth())
+                                 : APInt(Width, 0);
         } else {
           Lhs = Lhs.ashr(Count);
         }
@@ -608,7 +606,7 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
     } else if (Op == "/" || Op == "%") {
       if (Rhs.isZero()) {
         error(DiagnosticID::err_division_by_zero, Cursor.getIndex());
-        Lhs = llvm::APInt(Width, 0);
+        Lhs = APInt(Width, 0);
       } else {
         unsigned Bits = std::max(Lhs.getBitWidth(), Rhs.getBitWidth()) + 1;
         Lhs = Lhs.sext(Bits);
@@ -621,14 +619,14 @@ llvm::APInt Sema::Impl::parseMetaIntExpr(TokenCursor &Cursor, unsigned Width,
 }
 
 semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId Type,
-                                                   llvm::StringRef Spelling) {
+                                                   StringRef Spelling) {
   const semir::Type &TypeRecord = Module.Types.get(Type);
   unsigned Bits = TypeRecord.Kind == semir::TypeKind::Integer ||
                           TypeRecord.Kind == semir::TypeKind::Byte
                       ? TypeRecord.Data0
                       : 64;
   bool Negative = false;
-  llvm::StringRef Original = Spelling;
+  StringRef Original = Spelling;
   if (Spelling.starts_with("-")) {
     Negative = true;
     Spelling = Spelling.drop_front();
@@ -649,70 +647,67 @@ semir::ConstantId Sema::Impl::parseIntegerConstant(semir::TypeId Type,
   }
   unsigned ParseBits =
       std::max(Bits + 1, static_cast<unsigned>(Spelling.size() * 4 + 1));
-  llvm::APInt Magnitude(ParseBits, Spelling, Radix);
-  llvm::APInt SignedLimit = llvm::APInt::getOneBitSet(ParseBits, Bits - 1);
+  APInt Magnitude(ParseBits, Spelling, Radix);
+  APInt SignedLimit = APInt::getOneBitSet(ParseBits, Bits - 1);
   bool InRange =
       Negative ? Magnitude.ule(SignedLimit) : Magnitude.getActiveBits() <= Bits;
   if (!InRange) {
-    llvm::SmallString<32> ValueText;
+    SmallString<32> ValueText;
     Magnitude.toString(ValueText, 10, false);
-    llvm::SmallVector<std::string, 2> RangeArgs;
+    SmallVector<std::string, 2> RangeArgs;
     RangeArgs.push_back(ValueText.str().str());
     RangeArgs.push_back(std::to_string(Bits));
     error(DiagnosticID::err_integer_range, DiagnosticToken, RangeArgs);
   }
-  llvm::APInt Value =
-      Negative ? (-Magnitude).trunc(Bits) : Magnitude.trunc(Bits);
+  APInt Value = Negative ? (-Magnitude).trunc(Bits) : Magnitude.trunc(Bits);
   return Module.Constants.addInteger(Type, Value);
 }
 
 semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId Type,
-                                                 llvm::StringRef Spelling) {
+                                                 StringRef Spelling) {
   const semir::Type &TypeRecord = Module.Types.get(Type);
   semir::FloatKind Kind = semir::FloatKind::Double;
   if (TypeRecord.Kind == semir::TypeKind::Float)
     Kind = static_cast<semir::FloatKind>(TypeRecord.Data0);
-  const llvm::fltSemantics &Semantics = getFloatSemantics(Kind);
-  llvm::APFloat Value(Semantics);
-  const unsigned Bits = llvm::APFloat::semanticsSizeInBits(Semantics);
+  const fltSemantics &Semantics = getFloatSemantics(Kind);
+  APFloat Value(Semantics);
+  const unsigned Bits = APFloat::semanticsSizeInBits(Semantics);
 
-  llvm::StringRef Text = Spelling;
+  StringRef Text = Spelling;
   bool Negative = Text.starts_with("-");
   if (Negative || Text.starts_with("+"))
     Text = Text.drop_front();
   // A hexadecimal floating literal contains a radix point or a binary
   // exponent (for example 0x1.8p3). Other 0x spellings are deprecated raw
   // bit patterns with a leading K/L/M/H/R prefix or a plain 64-bit pattern.
-  bool HexFloat = Text.starts_with("0x") &&
-                  Text.find_first_of(".pP") != llvm::StringRef::npos;
-  auto Invalid = [&](llvm::StringRef Detail) {
+  bool HexFloat =
+      Text.starts_with("0x") && Text.find_first_of(".pP") != StringRef::npos;
+  auto Invalid = [&](StringRef Detail) {
     error(DiagnosticID::err_invalid_float, DiagnosticToken,
           {Spelling.str() + " (" + Detail.str() + ")"});
-    return Module.Constants.addFloat(Type, llvm::APFloat::getZero(Semantics));
+    return Module.Constants.addFloat(Type, APFloat::getZero(Semantics));
   };
-  auto PayloadValue = [&](llvm::StringRef Payload,
-                          bool Signaling) -> std::optional<llvm::APFloat> {
+  auto PayloadValue = [&](StringRef Payload,
+                          bool Signaling) -> std::optional<APFloat> {
     if (!Payload.consume_front("0x") || Payload.empty() ||
-        !llvm::all_of(Payload, [](char Character) {
-          return llvm::isHexDigit(Character);
-        }))
+        !all_of(Payload, [](char Character) { return isHexDigit(Character); }))
       return std::nullopt;
     unsigned Width = std::max<unsigned>(1, Payload.size() * 4);
-    llvm::APInt Pattern(Width, Payload, 16);
-    Pattern = Pattern.zextOrTrunc(llvm::APFloat::semanticsPrecision(Semantics));
-    return Signaling ? llvm::APFloat::getSNaN(Semantics, Negative, &Pattern)
-                     : llvm::APFloat::getQNaN(Semantics, Negative, &Pattern);
+    APInt Pattern(Width, Payload, 16);
+    Pattern = Pattern.zextOrTrunc(APFloat::semanticsPrecision(Semantics));
+    return Signaling ? APFloat::getSNaN(Semantics, Negative, &Pattern)
+                     : APFloat::getQNaN(Semantics, Negative, &Pattern);
   };
 
   if (Text == "inf") {
-    Value = llvm::APFloat::getInf(Semantics, Negative);
+    Value = APFloat::getInf(Semantics, Negative);
   } else if (Text == "qnan") {
-    Value = llvm::APFloat::getQNaN(Semantics, Negative);
+    Value = APFloat::getQNaN(Semantics, Negative);
   } else if (Text.starts_with("nan(") || Text.starts_with("snan(")) {
     bool Signaling = Text.starts_with("snan(");
     size_t Open = Text.find('(');
     size_t Close = Text.rfind(')');
-    if (Close == llvm::StringRef::npos || Close != Text.size() - 1 ||
+    if (Close == StringRef::npos || Close != Text.size() - 1 ||
         Close <= Open + 1)
       return Invalid("malformed NaN payload");
     auto Payload = PayloadValue(Text.slice(Open + 1, Close), Signaling);
@@ -720,73 +715,67 @@ semir::ConstantId Sema::Impl::parseFloatConstant(semir::TypeId Type,
       return Invalid("malformed NaN payload");
     Value = *Payload;
   } else if (Text.starts_with("f0x")) {
-    llvm::StringRef PatternText = Text.drop_front(3);
+    StringRef PatternText = Text.drop_front(3);
     if (PatternText.empty() || PatternText.size() * 4 != Bits ||
-        !llvm::all_of(PatternText, [](char Character) {
-          return llvm::isHexDigit(Character);
-        }))
+        !all_of(PatternText,
+                [](char Character) { return isHexDigit(Character); }))
       return Invalid("incorrect bit width");
-    Value = llvm::APFloat(Semantics, llvm::APInt(Bits, PatternText, 16));
+    Value = APFloat(Semantics, APInt(Bits, PatternText, 16));
   } else if (Text.starts_with("0x") && !HexFloat) {
-    llvm::StringRef PatternText = Text.drop_front(2);
+    StringRef PatternText = Text.drop_front(2);
     char Prefix = PatternText.empty() ? '\0' : PatternText.front();
     if (Prefix == 'K' || Prefix == 'L' || Prefix == 'M' || Prefix == 'H' ||
         Prefix == 'R') {
       PatternText = PatternText.drop_front();
-      const llvm::fltSemantics *Expected = &llvm::APFloat::IEEEdouble();
+      const fltSemantics *Expected = &APFloat::IEEEdouble();
       switch (Prefix) {
       case 'K':
-        Expected = &llvm::APFloat::x87DoubleExtended();
+        Expected = &APFloat::x87DoubleExtended();
         break;
       case 'L':
-        Expected = &llvm::APFloat::IEEEquad();
+        Expected = &APFloat::IEEEquad();
         break;
       case 'M':
-        Expected = &llvm::APFloat::PPCDoubleDouble();
+        Expected = &APFloat::PPCDoubleDouble();
         break;
       case 'H':
-        Expected = &llvm::APFloat::IEEEhalf();
+        Expected = &APFloat::IEEEhalf();
         break;
       case 'R':
-        Expected = &llvm::APFloat::BFloat();
+        Expected = &APFloat::BFloat();
         break;
       default:
         llvm_unreachable("unhandled floating-point prefix");
       }
       if (&Semantics != Expected ||
-          PatternText.size() * 4 !=
-              llvm::APFloat::semanticsSizeInBits(*Expected) ||
-          !llvm::all_of(PatternText, [](char Character) {
-            return llvm::isHexDigit(Character);
-          }))
+          PatternText.size() * 4 != APFloat::semanticsSizeInBits(*Expected) ||
+          !all_of(PatternText,
+                  [](char Character) { return isHexDigit(Character); }))
         return Invalid("incorrect bit width");
-      Value = llvm::APFloat(
-          *Expected, llvm::APInt(llvm::APFloat::semanticsSizeInBits(*Expected),
-                                 PatternText, 16));
+      Value = APFloat(*Expected, APInt(APFloat::semanticsSizeInBits(*Expected),
+                                       PatternText, 16));
     } else {
       if (PatternText.empty() || PatternText.size() > 16 ||
-          !llvm::all_of(PatternText, [](char Character) {
-            return llvm::isHexDigit(Character);
-          }))
+          !all_of(PatternText,
+                  [](char Character) { return isHexDigit(Character); }))
         return Invalid("malformed hexadecimal constant");
-      llvm::APFloat Parsed(llvm::APFloat::IEEEdouble(),
-                           llvm::APInt(64, PatternText, 16));
-      if (&Semantics != &llvm::APFloat::IEEEdouble()) {
+      APFloat Parsed(APFloat::IEEEdouble(), APInt(64, PatternText, 16));
+      if (&Semantics != &APFloat::IEEEdouble()) {
         bool Ignored = false;
-        Parsed.convert(Semantics, llvm::APFloat::rmNearestTiesToEven, &Ignored);
+        Parsed.convert(Semantics, APFloat::rmNearestTiesToEven, &Ignored);
       }
       Value = Parsed;
     }
   } else {
-    llvm::Expected<llvm::APFloat::opStatus> Status =
-        Value.convertFromString(Spelling, llvm::APFloat::rmNearestTiesToEven);
+    Expected<APFloat::opStatus> Status =
+        Value.convertFromString(Spelling, APFloat::rmNearestTiesToEven);
     if (!Status) {
       error(DiagnosticID::err_invalid_float, DiagnosticToken, {Spelling.str()});
-      llvm::consumeError(Status.takeError());
-      Value = llvm::APFloat::getZero(Semantics);
-    } else if (*Status & llvm::APFloat::opOverflow) {
+      consumeError(Status.takeError());
+      Value = APFloat::getZero(Semantics);
+    } else if (*Status & APFloat::opOverflow) {
       return Invalid("overflow");
-    } else if ((*Status & llvm::APFloat::opUnderflow) && Value.isZero()) {
+    } else if ((*Status & APFloat::opUnderflow) && Value.isZero()) {
       return Invalid("underflow");
     }
   }

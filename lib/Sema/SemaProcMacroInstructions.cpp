@@ -2,11 +2,12 @@
 
 #include "SemaProcMacroContext.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 std::optional<Sema::Impl::ProcValue>
-Sema::Impl::evalProcBlockCall(ProcMacroContext &Context,
-                              llvm::StringRef Callee) {
+Sema::Impl::evalProcBlockCall(ProcMacroContext &Context, StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -60,7 +61,7 @@ Sema::Impl::evalProcBlockCall(ProcMacroContext &Context,
 
 std::optional<Sema::Impl::ProcValue>
 Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
-                                    llvm::StringRef Callee) {
+                                    StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -175,7 +176,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     for (size_t I = 0; I != Module.Blocks.size(); ++I) {
       semir::BlockId Block(static_cast<uint32_t>(I));
       const semir::Block &BlockRecord = Module.Blocks.get(Block);
-      if (llvm::find(BlockRecord.Insts, Inst) == BlockRecord.Insts.end())
+      if (find(BlockRecord.Insts, Inst) == BlockRecord.Insts.end())
         continue;
       resolveDeferredLocal(BlockRecord.Parent, Name, Value);
       break;
@@ -183,7 +184,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     return Result;
   }
 
-  bool InstructionIntrinsic = llvm::StringSwitch<bool>(Callee)
+  bool InstructionIntrinsic = StringSwitch<bool>(Callee)
                                   .Cases({"@pllvm.add",
                                           "@pllvm.sub",
                                           "@pllvm.mul",
@@ -262,7 +263,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
   // (block, lhs, rhs, [flags], [name]) calling convention.
   {
     struct BinaryOperation {
-      llvm::StringRef Name;
+      StringRef Name;
       semir::Opcode Op;
     };
     static const BinaryOperation Operations[] = {
@@ -290,7 +291,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
       }
       uint32_t Point = Context.insertionPointArg(0);
       semir::ValueId Lhs = Context.valueArg(1);
-      llvm::SmallVector<semir::ValueId, 2> Operands{Lhs};
+      SmallVector<semir::ValueId, 2> Operands{Lhs};
       size_t Next = 2;
       if (!Unary) {
         Operands.push_back(Context.valueArg(2));
@@ -355,7 +356,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
                                                 ? Module.Values.get(Lhs).Type
                                                 : OperandType))
             : semir::ValueId();
-    llvm::SmallVector<semir::ValueId, 2> Operands{Lhs};
+    SmallVector<semir::ValueId, 2> Operands{Lhs};
     if (Rhs.isValid())
       Operands.push_back(Rhs);
     uint16_t Flags = Args.size() > 4 ? Context.trailingFlags(4) : 0;
@@ -382,7 +383,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
       reportBuilderError(Location, {"select expects valid value handles"});
       return Result;
     }
-    llvm::SmallVector<semir::ValueId, 3> Operands{Condition, TrueValue};
+    SmallVector<semir::ValueId, 3> Operands{Condition, TrueValue};
     if (FalseValue.isValid())
       Operands.push_back(FalseValue);
     uint16_t Flags = Context.trailingFlags(4);
@@ -399,7 +400,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
           {"phi expects an insertion point, type, and incoming pairs"});
       return Result;
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     for (size_t Index = 2; Index + 1 < Args.size(); Index += 2) {
       Operands.push_back(Context.valueArg(Index));
       Operands.push_back(Context.valueArg(Index + 1));
@@ -413,7 +414,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
       reportBuilderError(Location, {"ret expects an insertion point"});
       return Result;
     }
-    llvm::SmallVector<semir::ValueId, 1> Operands;
+    SmallVector<semir::ValueId, 1> Operands;
     if (Args.size() > 1) {
       semir::TypeId ReturnType;
       semir::BlockId PointBlock = Context.insertionBlockArg(0);
@@ -484,8 +485,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
             ? Context.valueArg(1)
             : Context.coerceValue(
                   1, Module.Types.addInteger(Args[1].Integer.getBitWidth()));
-    llvm::SmallVector<semir::ValueId, 6> Operands{Condition,
-                                                  Context.valueArg(2)};
+    SmallVector<semir::ValueId, 6> Operands{Condition, Context.valueArg(2)};
     uint32_t CaseCount = 0;
     for (size_t Index = 3; Index + 1 < Args.size(); Index += 2) {
       Operands.push_back(Context.valueArg(Index));
@@ -505,7 +505,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
           {"indirectbr expects an insertion point, address, and targets"});
       return Result;
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands{Context.valueArg(1)};
+    SmallVector<semir::ValueId, 4> Operands{Context.valueArg(1)};
     for (size_t Index = 2; Index < Args.size(); ++Index)
       Operands.push_back(Context.valueArg(Index));
     return emitProcInstruction(Context.insertionPointArg(0),
@@ -535,7 +535,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
             ? static_cast<unsigned>(procInt(Args[3]))
             : 0;
     semir::TypeId PointerType = Module.Types.addPointer(AddressSpace);
-    llvm::SmallVector<semir::ValueId, 1> Operands;
+    SmallVector<semir::ValueId, 1> Operands;
     if (Args.size() > 2 && Args[2].ValueKind == ProcValue::Kind::Value)
       Operands.push_back(Context.valueArg(2));
     uint16_t Flags = Args.size() > 4 ? Context.trailingFlags(4) : 0;
@@ -604,7 +604,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
            "indices"});
       return Result;
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands{Context.valueArg(2)};
+    SmallVector<semir::ValueId, 4> Operands{Context.valueArg(2)};
     size_t Index = 3;
     for (; Index < Args.size(); ++Index) {
       if (Args[Index].ValueKind != ProcValue::Kind::Value)
@@ -622,7 +622,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
 
   {
     struct CastOperation {
-      llvm::StringRef Name;
+      StringRef Name;
       semir::Opcode Op;
     };
     static const CastOperation Casts[] = {
@@ -671,7 +671,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     }
     semir::ValueId CalleeValue = Context.valueArg(1);
     semir::TypeId ReturnType = Context.typeArg(2);
-    llvm::SmallVector<semir::ValueId, 4> Operands{CalleeValue};
+    SmallVector<semir::ValueId, 4> Operands{CalleeValue};
     size_t Index = 3;
     for (; Index < Args.size(); ++Index) {
       if (Args[Index].ValueKind != ProcValue::Kind::Value)
@@ -679,7 +679,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
       Operands.push_back(Context.valueArg(Index));
     }
     uint32_t ArgumentCount = static_cast<uint32_t>(Operands.size() - 1);
-    llvm::SmallVector<semir::TypeId, 0> ParameterTypes;
+    SmallVector<semir::TypeId, 0> ParameterTypes;
     for (size_t I = 0; I < Operands.size(); ++I) {
       if (!Context.isValidValueId(Operands[I])) {
         reportBuilderError(Location, {"call expects valid value handles"});
@@ -742,13 +742,13 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
     size_t Needed = Shuffle ? 4 : (Insert ? 3 : 2);
     if (!Context.require(Needed) || !Context.isInsertPointArg(0))
       return Result;
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     size_t Index = 1;
     if (Callee == "@pllvm.extractvalue" || Callee == "@pllvm.insertvalue") {
       Operands.push_back(Context.valueArg(Index++));
       if (Insert)
         Operands.push_back(Context.valueArg(Index++));
-      llvm::SmallVector<unsigned, 0> Indices;
+      SmallVector<unsigned, 0> Indices;
       while (Index < Args.size() &&
              Args[Index].ValueKind == ProcValue::Kind::Integer) {
         Indices.push_back(static_cast<unsigned>(procInt(Args[Index])));
@@ -766,7 +766,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
         for (unsigned Position : Indices) {
           const semir::Type &Type = Module.Types.get(ResultType);
           if (Type.Kind == semir::TypeKind::Struct) {
-            llvm::ArrayRef<semir::TypeId> Fields =
+            ArrayRef<semir::TypeId> Fields =
                 Module.Types.getTypeList(Type.Data0, Type.Data1);
             if (Position < Fields.size())
               ResultType = Fields[Position];
@@ -854,7 +854,7 @@ Sema::Impl::evalProcInstructionCall(ProcMacroContext &Context,
 
 std::optional<Sema::Impl::ProcValue>
 Sema::Impl::evalProcGenericInstructionCall(ProcMacroContext &Context,
-                                           llvm::StringRef Callee) {
+                                           StringRef Callee) {
   auto &Args = Context.Args;
   TokenIndex Location = Context.Location;
   ProcValue Result;
@@ -873,11 +873,11 @@ Sema::Impl::evalProcGenericInstructionCall(ProcMacroContext &Context,
       reportBuilderError(Location, {"unknown opcode '" + Args[1].Text + "'"});
       return Result;
     }
-    llvm::SmallVector<semir::ValueId, 4> Operands;
+    SmallVector<semir::ValueId, 4> Operands;
     if (Args[2].ValueKind == ProcValue::Kind::List)
       for (uint64_t Id : Args[2].Elements)
         Operands.push_back(semir::ValueId(static_cast<uint32_t>(Id)));
-    llvm::SmallVector<unsigned, 0> Indices;
+    SmallVector<unsigned, 0> Indices;
     if (Args.size() > 4 && Args[4].ValueKind == ProcValue::Kind::List)
       for (uint64_t Id : Args[4].Elements)
         Indices.push_back(static_cast<unsigned>(Id));

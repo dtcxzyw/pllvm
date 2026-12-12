@@ -22,63 +22,63 @@
 #include <cstdlib>
 #include <string>
 
+using namespace llvm;
+
 int main(int argc, char **argv);
 
 static std::string executableDirectory(const char *Argv0) {
-  std::string Executable = llvm::sys::fs::getMainExecutable(
+  std::string Executable = sys::fs::getMainExecutable(
       Argv0, reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(&main)));
-  llvm::SmallString<256> Directory(Executable);
-  llvm::sys::path::remove_filename(Directory);
+  SmallString<256> Directory(Executable);
+  sys::path::remove_filename(Directory);
   return Directory.str().str();
 }
 
 static void configureLibrarySource(const char *Argv0) {
-  if (auto Directory = llvm::sys::Process::GetEnv("PLLVM_LIBRARY_DIR");
-      Directory && !Directory->empty() &&
-      llvm::sys::fs::is_directory(*Directory)) {
+  if (auto Directory = sys::Process::GetEnv("PLLVM_LIBRARY_DIR");
+      Directory && !Directory->empty() && sys::fs::is_directory(*Directory)) {
     pllvm::library::setLibraryDirectory(*Directory);
     return;
   }
   std::string ExecutableDir = executableDirectory(Argv0);
-  llvm::SmallString<256> Installed(ExecutableDir);
-  llvm::sys::path::append(Installed, "..", "share", "pllvm");
-  llvm::sys::path::append(Installed, "library");
-  if (llvm::sys::fs::is_directory(Installed)) {
+  SmallString<256> Installed(ExecutableDir);
+  sys::path::append(Installed, "..", "share", "pllvm");
+  sys::path::append(Installed, "library");
+  if (sys::fs::is_directory(Installed)) {
     pllvm::library::setLibraryDirectory(Installed);
     return;
   }
-  llvm::SmallString<256> Source(PLLVM_SOURCE_DIR);
-  llvm::sys::path::append(Source, "library");
-  if (llvm::sys::fs::is_directory(Source))
+  SmallString<256> Source(PLLVM_SOURCE_DIR);
+  sys::path::append(Source, "library");
+  if (sys::fs::is_directory(Source))
     pllvm::library::setLibraryDirectory(Source);
 }
 
 static std::string installedPythonDirectory(const char *Argv0) {
-  if (auto Directory = llvm::sys::Process::GetEnv("PLLVM_PYTHONPATH");
-      Directory && !Directory->empty() &&
-      llvm::sys::fs::is_directory(*Directory))
+  if (auto Directory = sys::Process::GetEnv("PLLVM_PYTHONPATH");
+      Directory && !Directory->empty() && sys::fs::is_directory(*Directory))
     return *Directory;
   std::string ExecutableDir = executableDirectory(Argv0);
-  llvm::SmallString<256> Candidate(ExecutableDir);
-  llvm::sys::path::append(Candidate, "..", "share", "pllvm", "python");
-  return llvm::sys::fs::is_directory(Candidate) ? Candidate.str().str()
-                                                : std::string();
+  SmallString<256> Candidate(ExecutableDir);
+  sys::path::append(Candidate, "..", "share", "pllvm", "python");
+  return sys::fs::is_directory(Candidate) ? Candidate.str().str()
+                                          : std::string();
 }
 
 static std::string findPython() {
-  if (auto Python = llvm::sys::Process::GetEnv("PLLVM_PYTHON");
+  if (auto Python = sys::Process::GetEnv("PLLVM_PYTHON");
       Python && !Python->empty())
     return *Python;
   for (const char *Name : {"python3", "python"}) {
-    auto Program = llvm::sys::findProgramByName(Name);
+    auto Program = sys::findProgramByName(Name);
     if (Program)
       return *Program;
   }
   return {};
 }
 
-static bool isPackageCommand(llvm::StringRef Argument) {
-  return llvm::StringSwitch<bool>(Argument)
+static bool isPackageCommand(StringRef Argument) {
+  return StringSwitch<bool>(Argument)
       .Cases({"new", "init", "build", "run", "add", "remove", "tree", "clean",
               "vendor", "fetch", "update", "test", "bench", "check", "fix",
               "metadata", "export", "ubi"},
@@ -86,7 +86,7 @@ static bool isPackageCommand(llvm::StringRef Argument) {
       .Default(false);
 }
 
-static void setEnvVar(const char *Name, llvm::StringRef Value) {
+static void setEnvVar(const char *Name, StringRef Value) {
 #ifdef _WIN32
   (void)_putenv_s(Name, Value.str().c_str());
 #else
@@ -95,12 +95,12 @@ static void setEnvVar(const char *Name, llvm::StringRef Value) {
 }
 
 static int runPackageCommand(int Argc, char **Argv) {
-  llvm::SmallString<256> CompilerPath;
-  if (llvm::sys::fs::real_path(Argv[0], CompilerPath))
+  SmallString<256> CompilerPath;
+  if (sys::fs::real_path(Argv[0], CompilerPath))
     CompilerPath = Argv[0];
   setEnvVar("PLLVM_COMPILER", CompilerPath);
 
-  llvm::SmallVector<llvm::StringRef, 16> Arguments;
+  SmallVector<StringRef, 16> Arguments;
   std::string Program;
   std::string SourceDirectory;
   std::string PythonDirectory = installedPythonDirectory(Argv[0]);
@@ -116,7 +116,7 @@ static int runPackageCommand(int Argc, char **Argv) {
     Arguments.push_back("-m");
     Arguments.push_back("pllvm_pkg");
   } else {
-    auto Uv = llvm::sys::findProgramByName("uv");
+    auto Uv = sys::findProgramByName("uv");
     if (!Uv) {
       pllvm::reportError()
           << "uv is required to run package commands from a source tree\n";
@@ -124,13 +124,13 @@ static int runPackageCommand(int Argc, char **Argv) {
     }
     Program = *Uv;
     SourceDirectory = PLLVM_SOURCE_DIR;
-    if (!llvm::sys::fs::is_directory(SourceDirectory)) {
+    if (!sys::fs::is_directory(SourceDirectory)) {
       pllvm::reportError() << "package tooling is not installed; expected "
                               "share/pllvm/python next to the executable\n";
       return 1;
     }
-    llvm::SmallString<256> PythonPath(SourceDirectory);
-    llvm::sys::path::append(PythonPath, "python");
+    SmallString<256> PythonPath(SourceDirectory);
+    sys::path::append(PythonPath, "python");
     setEnvVar("PYTHONPATH", PythonPath);
     Arguments.push_back(Program);
     Arguments.push_back("run");
@@ -143,22 +143,21 @@ static int runPackageCommand(int Argc, char **Argv) {
   for (int I = 1; I < Argc; ++I)
     Arguments.push_back(Argv[I]);
   std::string Error;
-  int Result = llvm::sys::ExecuteAndWait(Program, Arguments, std::nullopt, {},
-                                         0, 0, &Error);
+  int Result =
+      sys::ExecuteAndWait(Program, Arguments, std::nullopt, {}, 0, 0, &Error);
   if (Result == -1 && !Error.empty())
     pllvm::reportError() << Error << '\n';
   return Result;
 }
 
 int main(int argc, char **argv) {
-  llvm::InitLLVM Init(argc, argv);
-  llvm::setBugReportMsg(
+  InitLLVM Init(argc, argv);
+  setBugReportMsg(
       "PLEASE submit a bug report to https://github.com/dtcxzyw/pllvm/issues "
       "and include the crash backtrace and instructions to reproduce the "
       "bug.\n");
   configureLibrarySource(argv[0]);
-  llvm::StringRef Command =
-      argc > 1 ? llvm::StringRef(argv[1]) : llvm::StringRef();
+  StringRef Command = argc > 1 ? StringRef(argv[1]) : StringRef();
   if (isPackageCommand(Command))
     return runPackageCommand(argc, argv);
   if (Command == "compile") {
@@ -166,12 +165,12 @@ int main(int argc, char **argv) {
       pllvm::reportError() << "compile requires an input file\n";
       return 1;
     }
-    llvm::SmallVector<const char *, 16> Forwarded = {"--compile"};
+    SmallVector<const char *, 16> Forwarded = {"--compile"};
     for (int I = 2; I < argc; ++I)
       Forwarded.push_back(argv[I]);
     auto OptionsOrErr = pllvm::Options::parse(Forwarded);
     if (!OptionsOrErr) {
-      pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+      pllvm::reportError() << toString(OptionsOrErr.takeError()) << '\n';
       return 1;
     }
     return pllvm::driver::run(*OptionsOrErr);
@@ -181,7 +180,7 @@ int main(int argc, char **argv) {
       pllvm::reportError() << "demangle requires a symbol\n";
       return 1;
     }
-    llvm::outs() << pllvm::demangle(argv[2]) << '\n';
+    outs() << pllvm::demangle(argv[2]) << '\n';
     return 0;
   }
   if (Command == "iface") {
@@ -189,7 +188,7 @@ int main(int argc, char **argv) {
       pllvm::reportError() << "iface requires a command (dump)\n";
       return 1;
     }
-    if (llvm::StringRef(argv[2]) != "dump") {
+    if (StringRef(argv[2]) != "dump") {
       pllvm::reportError() << "unknown iface command '" << argv[2] << "'\n";
       return 1;
     }
@@ -197,13 +196,12 @@ int main(int argc, char **argv) {
       pllvm::reportError() << "iface dump requires a module path\n";
       return 1;
     }
-    llvm::SmallVector<const char *, 16> Forwarded = {"--iface", "dump",
-                                                     argv[3]};
+    SmallVector<const char *, 16> Forwarded = {"--iface", "dump", argv[3]};
     for (int I = 4; I < argc; ++I)
       Forwarded.push_back(argv[I]);
     auto OptionsOrErr = pllvm::Options::parse(Forwarded);
     if (!OptionsOrErr) {
-      pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+      pllvm::reportError() << toString(OptionsOrErr.takeError()) << '\n';
       return 1;
     }
     return pllvm::driver::run(*OptionsOrErr);
@@ -213,35 +211,35 @@ int main(int argc, char **argv) {
       pllvm::reportError() << "pgo requires a command (merge or show)\n";
       return 1;
     }
-    llvm::SmallVector<const char *, 16> Forwarded = {"--pgo", argv[2]};
+    SmallVector<const char *, 16> Forwarded = {"--pgo", argv[2]};
     for (int I = 3; I < argc; ++I)
       Forwarded.push_back(argv[I]);
     auto OptionsOrErr = pllvm::Options::parse(Forwarded);
     if (!OptionsOrErr) {
-      pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+      pllvm::reportError() << toString(OptionsOrErr.takeError()) << '\n';
       return 1;
     }
     return pllvm::driver::run(*OptionsOrErr);
   }
 
-  llvm::SmallVector<const char *, 32> Args;
+  SmallVector<const char *, 32> Args;
   Args.reserve(static_cast<size_t>(argc));
   for (int I = 1; I < argc; ++I)
     Args.push_back(argv[I]);
 
   auto OptionsOrErr = pllvm::Options::parse(Args);
   if (!OptionsOrErr) {
-    pllvm::reportError() << llvm::toString(OptionsOrErr.takeError()) << '\n';
+    pllvm::reportError() << toString(OptionsOrErr.takeError()) << '\n';
     return 1;
   }
   pllvm::Options Options = std::move(*OptionsOrErr);
 
   if (Options.Version) {
-    llvm::outs() << "pllvm version " << pllvm::version() << '\n';
+    outs() << "pllvm version " << pllvm::version() << '\n';
     return 0;
   }
   if (Options.Help || Options.HelpHidden) {
-    pllvm::printOptionsHelp(llvm::outs(), Options.HelpHidden);
+    pllvm::printOptionsHelp(outs(), Options.HelpHidden);
     return 0;
   }
 

@@ -16,6 +16,8 @@
 #include "llvm/IR/NoFolder.h"
 #include "llvm/Support/Error.h"
 
+using namespace llvm;
+
 namespace pllvm::lowering {
 
 /// Returns true for the opcodes whose created instruction reads the
@@ -67,8 +69,8 @@ llvm::Value *
 Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
                                semir::Function &Function, bool Reachable) {
   const semir::Inst &Inst = Sem.Insts.get(InstId);
-  llvm::ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
-  llvm::SmallVector<llvm::Value *, 8> Values;
+  ArrayRef<semir::ValueId> Operands = Sem.Insts.getOperands(InstId);
+  SmallVector<llvm::Value *, 8> Values;
   for (semir::ValueId Operand : Operands) {
     // Nearly every operand is a value that was already lowered, so check the
     // value table inline before calling the out-of-line resolver.
@@ -82,7 +84,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       // Dominance is only required in reachable blocks. Values defined by
       // other unreachable blocks may never be lowered, so use undef here.
       if (llvm::Type *OperandType = getType(Sem.Values.get(Operand).Type))
-        OperandValue = llvm::UndefValue::get(OperandType);
+        OperandValue = UndefValue::get(OperandType);
     }
     Values.push_back(OperandValue);
   }
@@ -97,9 +99,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   if (Reachable && Inst.Kind != semir::Opcode::Phi && !IsDebugRecord) {
     for (llvm::Value *OperandValue : Values) {
       if (!OperandValue) {
-        setPendingError(llvm::createStringError(
-            llvm::inconvertibleErrorCode(),
-            "instruction '" + llvm::Twine(semir::getOpcodeName(Inst.Kind)) +
+        setPendingError(createStringError(
+            inconvertibleErrorCode(),
+            "instruction '" + Twine(semir::getOpcodeName(Inst.Kind)) +
                 "' has an operand that was not lowered"));
         return nullptr;
       }
@@ -122,25 +124,25 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
 
   auto Require = [&](size_t Count) -> bool {
     if (Values.size() < Count) {
-      setPendingError(llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "instruction '" + llvm::Twine(semir::getOpcodeName(Inst.Kind)) +
-              "' is missing operands"));
+      setPendingError(createStringError(
+          inconvertibleErrorCode(), "instruction '" +
+                                        Twine(semir::getOpcodeName(Inst.Kind)) +
+                                        "' is missing operands"));
       return false;
     }
     return true;
   };
-  auto Malformed = [&](llvm::StringRef What) -> llvm::Value * {
-    setPendingError(llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        "instruction '" + llvm::Twine(semir::getOpcodeName(Inst.Kind)) +
-            "': " + What));
+  auto Malformed = [&](StringRef What) -> llvm::Value * {
+    setPendingError(createStringError(
+        inconvertibleErrorCode(), "instruction '" +
+                                      Twine(semir::getOpcodeName(Inst.Kind)) +
+                                      "': " + What));
     return nullptr;
   };
-  auto BlockOperand = [&](size_t Index) -> llvm::BasicBlock * {
+  auto BlockOperand = [&](size_t Index) -> BasicBlock * {
     if (Index >= Values.size())
       return nullptr;
-    auto *Block = llvm::dyn_cast_or_null<llvm::BasicBlock>(Values[Index]);
+    auto *Block = dyn_cast_or_null<BasicBlock>(Values[Index]);
     if (!Block) {
       Malformed("basic block operand is missing");
       return nullptr;
@@ -157,30 +159,30 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     if (Extra.Extra0) {
       if (!Require(3))
         return nullptr;
-      llvm::BasicBlock *TrueDest = BlockOperand(1);
-      llvm::BasicBlock *FalseDest = BlockOperand(2);
+      BasicBlock *TrueDest = BlockOperand(1);
+      BasicBlock *FalseDest = BlockOperand(2);
       if (!TrueDest || !FalseDest)
         return nullptr;
       return Builder.CreateCondBr(Values[0], TrueDest, FalseDest);
     }
     if (!Require(1))
       return nullptr;
-    if (llvm::BasicBlock *Dest = BlockOperand(0))
+    if (BasicBlock *Dest = BlockOperand(0))
       return Builder.CreateBr(Dest);
     return nullptr;
   case semir::Opcode::Switch: {
     if (!Require(2))
       return nullptr;
-    llvm::BasicBlock *DefaultDest = BlockOperand(1);
+    BasicBlock *DefaultDest = BlockOperand(1);
     if (!DefaultDest)
       return nullptr;
-    llvm::SwitchInst *SwitchInst =
+    SwitchInst *SwitchInst =
         Builder.CreateSwitch(Values[0], DefaultDest, Extra.Extra0);
     for (uint32_t I = 0; I != Extra.Extra0; ++I) {
       if (2 + I * 2 + 1 >= Values.size())
         break;
-      auto *Case = llvm::dyn_cast_or_null<llvm::ConstantInt>(Values[2 + I * 2]);
-      llvm::BasicBlock *CaseDest = BlockOperand(2 + I * 2 + 1);
+      auto *Case = dyn_cast_or_null<ConstantInt>(Values[2 + I * 2]);
+      BasicBlock *CaseDest = BlockOperand(2 + I * 2 + 1);
       if (!Case)
         return Malformed("switch case value is not a constant integer");
       if (!CaseDest)
@@ -194,10 +196,10 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::IndirectBr: {
     if (Values.empty())
       return nullptr;
-    llvm::IndirectBrInst *Branch = Builder.CreateIndirectBr(
+    IndirectBrInst *Branch = Builder.CreateIndirectBr(
         Values[0], static_cast<unsigned>(Values.size() - 1));
     for (size_t I = 1; I < Values.size(); ++I) {
-      llvm::BasicBlock *Dest = BlockOperand(I);
+      BasicBlock *Dest = BlockOperand(I);
       if (!Dest)
         return nullptr;
       Branch->addDestination(Dest);
@@ -211,16 +213,16 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::CatchSwitch: {
     size_t Index = 0;
     llvm::Value *Parent =
-        Extra.Extra0 ? Values[Index++] : llvm::ConstantTokenNone::get(Context);
-    llvm::BasicBlock *Unwind = nullptr;
+        Extra.Extra0 ? Values[Index++] : ConstantTokenNone::get(Context);
+    BasicBlock *Unwind = nullptr;
     if (Extra.Extra2)
       Unwind = BlockOperand(Index + Extra.Extra1);
     if (Extra.Extra2 && !Unwind)
       return nullptr;
-    llvm::CatchSwitchInst *SwitchInst =
+    CatchSwitchInst *SwitchInst =
         Builder.CreateCatchSwitch(Parent, Unwind, Extra.Extra1);
     for (unsigned I = 0; I != Extra.Extra1; ++I) {
-      llvm::BasicBlock *Handler = BlockOperand(Index + I);
+      BasicBlock *Handler = BlockOperand(Index + I);
       if (!Handler)
         return nullptr;
       SwitchInst->addHandler(Handler);
@@ -231,9 +233,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::CleanupPad: {
     size_t Index = 0;
     llvm::Value *Parent =
-        Extra.Extra0 ? Values[Index++] : llvm::ConstantTokenNone::get(Context);
-    llvm::SmallVector<llvm::Value *, 4> Arguments(Values.begin() + Index,
-                                                  Values.end());
+        Extra.Extra0 ? Values[Index++] : ConstantTokenNone::get(Context);
+    SmallVector<llvm::Value *, 4> Arguments(Values.begin() + Index,
+                                            Values.end());
     if (Inst.Kind == semir::Opcode::CatchPad)
       return Builder.CreateCatchPad(Parent, Arguments);
     return Builder.CreateCleanupPad(Parent, Arguments);
@@ -241,8 +243,8 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::CatchRet: {
     if (!Require(2))
       return nullptr;
-    auto *Pad = llvm::dyn_cast_or_null<llvm::CatchPadInst>(Values[0]);
-    llvm::BasicBlock *Dest = BlockOperand(1);
+    auto *Pad = dyn_cast_or_null<llvm::CatchPadInst>(Values[0]);
+    BasicBlock *Dest = BlockOperand(1);
     if (!Pad || !Dest)
       return Malformed("catchret operand is missing");
     return Builder.CreateCatchRet(Pad, Dest);
@@ -250,10 +252,10 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::CleanupRet: {
     if (Values.empty())
       return nullptr;
-    auto *Pad = llvm::dyn_cast_or_null<llvm::CleanupPadInst>(Values[0]);
+    auto *Pad = dyn_cast_or_null<llvm::CleanupPadInst>(Values[0]);
     if (!Pad)
       return Malformed("cleanupret operand is not a cleanuppad");
-    llvm::BasicBlock *Unwind = nullptr;
+    BasicBlock *Unwind = nullptr;
     if (Extra.Extra0 && Values.size() > 1) {
       Unwind = BlockOperand(1);
       if (!Unwind)
@@ -262,14 +264,14 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     return Builder.CreateCleanupRet(Pad, Unwind);
   }
   case semir::Opcode::LandingPad: {
-    auto *StructType = llvm::dyn_cast<llvm::StructType>(getType(Inst.Type));
+    auto *StructType = dyn_cast<llvm::StructType>(getType(Inst.Type));
     if (!StructType)
       return nullptr;
-    llvm::LandingPadInst *LandingPad =
+    LandingPadInst *LandingPad =
         Builder.CreateLandingPad(StructType, Values.size());
     LandingPad->setCleanup(Extra.Extra0 != 0);
     for (llvm::Value *Clause : Values) {
-      auto *ClauseConstant = llvm::dyn_cast_or_null<llvm::Constant>(Clause);
+      auto *ClauseConstant = dyn_cast_or_null<llvm::Constant>(Clause);
       if (!ClauseConstant)
         return Malformed("landingpad clause is not a constant");
       LandingPad->addClause(ClauseConstant);
@@ -308,8 +310,8 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     return Builder.CreateAnd(Values[0], Values[1]);
   case semir::Opcode::Or: {
     llvm::Value *Result = Builder.CreateOr(Values[0], Values[1]);
-    if ((Inst.Flags & (1 << 11)) && llvm::isa<llvm::BinaryOperator>(Result))
-      llvm::cast<llvm::PossiblyDisjointInst>(Result)->setIsDisjoint(true);
+    if ((Inst.Flags & (1 << 11)) && isa<BinaryOperator>(Result))
+      llvm::cast<PossiblyDisjointInst>(Result)->setIsDisjoint(true);
     return Result;
   }
   case semir::Opcode::Xor:
@@ -318,16 +320,16 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
 #if LLVM_VERSION_MAJOR >= 24
     return Builder.CreateBitExtract(Type, Values[0], Values[1]);
 #else
-    setPendingError(llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                            "bitextract requires LLVM 24"));
+    setPendingError(createStringError(inconvertibleErrorCode(),
+                                      "bitextract requires LLVM 24"));
     return nullptr;
 #endif
   case semir::Opcode::BitInsert:
 #if LLVM_VERSION_MAJOR >= 24
     return Builder.CreateBitInsert(Values[0], Values[1], Values[2]);
 #else
-    setPendingError(llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                            "bitinsert requires LLVM 24"));
+    setPendingError(createStringError(inconvertibleErrorCode(),
+                                      "bitinsert requires LLVM 24"));
     return nullptr;
 #endif
   case semir::Opcode::FAdd: {
@@ -350,26 +352,24 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   }
   case semir::Opcode::ICmp: {
     llvm::Value *Result =
-        Builder.CreateICmp(static_cast<llvm::CmpInst::Predicate>(getPredicate(
+        Builder.CreateICmp(static_cast<CmpInst::Predicate>(getPredicate(
                                semir::Opcode::ICmp, Extra.Predicate)),
                            Values[0], Values[1]);
-    if ((Inst.Flags & (1 << 12)) && llvm::isa<llvm::ICmpInst>(Result))
-      llvm::cast<llvm::ICmpInst>(Result)->setSameSign(true);
+    if ((Inst.Flags & (1 << 12)) && isa<ICmpInst>(Result))
+      llvm::cast<ICmpInst>(Result)->setSameSign(true);
     return Result;
   }
   case semir::Opcode::FCmp: {
-    return Builder.CreateFCmp(
-        static_cast<llvm::CmpInst::Predicate>(
-            getPredicate(semir::Opcode::FCmp, Extra.Predicate)),
-        Values[0], Values[1]);
+    return Builder.CreateFCmp(static_cast<CmpInst::Predicate>(getPredicate(
+                                  semir::Opcode::FCmp, Extra.Predicate)),
+                              Values[0], Values[1]);
   }
   case semir::Opcode::Alloca: {
     llvm::Type *Allocated = getCachedType(semir::TypeId(Extra.Extra0));
     llvm::Value *Count = Values.empty() ? nullptr : Values[0];
-    auto *PointerType = llvm::dyn_cast<llvm::PointerType>(getType(Inst.Type));
+    auto *PointerType = dyn_cast<llvm::PointerType>(getType(Inst.Type));
     unsigned AddressSpace = PointerType ? PointerType->getAddressSpace() : 0;
-    llvm::AllocaInst *Alloca =
-        Builder.CreateAlloca(Allocated, AddressSpace, Count);
+    AllocaInst *Alloca = Builder.CreateAlloca(Allocated, AddressSpace, Count);
     Alloca->setUsedWithInAlloca((Inst.Flags & (1u << 6)) != 0);
     Alloca->setSwiftError((Inst.Flags & (1u << 8)) != 0);
     if (Extra.Alignment)
@@ -379,7 +379,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::Load: {
     if (!Require(1))
       return nullptr;
-    llvm::LoadInst *Load = Builder.CreateLoad(Type, Values[0]);
+    LoadInst *Load = Builder.CreateLoad(Type, Values[0]);
     if (Extra.Alignment)
       Load->setAlignment(llvm::Align(Extra.Alignment));
     Load->setVolatile((Inst.Flags & 16) != 0);
@@ -395,7 +395,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::Store: {
     if (!Require(2))
       return nullptr;
-    llvm::StoreInst *Store = Builder.CreateStore(Values[0], Values[1]);
+    StoreInst *Store = Builder.CreateStore(Values[0], Values[1]);
     if (Extra.Alignment)
       Store->setAlignment(llvm::Align(Extra.Alignment));
     Store->setVolatile((Inst.Flags & 16) != 0);
@@ -414,11 +414,10 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::AtomicRMW: {
     if (!Require(2))
       return nullptr;
-    auto Op = static_cast<llvm::AtomicRMWInst::BinOp>(Extra.Extra0);
-    llvm::AtomicRMWInst *RMW = Builder.CreateAtomicRMW(
+    auto Op = static_cast<AtomicRMWInst::BinOp>(Extra.Extra0);
+    AtomicRMWInst *RMW = Builder.CreateAtomicRMW(
         Op, Values[0], Values[1],
-        Extra.Alignment ? llvm::MaybeAlign(Extra.Alignment)
-                        : llvm::MaybeAlign(),
+        Extra.Alignment ? MaybeAlign(Extra.Alignment) : MaybeAlign(),
         getAtomicOrdering(Extra.Predicate), getSyncScope(Extra.Extra1));
     RMW->setVolatile((Inst.Flags & 16) != 0);
     RMW->setElementwise((Inst.Flags & semir::InstFlagElementwise) != 0);
@@ -429,8 +428,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       return nullptr;
     auto *Cmpxchg = Builder.CreateAtomicCmpXchg(
         Values[0], Values[1], Values[2],
-        Extra.Alignment ? llvm::MaybeAlign(Extra.Alignment)
-                        : llvm::MaybeAlign(),
+        Extra.Alignment ? MaybeAlign(Extra.Alignment) : MaybeAlign(),
         getAtomicOrdering(Extra.Predicate),
         getAtomicOrdering(static_cast<uint16_t>(Extra.Extra0)),
         getSyncScope(Extra.Extra2));
@@ -454,8 +452,8 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       Raw |= 4;
     return Builder.CreateGEP(getCachedType(semir::TypeId(Extra.Extra0)),
                              Values[0],
-                             llvm::ArrayRef<llvm::Value *>(Values).drop_front(),
-                             "", llvm::GEPNoWrapFlags::fromRaw(Raw));
+                             ArrayRef<llvm::Value *>(Values).drop_front(), "",
+                             GEPNoWrapFlags::fromRaw(Raw));
   }
   case semir::Opcode::Trunc:
     // Pass the flags to the builder: when the operand is constant, the cast
@@ -464,7 +462,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
                                (Inst.Flags & 2) != 0);
   case semir::Opcode::ZExt: {
     llvm::Value *Result = Builder.CreateZExt(Values[0], Type);
-    if ((Inst.Flags & (1 << 10)) && llvm::isa<llvm::Instruction>(Result))
+    if ((Inst.Flags & (1 << 10)) && isa<llvm::Instruction>(Result))
       llvm::cast<llvm::Instruction>(Result)->setNonNeg(true);
     return Result;
   }
@@ -494,9 +492,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
   case semir::Opcode::AddrSpaceCast:
     return Builder.CreateAddrSpaceCast(Values[0], Type);
   case semir::Opcode::Phi: {
-    llvm::PHINode *Phi = Builder.CreatePHI(Type, Values.size() / 2);
+    PHINode *Phi = Builder.CreatePHI(Type, Values.size() / 2);
     for (size_t I = 0; I + 1 < Values.size(); I += 2) {
-      llvm::BasicBlock *IncomingBlock = BlockOperand(I + 1);
+      BasicBlock *IncomingBlock = BlockOperand(I + 1);
       if (!IncomingBlock)
         return nullptr;
       if (!Values[I]) {
@@ -504,7 +502,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
         // yet.  LLVM requires a real value here, so use undef and patch the
         // edge after the whole function has been lowered.
         unsigned IncomingIndex = Phi->getNumIncomingValues();
-        Phi->addIncoming(llvm::UndefValue::get(Type), IncomingBlock);
+        Phi->addIncoming(UndefValue::get(Type), IncomingBlock);
         PendingPhiValues.push_back({Phi, IncomingIndex, Operands[I]});
       } else {
         Phi->addIncoming(Values[I], IncomingBlock);
@@ -529,18 +527,17 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     // Use the function type written at the call site.  A direct callee may be
     // declared with a different signature, which LLVM permits through its
     // opaque pointer type.
-    llvm::FunctionType *FunctionType =
-        llvm::dyn_cast_or_null<llvm::FunctionType>(
-            getType(semir::TypeId(Extra.Extra0)));
+    llvm::FunctionType *FunctionType = dyn_cast_or_null<llvm::FunctionType>(
+        getType(semir::TypeId(Extra.Extra0)));
     if (!FunctionType) {
-      if (auto *Fn = llvm::dyn_cast<llvm::Function>(Callee))
+      if (auto *Fn = dyn_cast<llvm::Function>(Callee))
         FunctionType = Fn->getFunctionType();
     }
     if (!FunctionType) {
-      setPendingError(llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          "instruction '" + llvm::Twine(semir::getOpcodeName(Inst.Kind)) +
-              "' has no function type"));
+      setPendingError(createStringError(
+          inconvertibleErrorCode(), "instruction '" +
+                                        Twine(semir::getOpcodeName(Inst.Kind)) +
+                                        "' has no function type"));
       return nullptr;
     }
     unsigned ArgumentCount = Extra.Extra1;
@@ -548,12 +545,11 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       Malformed("call operand count is out of range");
       return nullptr;
     }
-    llvm::ArrayRef<llvm::Value *> ArgumentValues(Values.data() + 1,
-                                                 ArgumentCount);
-    llvm::SmallVector<llvm::OperandBundleDef, 4> BundleDefs;
+    ArrayRef<llvm::Value *> ArgumentValues(Values.data() + 1, ArgumentCount);
+    SmallVector<OperandBundleDef, 4> BundleDefs;
     for (const semir::OperandBundle &Bundle :
          Sem.Insts.getOperandBundles(InstId)) {
-      llvm::SmallVector<llvm::Value *, 4> Inputs;
+      SmallVector<llvm::Value *, 4> Inputs;
       for (semir::ValueId Input : Sem.Insts.getBundleInputs(Bundle)) {
         llvm::Value *InputValue = getValue(Input);
         if (!InputValue)
@@ -562,7 +558,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       }
       BundleDefs.emplace_back(Sem.Names.get(Bundle.Tag).str(), Inputs);
     }
-    llvm::CallBase *Call = nullptr;
+    CallBase *Call = nullptr;
     if (Inst.Kind == semir::Opcode::Call) {
       Call =
           Builder.CreateCall(FunctionType, Callee, ArgumentValues, BundleDefs);
@@ -585,9 +581,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       auto *DefaultDest = BlockOperand(1 + ArgumentCount);
       if (!DefaultDest)
         return nullptr;
-      llvm::SmallVector<llvm::BasicBlock *, 4> IndirectDests;
+      SmallVector<BasicBlock *, 4> IndirectDests;
       for (size_t I = 2 + ArgumentCount; I < Values.size(); ++I) {
-        llvm::BasicBlock *Dest = BlockOperand(I);
+        BasicBlock *Dest = BlockOperand(I);
         if (!Dest)
           return nullptr;
         IndirectDests.push_back(Dest);
@@ -601,9 +597,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     if (Inst.Kind == semir::Opcode::Call && Extra.TailCallKind != 0)
       llvm::cast<llvm::CallInst>(Call)->setTailCallKind(
           static_cast<llvm::CallInst::TailCallKind>(Extra.TailCallKind));
-    if (llvm::isa<llvm::FPMathOperator>(Call))
+    if (isa<FPMathOperator>(Call))
       Call->setFastMathFlags(getFastMath(InstId, Function, false));
-    if (auto *CalleeFunction = llvm::dyn_cast<llvm::Function>(Values[0])) {
+    if (auto *CalleeFunction = dyn_cast<llvm::Function>(Values[0])) {
       Call->setAttributes(CalleeFunction->getAttributes());
       Call->removeFnAttr(llvm::Attribute::Speculatable);
       Call->removeFnAttr(llvm::Attribute::AlwaysInline);
@@ -613,7 +609,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     auto IsPseudoAttribute = [&](semir::AttributeId Id) {
       return (getAttributeInfo(Id).Flags & AttributePseudo) != 0;
     };
-    llvm::ArrayRef<semir::AttributeId> CallAttributes =
+    ArrayRef<semir::AttributeId> CallAttributes =
         Sem.Insts.getAttributes(InstId);
     bool SiteMayUnwind = false;
     for (semir::AttributeId Id : CallAttributes)
@@ -622,7 +618,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       Call->removeFnAttr(llvm::Attribute::NoUnwind);
     if (Options.DefaultNounwind && Inst.Kind == semir::Opcode::Call &&
         !SiteMayUnwind && !Call->hasFnAttr(llvm::Attribute::NoUnwind)) {
-      if (auto *CalleeFunction = llvm::dyn_cast<llvm::Function>(Values[0])) {
+      if (auto *CalleeFunction = dyn_cast<llvm::Function>(Values[0])) {
         if (CalleeFunction->hasFnAttribute(llvm::Attribute::NoUnwind))
           Call->addFnAttr(llvm::Attribute::NoUnwind);
       } else {
@@ -661,16 +657,16 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     return Builder.CreateShuffleVector(Values[0], Values[1], Values[2]);
   case semir::Opcode::ExtractValue: {
     unsigned InlineIndex = Extra.Extra0;
-    llvm::ArrayRef<unsigned> Indices = Sem.Insts.getIndices(InstId);
+    ArrayRef<unsigned> Indices = Sem.Insts.getIndices(InstId);
     if (Indices.empty())
-      Indices = llvm::ArrayRef<unsigned>(&InlineIndex, 1);
+      Indices = ArrayRef<unsigned>(&InlineIndex, 1);
     return Builder.CreateExtractValue(Values[0], Indices);
   }
   case semir::Opcode::InsertValue: {
     unsigned InlineIndex = Extra.Extra0;
-    llvm::ArrayRef<unsigned> Indices = Sem.Insts.getIndices(InstId);
+    ArrayRef<unsigned> Indices = Sem.Insts.getIndices(InstId);
     if (Indices.empty())
-      Indices = llvm::ArrayRef<unsigned>(&InlineIndex, 1);
+      Indices = ArrayRef<unsigned>(&InlineIndex, 1);
     return Builder.CreateInsertValue(Values[0], Values[1], Indices);
   }
   case semir::Opcode::Freeze:
@@ -682,16 +678,15 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       return nullptr;
     auto MetadataAt = [&](size_t Index) -> llvm::Metadata * {
       llvm::Value *MetadataValue = getValue(Operands[Index]);
-      auto *Wrapper =
-          llvm::dyn_cast_or_null<llvm::MetadataAsValue>(MetadataValue);
+      auto *Wrapper = dyn_cast_or_null<MetadataAsValue>(MetadataValue);
       return Wrapper ? Wrapper->getMetadata() : nullptr;
     };
-    llvm::InsertPosition Position = Builder.GetInsertPoint();
+    InsertPosition Position = Builder.GetInsertPoint();
     if (Inst.Kind == semir::Opcode::DbgLabel) {
       if (Operands.size() < 2)
         return nullptr;
-      auto *Label = llvm::dyn_cast_or_null<llvm::DILabel>(MetadataAt(0));
-      auto *Location = llvm::dyn_cast_or_null<llvm::DILocation>(MetadataAt(1));
+      auto *Label = dyn_cast_or_null<DILabel>(MetadataAt(0));
+      auto *Location = dyn_cast_or_null<DILocation>(MetadataAt(1));
       if (Label && Location)
         DebugBuilder->insertLabel(Label, Location, Position);
       return nullptr;
@@ -699,11 +694,9 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     if (Operands.size() < 4)
       return nullptr;
     llvm::Value *Value = getValue(Operands[0]);
-    auto *Variable =
-        llvm::dyn_cast_or_null<llvm::DILocalVariable>(MetadataAt(1));
-    auto *Expression =
-        llvm::dyn_cast_or_null<llvm::DIExpression>(MetadataAt(2));
-    auto *Location = llvm::dyn_cast_or_null<llvm::DILocation>(MetadataAt(3));
+    auto *Variable = dyn_cast_or_null<DILocalVariable>(MetadataAt(1));
+    auto *Expression = dyn_cast_or_null<DIExpression>(MetadataAt(2));
+    auto *Location = dyn_cast_or_null<DILocation>(MetadataAt(3));
     if (!Value || !Variable || !Expression || !Location)
       return nullptr;
     if (Inst.Kind == semir::Opcode::DbgDeclare)
@@ -755,7 +748,7 @@ static bool mayFoldWhenLowered(semir::Opcode Opcode) {
 }
 
 llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
-                                        llvm::IRBuilder<> &Builder,
+                                        IRBuilder<> &Builder,
                                         semir::Function &Function,
                                         bool Reachable) {
   // Constant folding would erase an instruction and its metadata attachments.
@@ -763,17 +756,17 @@ llvm::Value *Lowering::lowerInstruction(semir::InstId InstId,
   if (!Sem.Insts.getMetadataAttachments(InstId).empty() &&
       mayFoldWhenLowered(Sem.Insts.get(InstId).Kind)) {
 #if LLVM_VERSION_MAJOR >= 24
-    llvm::IRBuilder<llvm::NoFolder> NoFolderBuilder(Builder.GetInsertPoint());
+    IRBuilder<NoFolder> NoFolderBuilder(Builder.GetInsertPoint());
 #else
-    llvm::IRBuilder<llvm::NoFolder> NoFolderBuilder(
-        Builder.GetInsertBlock(), Builder.GetInsertPoint(), llvm::NoFolder());
+    IRBuilder<NoFolder> NoFolderBuilder(Builder.GetInsertBlock(),
+                                        Builder.GetInsertPoint(), NoFolder());
 #endif
     return lowerInstructionImpl(InstId, NoFolderBuilder, Function, Reachable);
   }
   return lowerInstructionImpl(InstId, Builder, Function, Reachable);
 }
 
-llvm::StringRef Lowering::getInstName(semir::InstId Id) {
+StringRef Lowering::getInstName(semir::InstId Id) {
   uint32_t Index = Id.getRawEncoding();
   if (Index >= Sem.InstNames.size())
     return {};

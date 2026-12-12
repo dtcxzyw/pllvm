@@ -7,6 +7,8 @@
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Error.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Emits the registry consumed by the pllvm test harness.

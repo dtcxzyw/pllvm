@@ -7,6 +7,8 @@
 #include "pllvm/Syntax/TokenizedBuffer.h"
 #include "llvm/ADT/SmallVector.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Evaluates `meta if` conditions and removes the unselected token ranges

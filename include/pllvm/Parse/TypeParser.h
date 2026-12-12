@@ -11,6 +11,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Semantic services required by the type grammar. The parser owns the syntax;
@@ -21,20 +23,20 @@ public:
 
   /// Returns the type bound to a named type or an invalid id when the name is
   /// unknown. The host reports the diagnostic.
-  virtual semir::TypeId lookupNamedType(llvm::StringRef Name,
+  virtual semir::TypeId lookupNamedType(StringRef Name,
                                         TokenIndex Location) = 0;
   /// Returns a template type binding or an invalid id.
-  virtual semir::TypeId lookupTypeBinding(llvm::StringRef Name) = 0;
+  virtual semir::TypeId lookupTypeBinding(StringRef Name) = 0;
   /// Evaluates a meta integer used as an array or vector bound.
-  virtual bool lookupMetaInteger(llvm::StringRef Name, uint64_t &Value) = 0;
+  virtual bool lookupMetaInteger(StringRef Name, uint64_t &Value) = 0;
   /// Evaluates a meta call used as a type. `Open` and `Close` delimit the
   /// argument list. Returns an invalid id after reporting a diagnostic.
-  virtual semir::TypeId evaluateMetaTypeCall(llvm::StringRef Name,
+  virtual semir::TypeId evaluateMetaTypeCall(StringRef Name,
                                              TokenIndex NameLocation,
                                              TokenIndex Open,
                                              TokenIndex Close) = 0;
   virtual void reportTypeError(DiagnosticID Id, TokenIndex Location,
-                               llvm::ArrayRef<std::string> Args) = 0;
+                               ArrayRef<std::string> Args) = 0;
 };
 
 /// Parses LLVM IR type syntax, including pointer address spaces, arrays,
@@ -56,10 +58,10 @@ private:
   TypeParserHost &Host;
 };
 
-bool isIntegerTypeSpelling(llvm::StringRef Spelling);
-bool isByteTypeSpelling(llvm::StringRef Spelling);
-bool isFloatTypeSpelling(llvm::StringRef Spelling);
-semir::FloatKind getFloatKindSpelling(llvm::StringRef Spelling);
+bool isIntegerTypeSpelling(StringRef Spelling);
+bool isByteTypeSpelling(StringRef Spelling);
+bool isFloatTypeSpelling(StringRef Spelling);
+semir::FloatKind getFloatKindSpelling(StringRef Spelling);
 
 } // namespace pllvm
 

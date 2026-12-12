@@ -9,6 +9,8 @@
 
 #include <memory>
 
+using namespace llvm;
+
 namespace pllvm {
 
 struct ParsedFile;
@@ -21,12 +23,12 @@ struct MacroInsertion {
   bool FunctionBody = false;
   std::shared_ptr<ParsedFile> Parsed;
   /// Fragment parsed-token index to expanded-token index.
-  llvm::SmallVector<uint32_t, 0> ParsedToFinal;
+  SmallVector<uint32_t, 0> ParsedToFinal;
 };
 
 struct ExpandedTokens {
   TokenizedBuffer Tokens;
-  llvm::SmallVector<MacroInsertion, 0> Insertions;
+  SmallVector<MacroInsertion, 0> Insertions;
   /// True when expansion made no change at all, so the result has the same
   /// token sequence as the input. Callers that already parsed the input can
   /// reuse that parse instead of parsing the result again.
@@ -51,8 +53,8 @@ struct MacroOrigin {
 
 ExpandedTokens expandHygienicMacros(TokenizedBuffer Tokens,
                                     DiagnosticEngine &Diagnostics,
-                                    llvm::ArrayRef<MacroOrigin> Origins = {},
-                                    llvm::StringRef DataLayout = {});
+                                    ArrayRef<MacroOrigin> Origins = {},
+                                    StringRef DataLayout = {});
 
 /// Number of JIT-compiled macro functions invoked during expansion.
 uint64_t macroJITCallCount();

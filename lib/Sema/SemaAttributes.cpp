@@ -2,6 +2,8 @@
 
 #include "SemaInternal.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 bool Sema::Impl::evaluateAttributeRange(TokenIndex Begin,
@@ -37,7 +39,7 @@ bool Sema::Impl::evaluateAttributeRange(TokenIndex Begin,
   return true;
 }
 
-bool Sema::Impl::hasAttribute(NodeId Item, llvm::StringRef Name) const {
+bool Sema::Impl::hasAttribute(NodeId Item, StringRef Name) const {
   uint32_t Position = this->syntax().Tree.getTokenIndex(Item).getRawEncoding();
   while (Position >= 2) {
     uint32_t Close = Position - 1;
@@ -83,7 +85,7 @@ void Sema::Impl::applyLLVMTargetAttributes(semir::Function &Function) {
     const semir::Attribute &Attribute = Module.Attributes.get(Id);
     if (Attribute.Kind != semir::AttributeKind::String)
       continue;
-    llvm::StringRef Text = Module.Names.get(Attribute.Name);
+    StringRef Text = Module.Names.get(Attribute.Name);
     auto [Key, Value] = Text.split('=');
     if (Value.empty())
       continue;
@@ -176,19 +178,19 @@ void Sema::Impl::parseTargetAttribute(NodeId Item, semir::Function &Function) {
 }
 
 void Sema::Impl::validateTargetAttributeTargets(
-    llvm::ArrayRef<semir::AttributeId> Attributes, TokenIndex Location) {
+    ArrayRef<semir::AttributeId> Attributes, TokenIndex Location) {
   llvm::Triple Triple(getEffectiveTriple());
   for (semir::AttributeId Id : Attributes) {
     const semir::Attribute &Attribute = Module.Attributes.get(Id);
     if (Attribute.Kind != semir::AttributeKind::String &&
         Attribute.Kind != semir::AttributeKind::Enum)
       continue;
-    llvm::StringRef Name = Module.Names.get(Attribute.Name);
+    StringRef Name = Module.Names.get(Attribute.Name);
     size_t Dash = Name.find('-');
-    if (Dash == llvm::StringRef::npos)
+    if (Dash == StringRef::npos)
       continue;
-    llvm::StringRef Prefix = Name.take_front(Dash);
-    llvm::StringRef Arch;
+    StringRef Prefix = Name.take_front(Dash);
+    StringRef Arch;
     if (Prefix == "x86")
       Arch = "x86";
     else if (Prefix == "aarch64")
@@ -231,15 +233,15 @@ void Sema::Impl::validateTargetSettings(NodeId Item,
   if (!Function.TargetCpu.isValid() && !Function.TargetFeatures.isValid() &&
       !Function.TuneCpu.isValid())
     return;
-  llvm::InitializeAllTargetInfos();
-  llvm::InitializeAllTargetMCs();
+  InitializeAllTargetInfos();
+  InitializeAllTargetMCs();
   std::string Triple = Options.TargetTriple;
   if (Triple.empty())
-    Triple = llvm::sys::getDefaultTargetTriple();
+    Triple = sys::getDefaultTargetTriple();
   std::string LookupError;
   llvm::Triple TripleValue(Triple);
   const llvm::Target *Target =
-      llvm::TargetRegistry::lookupTarget(TripleValue, LookupError);
+      TargetRegistry::lookupTarget(TripleValue, LookupError);
   if (!Target) {
     error(DiagnosticID::err_target_attribute, Item,
           {"unknown target '" + Triple + "'"});
@@ -254,7 +256,7 @@ void Sema::Impl::validateTargetSettings(NodeId Item,
   std::string Tune = Function.TuneCpu.isValid()
                          ? Module.Names.get(Function.TuneCpu).str()
                          : "";
-  std::unique_ptr<llvm::MCSubtargetInfo> Subtarget(
+  std::unique_ptr<MCSubtargetInfo> Subtarget(
       Target->createMCSubtargetInfo(TripleValue, "", ""));
   if (!Subtarget) {
     error(DiagnosticID::err_target_attribute, Item,
@@ -267,19 +269,18 @@ void Sema::Impl::validateTargetSettings(NodeId Item,
   if (!Tune.empty() && !Subtarget->isCPUStringValid(Tune))
     error(DiagnosticID::err_target_attribute, Item,
           {"unknown tune CPU '" + Tune + "'"});
-  llvm::ArrayRef<llvm::SubtargetFeatureKV> Available =
-      Subtarget->getAllProcessorFeatures();
-  llvm::SmallVector<llvm::StringRef, 8> FeatureList;
-  llvm::StringRef(Features).split(FeatureList, ',');
-  for (llvm::StringRef Feature : FeatureList) {
+  ArrayRef<SubtargetFeatureKV> Available = Subtarget->getAllProcessorFeatures();
+  SmallVector<StringRef, 8> FeatureList;
+  StringRef(Features).split(FeatureList, ',');
+  for (StringRef Feature : FeatureList) {
     Feature = Feature.trim();
     if (Feature.empty())
       continue;
     if (Feature[0] == '+' || Feature[0] == '-')
       Feature = Feature.drop_front();
     bool Known = false;
-    for (const llvm::SubtargetFeatureKV &Entry : Available)
-      if (llvm::StringRef(Entry.key()) == Feature) {
+    for (const SubtargetFeatureKV &Entry : Available)
+      if (StringRef(Entry.key()) == Feature) {
         Known = true;
         break;
       }
@@ -291,8 +292,7 @@ void Sema::Impl::validateTargetSettings(NodeId Item,
   }
 }
 
-std::string Sema::Impl::getAttributeString(NodeId Item,
-                                           llvm::StringRef Name) const {
+std::string Sema::Impl::getAttributeString(NodeId Item, StringRef Name) const {
   uint32_t Position = this->syntax().Tree.getTokenIndex(Item).getRawEncoding();
   while (Position >= 2) {
     uint32_t Close = Position - 1;
@@ -338,9 +338,9 @@ std::string Sema::Impl::getAttributeString(NodeId Item,
   return {};
 }
 
-llvm::SmallVector<std::string, 0>
-Sema::Impl::getAttributeStrings(NodeId Item, llvm::StringRef Name) const {
-  llvm::SmallVector<std::string, 0> Values;
+SmallVector<std::string, 0>
+Sema::Impl::getAttributeStrings(NodeId Item, StringRef Name) const {
+  SmallVector<std::string, 0> Values;
   uint32_t Position = this->syntax().Tree.getTokenIndex(Item).getRawEncoding();
   while (Position >= 2) {
     uint32_t Close = Position - 1;
@@ -426,7 +426,7 @@ bool Sema::Impl::isInstructionEnabled(NodeId Item) const {
 
 bool Sema::Impl::isEnabled(NodeId Item) const {
   uint32_t Position = this->syntax().Tree.getTokenIndex(Item).getRawEncoding();
-  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 2> Ranges;
+  SmallVector<std::pair<uint32_t, uint32_t>, 2> Ranges;
   while (Position >= 2) {
     uint32_t Close = Position - 1;
     if (!this->syntax()
@@ -465,16 +465,16 @@ bool Sema::Impl::isEnabled(NodeId Item) const {
 }
 
 bool Sema::Impl::validateAttributePlacement(
-    llvm::ArrayRef<semir::AttributeId> Attributes, AttributePosition Position,
+    ArrayRef<semir::AttributeId> Attributes, AttributePosition Position,
     TokenIndex Location) {
   bool Valid = true;
   for (semir::AttributeId Id : Attributes) {
-    llvm::StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
+    StringRef Name = Module.Names.get(Module.Attributes.get(Id).Name);
     llvm::Attribute::AttrKind Kind = llvm::Attribute::getAttrKindFromName(Name);
     if (Kind == llvm::Attribute::None)
       continue;
     bool Allowed = false;
-    llvm::StringRef PositionName;
+    StringRef PositionName;
     switch (Position) {
     case AttributePosition::Return:
       Allowed = llvm::Attribute::canUseAsRetAttr(Kind);
@@ -500,15 +500,15 @@ bool Sema::Impl::validateAttributePlacement(
 }
 
 void Sema::Impl::validateSourceAttributes() {
-  auto IsSourceAttribute = [](llvm::StringRef Name) {
-    return llvm::StringSwitch<bool>(Name)
+  auto IsSourceAttribute = [](StringRef Name) {
+    return StringSwitch<bool>(Name)
         .Cases({"cfg", "target", "c_header", "c_include", "c_struct", "c_union",
                 "c_enum", "c_typedef", "c_export", "c_global", "test",
                 "ignore"},
                true)
         .Default(false);
   };
-  auto MisplacedPseudoAttribute = [](llvm::StringRef Name) -> const char * {
+  auto MisplacedPseudoAttribute = [](StringRef Name) -> const char * {
     if (Name == "may_unwind")
       return "may_unwind is written after the function signature";
     if (Name == "maybe_undef")
@@ -521,7 +521,7 @@ void Sema::Impl::validateSourceAttributes() {
   };
   const ParseTree &Tree = this->syntax().Tree;
   const TokenizedBuffer &Tokens = this->syntax().Tokens;
-  llvm::DenseSet<uint32_t> Checked;
+  DenseSet<uint32_t> Checked;
   for (uint32_t I = 0; I != Tree.size(); ++I) {
     uint32_t Position = Tree.getTokenIndex(NodeId(I)).getRawEncoding();
     while (Position >= 2) {
@@ -593,7 +593,7 @@ void Sema::Impl::prepareAttributeGroups() {
     if (!Cursor.at(TokenKind::AttrGroup))
       continue;
     unsigned Group = 0;
-    llvm::StringRef Number = Cursor.spelling().drop_front();
+    StringRef Number = Cursor.spelling().drop_front();
     if (Number.getAsInteger(10, Group)) {
       error(DiagnosticID::err_invalid_attribute, Cursor.getIndex(),
             {"malformed attribute group"});
@@ -604,19 +604,19 @@ void Sema::Impl::prepareAttributeGroups() {
     if (!Cursor.at(TokenKind::LBrace))
       continue;
     Cursor.advance();
-    llvm::SmallVector<semir::AttributeId, 0> Attrs;
+    SmallVector<semir::AttributeId, 0> Attrs;
     parseAttributes(Cursor, Attrs, true);
     AttributeGroups[Group] = std::move(Attrs);
   }
 }
 
-bool Sema::Impl::isAttributeKeyword(llvm::StringRef Spelling) const {
+bool Sema::Impl::isAttributeKeyword(StringRef Spelling) const {
   return isKnownAttributeName(Spelling);
 }
 
-void Sema::Impl::parseAttributes(
-    TokenCursor &Cursor, llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
-    bool StopAtBrace) {
+void Sema::Impl::parseAttributes(TokenCursor &Cursor,
+                                 SmallVectorImpl<semir::AttributeId> &Attrs,
+                                 bool StopAtBrace) {
   while (!Cursor.atEnd()) {
     if (StopAtBrace && Cursor.at(TokenKind::LBrace))
       break;
@@ -626,7 +626,7 @@ void Sema::Impl::parseAttributes(
     }
     if (Cursor.at(TokenKind::AttrGroup)) {
       unsigned Group = 0;
-      llvm::StringRef Number = Cursor.spelling().drop_front();
+      StringRef Number = Cursor.spelling().drop_front();
       if (!Number.getAsInteger(10, Group)) {
         auto It = AttributeGroups.find(Group);
         if (It != AttributeGroups.end())
@@ -703,7 +703,7 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
     return Value;
   };
   auto ParseUnsignedList = [&]() {
-    llvm::SmallVector<uint64_t, 0> Values;
+    SmallVector<uint64_t, 0> Values;
     while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
       if (Cursor.at(TokenKind::Integer))
         Values.push_back(ParseUnsigned());
@@ -722,8 +722,8 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
       // inaccessiblemem, errnomem, other, target_mem0, target_mem1.
       constexpr unsigned LocationCount = 6;
       uint32_t Effects = 0;
-      auto ParseModRef = [&](llvm::StringRef Text, uint32_t &Info) -> bool {
-        Info = llvm::StringSwitch<uint32_t>(Text)
+      auto ParseModRef = [&](StringRef Text, uint32_t &Info) -> bool {
+        Info = StringSwitch<uint32_t>(Text)
                    .Case("none", 0)
                    .Case("read", 1)
                    .Case("write", 2)
@@ -735,8 +735,7 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
         Effects &= ~(3u << (Location * 2));
         Effects |= Info << (Location * 2);
       };
-      auto ParseLocation = [&](llvm::StringRef Text,
-                               unsigned &Location) -> bool {
+      auto ParseLocation = [&](StringRef Text, unsigned &Location) -> bool {
         if (Text == "argmem")
           Location = 0;
         else if (Text == "inaccessiblemem")
@@ -807,14 +806,14 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
       Attr.Data0 = (Other << 4) | Ret;
     } else if (Name == "allocsize") {
       Attr.Kind = semir::AttributeKind::AllocSize;
-      llvm::SmallVector<uint64_t, 0> Values = ParseUnsignedList();
+      SmallVector<uint64_t, 0> Values = ParseUnsignedList();
       if (!Values.empty())
         Attr.Value = Values[0];
       if (Values.size() > 1)
         Attr.Values.push_back(Values[1]);
     } else if (Name == "vscale_range") {
       Attr.Kind = semir::AttributeKind::VScaleRange;
-      llvm::SmallVector<uint64_t, 0> Values = ParseUnsignedList();
+      SmallVector<uint64_t, 0> Values = ParseUnsignedList();
       if (!Values.empty())
         Attr.Value = Values[0];
       if (Values.size() > 1)
@@ -861,24 +860,24 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
       Attr.Kind = semir::AttributeKind::NoFPClass;
       uint32_t Mask = 0;
       while (!Cursor.atEnd() && !Cursor.at(TokenKind::RParen)) {
-        llvm::StringRef Component = Cursor.spelling();
-        uint32_t Bits = llvm::StringSwitch<uint32_t>(Component)
-                            .Case("snan", llvm::fcSNan)
-                            .Case("qnan", llvm::fcQNan)
-                            .Case("nan", llvm::fcNan)
-                            .Case("ninf", llvm::fcNegInf)
-                            .Case("nnorm", llvm::fcNegNormal)
-                            .Case("nsub", llvm::fcNegSubnormal)
-                            .Case("nzero", llvm::fcNegZero)
-                            .Case("pzero", llvm::fcPosZero)
-                            .Case("psub", llvm::fcPosSubnormal)
-                            .Case("pnorm", llvm::fcPosNormal)
-                            .Case("pinf", llvm::fcPosInf)
-                            .Case("inf", llvm::fcInf)
-                            .Case("norm", llvm::fcNormal)
-                            .Case("sub", llvm::fcSubnormal)
-                            .Case("zero", llvm::fcZero)
-                            .Case("all", llvm::fcAllFlags)
+        StringRef Component = Cursor.spelling();
+        uint32_t Bits = StringSwitch<uint32_t>(Component)
+                            .Case("snan", fcSNan)
+                            .Case("qnan", fcQNan)
+                            .Case("nan", fcNan)
+                            .Case("ninf", fcNegInf)
+                            .Case("nnorm", fcNegNormal)
+                            .Case("nsub", fcNegSubnormal)
+                            .Case("nzero", fcNegZero)
+                            .Case("pzero", fcPosZero)
+                            .Case("psub", fcPosSubnormal)
+                            .Case("pnorm", fcPosNormal)
+                            .Case("pinf", fcPosInf)
+                            .Case("inf", fcInf)
+                            .Case("norm", fcNormal)
+                            .Case("sub", fcSubnormal)
+                            .Case("zero", fcZero)
+                            .Case("all", fcAllFlags)
                             .Default(0);
         Mask |= Bits;
         Cursor.advance();
@@ -1049,7 +1048,7 @@ semir::AttributeId Sema::Impl::parseSingleAttribute(TokenCursor &Cursor) {
 
 void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
                                         bool CImport) {
-  auto Add = [&](llvm::StringRef Name) {
+  auto Add = [&](StringRef Name) {
     for (semir::AttributeId Id : Function.Attributes)
       if (Module.Names.get(Module.Attributes.get(Id).Name) == Name)
         return;
@@ -1058,14 +1057,13 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
     Attr.Name = Module.Names.add(Name);
     Function.Attributes.push_back(Module.Attributes.add(Attr));
   };
-  auto Find = [&](llvm::StringRef Name) {
+  auto Find = [&](StringRef Name) {
     for (semir::AttributeId Id : Function.Attributes)
       if (Module.Names.get(Module.Attributes.get(Id).Name) == Name)
         return true;
     return false;
   };
-  auto AddTo = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs,
-                   llvm::StringRef Name) {
+  auto AddTo = [&](SmallVectorImpl<semir::AttributeId> &Attrs, StringRef Name) {
     for (semir::AttributeId Id : Attrs)
       if (Module.Names.get(Module.Attributes.get(Id).Name) == Name)
         return;
@@ -1096,8 +1094,8 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
   if (Find("nounwind") && MayUnwind)
     Diagnostics.report(DiagnosticID::err_conflicting_attributes,
                        SourceLocation(), {"nounwind", "may_unwind"});
-  auto HasAttributeName = [&](llvm::ArrayRef<semir::AttributeId> Attrs,
-                              llvm::StringRef Name) {
+  auto HasAttributeName = [&](ArrayRef<semir::AttributeId> Attrs,
+                              StringRef Name) {
     for (semir::AttributeId Id : Attrs)
       if (Module.Names.get(Module.Attributes.get(Id).Name) == Name)
         return true;
@@ -1107,7 +1105,7 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
       HasAttributeName(Function.ReturnAttributes, "maybe_undef"))
     Diagnostics.report(DiagnosticID::err_conflicting_attributes,
                        SourceLocation(), {"noundef", "maybe_undef"});
-  for (llvm::ArrayRef<semir::AttributeId> Attrs : Function.ParamAttributes)
+  for (ArrayRef<semir::AttributeId> Attrs : Function.ParamAttributes)
     if (HasAttributeName(Attrs, "noundef") &&
         HasAttributeName(Attrs, "maybe_undef"))
       Diagnostics.report(DiagnosticID::err_conflicting_attributes,
@@ -1139,10 +1137,9 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
         AddTo(Function.ParamAttributes[I], "noundef");
     }
   }
-  auto RemovePseudo = [&](llvm::SmallVectorImpl<semir::AttributeId> &Attrs) {
+  auto RemovePseudo = [&](SmallVectorImpl<semir::AttributeId> &Attrs) {
     for (size_t I = 0; I != Attrs.size();) {
-      llvm::StringRef Name =
-          Module.Names.get(Module.Attributes.get(Attrs[I]).Name);
+      StringRef Name = Module.Names.get(Module.Attributes.get(Attrs[I]).Name);
       if (Name == "may_unwind" || Name == "maybe_undef" ||
           Name == "no_default_attributes")
         Attrs.erase(Attrs.begin() + I);

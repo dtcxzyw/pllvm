@@ -14,6 +14,8 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 struct ParsedFile;
@@ -51,30 +53,30 @@ struct QuoteTemplate {
   uint64_t Id = 0;
   uint32_t Open = 0;
   uint32_t Close = 0;
-  llvm::SmallVector<Slot, 0> ModuleSlots;
-  llvm::SmallVector<Slot, 0> BodySlots;
-  llvm::SmallVector<uint32_t, 0> ModuleTokenSlot;
-  llvm::SmallVector<uint32_t, 0> BodyTokenSlot;
+  SmallVector<Slot, 0> ModuleSlots;
+  SmallVector<Slot, 0> BodySlots;
+  SmallVector<uint32_t, 0> ModuleTokenSlot;
+  SmallVector<uint32_t, 0> BodyTokenSlot;
   std::shared_ptr<ParsedFile> Module;
   std::shared_ptr<ParsedFile> Body;
-  llvm::SmallVector<uint32_t, 0> ModuleToTemplate;
-  llvm::SmallVector<uint32_t, 0> BodyToTemplate;
+  SmallVector<uint32_t, 0> ModuleToTemplate;
+  SmallVector<uint32_t, 0> BodyToTemplate;
   bool ModuleValid = false;
   bool BodyValid = false;
 };
 
 /// A mutable token-level code fragment used by quote and hygienic macros.
 struct SyntaxFragment {
-  llvm::SmallVector<Token, 0> Tokens;
-  llvm::SmallVector<std::string, 0> Spellings;
-  llvm::DenseMap<uint32_t, uint32_t> Lines;
+  SmallVector<Token, 0> Tokens;
+  SmallVector<std::string, 0> Spellings;
+  DenseMap<uint32_t, uint32_t> Lines;
   /// Parsed tree for this fragment when it has been validated in a module or
   /// function context.
   std::shared_ptr<ParsedFile> Parsed;
   bool ParsedAsFunctionBody = false;
   /// Maps a token index in `Parsed` to the corresponding token in `Tokens`.
   /// Context wrappers use `TokenIndex::InvalidIndex`.
-  llvm::SmallVector<uint32_t, 0> ParsedToRaw;
+  SmallVector<uint32_t, 0> ParsedToRaw;
 };
 
 /// Builds syntax fragments and their ParseTree-backed representations. The
@@ -99,7 +101,7 @@ public:
   /// (or parsed from a non-template source fragment).
   struct ParsedCodeArgument {
     std::shared_ptr<ParsedFile> Parsed;
-    llvm::SmallVector<uint32_t, 0> ParsedToRaw;
+    SmallVector<uint32_t, 0> ParsedToRaw;
   };
 
   /// Collects a token range into a fragment, preserving synthetic spellings
@@ -108,13 +110,13 @@ public:
                                 TokenIndex End);
 
   /// Appends one token with optional synthetic spelling and an explicit line.
-  void append(SyntaxFragment &Fragment, Token Token, llvm::StringRef Spelling,
+  void append(SyntaxFragment &Fragment, Token Token, StringRef Spelling,
               uint32_t Line);
 
   /// Appends a fragment into another fragment. The splice prefix is used to
   /// keep local names distinct across repeated evaluations.
   void splice(SyntaxFragment &Destination, const SyntaxFragment &Source,
-              llvm::StringRef Prefix);
+              StringRef Prefix);
 
   /// Materializes a fragment into a token buffer. `eofOffset` supplies the
   /// source offset for the synthetic EOF token.
@@ -134,25 +136,22 @@ public:
   /// module template with body splices are instantiated as function-body
   /// fragments. The final materialized quote tokens are never reparsed as a
   /// whole.
-  bool
-  buildTemplateFragment(SyntaxFragment &Fragment,
-                        const QuoteTemplate &QuoteTemplate,
-                        llvm::ArrayRef<TemplateSlot> TemplateSlots,
-                        llvm::ArrayRef<ParsedCodeArgument> CodeArguments,
-                        llvm::ArrayRef<Token> FinalTokens,
-                        const llvm::DenseMap<uint32_t, std::string> &Synthetics,
-                        const llvm::DenseMap<uint32_t, uint32_t> &Lines,
-                        SourceManager &SourceManager, FileID File,
-                        DiagnosticEngine &Diagnostics, FragmentContext Context);
+  bool buildTemplateFragment(
+      SyntaxFragment &Fragment, const QuoteTemplate &QuoteTemplate,
+      ArrayRef<TemplateSlot> TemplateSlots,
+      ArrayRef<ParsedCodeArgument> CodeArguments, ArrayRef<Token> FinalTokens,
+      const DenseMap<uint32_t, std::string> &Synthetics,
+      const DenseMap<uint32_t, uint32_t> &Lines, SourceManager &SourceManager,
+      FileID File, DiagnosticEngine &Diagnostics, FragmentContext Context);
 
   /// Concatenates independently instantiated template sections into one parsed
   /// fragment. `ParsedToRaw` values in the sections are absolute argument token
   /// indices.
   static bool
-  concatenateParsedFragments(llvm::ArrayRef<SyntaxFragment> Sections,
+  concatenateParsedFragments(ArrayRef<SyntaxFragment> Sections,
                              bool FunctionBody, SourceManager &SourceManager,
                              FileID File, std::shared_ptr<ParsedFile> &Parsed,
-                             llvm::SmallVectorImpl<uint32_t> &ParsedToRaw);
+                             SmallVectorImpl<uint32_t> &ParsedToRaw);
 };
 
 } // namespace pllvm

@@ -6,6 +6,8 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 /// Resolves token line numbers for one token buffer.
@@ -46,7 +48,7 @@ public:
       while (Token.Offset >= NextLineStart) {
         NewLine = true;
         size_t Newline = Source.find('\n', NextLineStart);
-        NextLineStart = Newline == llvm::StringRef::npos
+        NextLineStart = Newline == StringRef::npos
                             ? static_cast<uint32_t>(Source.size() + 1)
                             : static_cast<uint32_t>(Newline + 1);
       }
@@ -60,8 +62,8 @@ public:
 
 private:
   const TokenizedBuffer *Tokens;
-  llvm::SmallVector<uint32_t, 0> Lines;
-  llvm::StringRef Source;
+  SmallVector<uint32_t, 0> Lines;
+  StringRef Source;
   uint32_t NextLineStart = 0;
   uint32_t NextFill = 0;
   bool Cached = false;

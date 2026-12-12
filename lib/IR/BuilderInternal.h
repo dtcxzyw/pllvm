@@ -13,15 +13,17 @@
 
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm::builder {
 
 struct Builder::Impl {
   ObjectStore Store;
   llvm::Instruction *LastInstruction = nullptr;
   std::string Error;
-  llvm::DenseMap<const llvm::Function *, unsigned> ParameterCounts;
+  DenseMap<const llvm::Function *, unsigned> ParameterCounts;
 
-  void setError(llvm::StringRef Message) { Error = Message.str(); }
+  void setError(StringRef Message) { Error = Message.str(); }
 };
 
 } // namespace pllvm::builder

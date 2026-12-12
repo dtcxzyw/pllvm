@@ -22,6 +22,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace llvm {
 class BasicBlock;
 class Constant;
@@ -50,7 +52,7 @@ struct fltSemantics;
 namespace pllvm::lowering {
 
 llvm::GlobalValue::LinkageTypes toLLVMLinkage(semir::Linkage Linkage);
-const llvm::fltSemantics &getFloatSemantics(semir::FloatKind Kind);
+const fltSemantics &getFloatSemantics(semir::FloatKind Kind);
 llvm::GlobalValue::ThreadLocalMode toLLVMTLSModel(semir::TLSModel Model);
 llvm::GlobalValue::VisibilityTypes
 toLLVMVisibility(semir::Visibility Visibility);
@@ -68,36 +70,35 @@ public:
 
   /// Returns the LLVMContext kind id for a SemIR metadata kind name, computing
   /// and caching it on first use.
-  unsigned getKindID(llvm::LLVMContext &Context, uint32_t Index,
-                     llvm::StringRef Name);
+  unsigned getKindID(LLVMContext &Context, uint32_t Index, StringRef Name);
 
   bool isInProgress(uint32_t Index) const { return InProgress.contains(Index); }
-  llvm::MDNode *lookupTemporary(uint32_t Index) const;
+  MDNode *lookupTemporary(uint32_t Index) const;
   /// Seeds the placeholder that cyclic references return while \p Index is
   /// being lowered.
-  llvm::MDNode *createTemporary(llvm::LLVMContext &Context, uint32_t Index,
-                                unsigned OperandCount);
+  MDNode *createTemporary(LLVMContext &Context, uint32_t Index,
+                          unsigned OperandCount);
   void begin(uint32_t Index) { InProgress.insert(Index); }
   /// Commits a finished record, patches its placeholder, and resolves pending
   /// cycles once the outermost lookup returns.
   void finish(uint32_t Index, llvm::Metadata *Node);
 
 private:
-  llvm::DenseMap<uint32_t, llvm::Metadata *> Nodes;
-  llvm::DenseMap<uint32_t, unsigned> KindIDs;
-  llvm::DenseMap<uint32_t, llvm::MDNode *> Temporaries;
-  llvm::DenseSet<uint32_t> InProgress;
-  llvm::SmallVector<llvm::MDNode *, 4> Unresolved;
+  DenseMap<uint32_t, llvm::Metadata *> Nodes;
+  DenseMap<uint32_t, unsigned> KindIDs;
+  DenseMap<uint32_t, MDNode *> Temporaries;
+  DenseSet<uint32_t> InProgress;
+  SmallVector<MDNode *, 4> Unresolved;
 };
 
 class Lowering {
 public:
-  Lowering(semir::Module &Module, llvm::LLVMContext &Context,
+  Lowering(semir::Module &Module, LLVMContext &Context,
            const LoweringOptions &Options,
            std::unique_ptr<llvm::Module> Output);
   ~Lowering();
 
-  llvm::Expected<std::unique_ptr<llvm::Module>> run();
+  Expected<std::unique_ptr<llvm::Module>> run();
 
 private:
   llvm::Type *getType(semir::TypeId Id);
@@ -110,11 +111,11 @@ private:
     return getType(Id);
   }
   llvm::Constant *getConstant(semir::ConstantId Id);
-  llvm::InlineAsm *getInlineAsm(semir::ConstantId Id);
+  InlineAsm *getInlineAsm(semir::ConstantId Id);
   llvm::Value *getValue(semir::ValueId Id);
   llvm::Function *getFunction(semir::FunctionId Id);
-  llvm::GlobalVariable *getGlobal(semir::GlobalId Id);
-  llvm::BasicBlock *getBlock(semir::BlockId Id);
+  GlobalVariable *getGlobal(semir::GlobalId Id);
+  BasicBlock *getBlock(semir::BlockId Id);
   /// Lazily computed facts about a SemIR attribute: the `llvm::Attribute`
   /// handle and the pseudo-attribute classification that call lowering
   /// consults at every use site.
@@ -130,10 +131,9 @@ private:
   AttributeInfo &getAttributeInfo(semir::AttributeId Id) {
     uint32_t Index = Id.getRawEncoding();
     if (Index >= Sem.Attributes.size()) {
-      setPendingError(
-          llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                  "attribute id " + llvm::Twine(Index) +
-                                      " is outside the attribute table"));
+      setPendingError(createStringError(inconvertibleErrorCode(),
+                                        "attribute id " + Twine(Index) +
+                                            " is outside the attribute table"));
       return InvalidAttribute;
     }
     if (Index < AttributeCache.size() &&
@@ -151,11 +151,11 @@ private:
   void setPendingError(llvm::Error Error);
   /// Returns a validated slice of the type store. A malformed type record that
   /// points outside the store records an error and yields an empty list.
-  llvm::ArrayRef<semir::TypeId> getTypeList(uint32_t Start, uint32_t Count,
-                                            llvm::StringRef What);
+  ArrayRef<semir::TypeId> getTypeList(uint32_t Start, uint32_t Count,
+                                      StringRef What);
   semir::TypeKind getTypeKind(semir::TypeId Id);
-  llvm::AttributeSet getAttributeSet(llvm::ArrayRef<semir::AttributeId>);
-  llvm::AttributeList getAttributeList(const semir::Function &Function);
+  AttributeSet getAttributeSet(ArrayRef<semir::AttributeId>);
+  AttributeList getAttributeList(const semir::Function &Function);
   void applyAttributes(const semir::Function &Function, llvm::Function *LlvmFn);
   void lowerFunction(semir::FunctionId Id);
   /// Verifies one lowered function. Reports a source-located diagnostic for
@@ -165,120 +165,116 @@ private:
   /// Writes the current module to Options.EmitIROnError when set.
   void emitIROnError();
   void orderBlocks(semir::Function &Function,
-                   llvm::SmallVectorImpl<semir::BlockId> &Order,
-                   llvm::DenseSet<uint32_t> &Unreachable);
+                   SmallVectorImpl<semir::BlockId> &Order,
+                   DenseSet<uint32_t> &Unreachable);
   void lowerBlock(semir::Function &Function, semir::BlockId Block,
                   llvm::Function *LlvmFn, bool Reachable);
   template <typename BuilderT>
   llvm::Value *lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
                                     semir::Function &Function, bool Reachable);
-  llvm::Value *lowerInstruction(semir::InstId InstId,
-                                llvm::IRBuilder<> &Builder,
+  llvm::Value *lowerInstruction(semir::InstId InstId, IRBuilder<> &Builder,
                                 semir::Function &Function, bool Reachable);
-  llvm::StringRef getInstName(semir::InstId Id);
+  StringRef getInstName(semir::InstId Id);
   /// Returns the debug type describing \p Ty, or null for void. Types that
   /// LLVM IR cannot describe are emitted as DW_TAG_unspecified_type so that a
   /// subroutine type never uses null to mean anything but void or varargs.
-  llvm::DIType *getDebugTypeFor(llvm::Type *Ty);
+  DIType *getDebugTypeFor(llvm::Type *Ty);
   /// Returns a subroutine type with the return type, parameter types, and a
   /// trailing null for a variadic signature.
-  llvm::DISubroutineType *
-  getDebugSubroutineType(llvm::FunctionType *FunctionType);
-  void emitValueDebugInfo(llvm::StringRef Name, llvm::Instruction *Lowered,
-                          llvm::Value *Value, llvm::DISubprogram *Subprogram,
+  DISubroutineType *getDebugSubroutineType(llvm::FunctionType *FunctionType);
+  void emitValueDebugInfo(StringRef Name, llvm::Instruction *Lowered,
+                          llvm::Value *Value, DISubprogram *Subprogram,
                           unsigned Line, unsigned Column);
-  void insertDbgValue(llvm::Value *Value, llvm::DILocalVariable *Variable,
-                      llvm::DIExpression *Expression,
-                      const llvm::DILocation *Location,
-                      llvm::InsertPosition Position);
+  void insertDbgValue(llvm::Value *Value, DILocalVariable *Variable,
+                      DIExpression *Expression, const DILocation *Location,
+                      InsertPosition Position);
   void emitParameterDebugInfo(semir::Function &Function, llvm::Function *LlvmFn,
-                              llvm::DISubprogram *Subprogram);
+                              DISubprogram *Subprogram);
   /// Repeats a #dbg_value for every tracked value used by an instruction so a
   /// debugger can find named SSA values and parameters at their uses.
-  void emitUseDebugInfo(llvm::Function *LlvmFn, llvm::DISubprogram *Subprogram);
+  void emitUseDebugInfo(llvm::Function *LlvmFn, DISubprogram *Subprogram);
   /// Adds a DIGlobalVariableExpression to a named global definition.
   void emitGlobalDebugInfo(const semir::Global &Global,
-                           llvm::GlobalVariable *Variable);
-  void flushPendingDebugValues(llvm::BasicBlock *Block);
+                           GlobalVariable *Variable);
+  void flushPendingDebugValues(BasicBlock *Block);
   unsigned getPredicate(semir::Opcode Opcode, unsigned Predicate) const;
-  llvm::FastMathFlags getFastMath(semir::InstId Id,
-                                  const semir::Function &Function,
-                                  bool AllowDefaults) const;
-  llvm::AtomicOrdering getAtomicOrdering(uint16_t Encoded) const;
-  llvm::SyncScope::ID getSyncScope(uint32_t Encoded) const;
+  FastMathFlags getFastMath(semir::InstId Id, const semir::Function &Function,
+                            bool AllowDefaults) const;
+  AtomicOrdering getAtomicOrdering(uint16_t Encoded) const;
+  SyncScope::ID getSyncScope(uint32_t Encoded) const;
   llvm::Metadata *getMetadata(semir::MetadataId Id);
   /// Returns the LLVMContext kind id of a SemIR metadata kind name. The
   /// context lookup takes a lock and hashes the name, and metadata is attached
   /// to a large fraction of the instructions.
   unsigned getMetadataKindID(semir::NameId Kind);
   llvm::Metadata *getDebugNode(semir::DebugMetadataId Id);
-  llvm::DIType *getDebugType(semir::DebugMetadataId Id);
-  llvm::DIScope *getDebugScope(semir::DebugMetadataId Id);
-  llvm::DIFile *getDebugFile(semir::DebugMetadataId Id);
+  DIType *getDebugType(semir::DebugMetadataId Id);
+  DIScope *getDebugScope(semir::DebugMetadataId Id);
+  DIFile *getDebugFile(semir::DebugMetadataId Id);
 
   semir::Module &Sem;
-  llvm::LLVMContext &Context;
+  LLVMContext &Context;
   const LoweringOptions &Options;
   std::unique_ptr<llvm::Module> Out;
-  llvm::SmallVector<llvm::Type *, 0> Types;
-  llvm::SmallVector<llvm::Constant *, 0> Constants;
-  llvm::SmallVector<llvm::Value *, 0> Values;
-  llvm::SmallVector<llvm::Function *, 0> Functions;
-  llvm::SmallVector<llvm::GlobalVariable *, 0> Globals;
-  llvm::SmallVector<llvm::GlobalValue *, 0> Aliases;
-  llvm::SmallVector<llvm::BasicBlock *, 0> Blocks;
-  llvm::StringMap<llvm::Comdat *> Comdats;
+  SmallVector<llvm::Type *, 0> Types;
+  SmallVector<llvm::Constant *, 0> Constants;
+  SmallVector<llvm::Value *, 0> Values;
+  SmallVector<llvm::Function *, 0> Functions;
+  SmallVector<GlobalVariable *, 0> Globals;
+  SmallVector<llvm::GlobalValue *, 0> Aliases;
+  SmallVector<BasicBlock *, 0> Blocks;
+  StringMap<llvm::Comdat *> Comdats;
   /// Lazily computed `llvm::Attribute` handles, indexed by SemIR attribute.
   /// Call lowering consults the same handle at several points of one use site,
   /// and rebuilding a handle can parse an attribute payload.
-  llvm::SmallVector<AttributeInfo, 0> AttributeCache;
+  SmallVector<AttributeInfo, 0> AttributeCache;
   /// Returned for an attribute id outside the attribute table.
   AttributeInfo InvalidAttribute;
   llvm::Error PendingError = llvm::Error::success();
-  std::unique_ptr<llvm::DIBuilder> DebugBuilder;
-  llvm::DICompileUnit *CompileUnit = nullptr;
-  llvm::DIFile *DebugFile = nullptr;
-  llvm::DenseMap<const llvm::Function *, llvm::DISubprogram *> Subprograms;
-  llvm::DenseMap<llvm::Type *, llvm::DIType *> DebugTypes;
+  std::unique_ptr<DIBuilder> DebugBuilder;
+  DICompileUnit *CompileUnit = nullptr;
+  DIFile *DebugFile = nullptr;
+  DenseMap<const llvm::Function *, DISubprogram *> Subprograms;
+  DenseMap<llvm::Type *, DIType *> DebugTypes;
   /// Named SSA values and parameters that have a #dbg_value, so their location
   /// can be repeated before instructions that use them.
-  llvm::DenseMap<const llvm::Value *, llvm::DILocalVariable *> DebugValues;
+  DenseMap<const llvm::Value *, DILocalVariable *> DebugValues;
   bool SuppressAutoDebugInfo = false;
   struct PendingDebugValue {
     llvm::Value *Value;
-    llvm::DISubprogram *Subprogram;
+    DISubprogram *Subprogram;
     std::string Name;
     unsigned Line;
     unsigned Column;
   };
-  llvm::SmallVector<PendingDebugValue, 4> PendingDebugValues;
+  SmallVector<PendingDebugValue, 4> PendingDebugValues;
   /// A result of an invoke or callbr is defined on some outgoing edges only,
   /// so its debug value is inserted at the start of those destinations after
   /// every block exists.
   struct PendingEdgeDebugValue {
     llvm::Value *Value;
-    llvm::DILocalVariable *Variable;
-    llvm::SmallVector<llvm::BasicBlock *, 2> Blocks;
-    const llvm::DILocation *Location;
+    DILocalVariable *Variable;
+    SmallVector<BasicBlock *, 2> Blocks;
+    const DILocation *Location;
   };
-  llvm::SmallVector<PendingEdgeDebugValue, 2> PendingEdgeDebugValues;
+  SmallVector<PendingEdgeDebugValue, 2> PendingEdgeDebugValues;
   MetadataCache Metadata;
-  llvm::SmallVector<llvm::Metadata *, 0> DebugNodes;
-  llvm::DenseMap<uint32_t, llvm::InlineAsm *> InlineAsms;
+  SmallVector<llvm::Metadata *, 0> DebugNodes;
+  DenseMap<uint32_t, InlineAsm *> InlineAsms;
   /// Maps a lowered instruction back to its SemIR instruction, so verifier
   /// messages can be attributed to the source line that produced it.
-  llvm::DenseMap<const llvm::Instruction *, semir::InstId> LoweredInsts;
+  DenseMap<const llvm::Instruction *, semir::InstId> LoweredInsts;
   /// SemIR normally has one value per instruction, so the result of an
   /// instruction is found through a direct index. Values that alias the same
   /// instruction (forward references) are chained through `NextResultValue`.
-  llvm::SmallVector<uint32_t, 0> FirstResultValue;
-  llvm::SmallVector<uint32_t, 0> NextResultValue;
+  SmallVector<uint32_t, 0> FirstResultValue;
+  SmallVector<uint32_t, 0> NextResultValue;
   struct PendingPhiValue {
-    llvm::PHINode *Phi;
+    PHINode *Phi;
     unsigned Index;
     semir::ValueId Value;
   };
-  llvm::SmallVector<PendingPhiValue, 0> PendingPhiValues;
+  SmallVector<PendingPhiValue, 0> PendingPhiValues;
 };
 
 } // namespace pllvm::lowering

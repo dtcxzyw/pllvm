@@ -14,6 +14,8 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 namespace pllvm {
 
 struct ImportedModule {
@@ -23,9 +25,9 @@ struct ImportedModule {
   SourceRange Range;
   std::string Path;
   std::string Alias;
-  llvm::SmallVector<std::pair<std::string, std::string>, 0> Selected;
-  llvm::SmallVector<SourceRange, 0> SelectedRanges;
-  llvm::SmallVector<std::string, 0> ExposedNames;
+  SmallVector<std::pair<std::string, std::string>, 0> Selected;
+  SmallVector<SourceRange, 0> SelectedRanges;
+  SmallVector<std::string, 0> ExposedNames;
   bool Glob = false;
   /// The module came from a prebuilt interface, whose declarations are
   /// already filtered to the exported set.
@@ -42,14 +44,14 @@ struct SemaOptions {
   std::string ModulePath;
   std::string SourceDirectory;
   std::string SourceFilename;
-  llvm::SmallVector<std::string, 0> CIncludePaths;
-  llvm::SmallVector<std::string, 0> CSystemIncludePaths;
-  llvm::SmallVector<std::string, 0> CDefines;
+  SmallVector<std::string, 0> CIncludePaths;
+  SmallVector<std::string, 0> CSystemIncludePaths;
+  SmallVector<std::string, 0> CDefines;
   std::string CStandard;
   std::string CCacheDir;
   bool Verbose = false;
-  llvm::SmallVector<ImportedModule, 0> ImportedModules;
-  llvm::SmallVector<std::string, 0> Config;
+  SmallVector<ImportedModule, 0> ImportedModules;
+  SmallVector<std::string, 0> Config;
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
   unsigned TemplateInstantiationDepth = 256;
@@ -65,7 +67,7 @@ public:
   Sema(const Sema &) = delete;
   Sema &operator=(const Sema &) = delete;
 
-  llvm::Expected<semir::Module> run();
+  Expected<semir::Module> run();
   std::unique_ptr<MetaExports> takeMetaExports();
 
 private:

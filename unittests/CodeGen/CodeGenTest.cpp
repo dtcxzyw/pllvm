@@ -17,6 +17,8 @@
 #include <memory>
 #include <string>
 
+using namespace llvm;
+
 using namespace pllvm;
 
 namespace {
@@ -25,33 +27,31 @@ class CodeGenTest : public ::testing::Test {
 protected:
   void SetUp() override {
     codegen::initializeTargets();
-    llvm::SmallString<128> TempDirectory;
+    SmallString<128> TempDirectory;
     ASSERT_FALSE(
-        llvm::sys::fs::createUniqueDirectory("pllvm-codegen", TempDirectory));
+        sys::fs::createUniqueDirectory("pllvm-codegen", TempDirectory));
     TempDirectory = TempDirectory.str().str();
   }
 
-  void TearDown() override { llvm::sys::fs::remove_directories(TempDirectory); }
+  void TearDown() override { sys::fs::remove_directories(TempDirectory); }
 
-  std::string path(llvm::StringRef Name) const {
-    llvm::SmallString<128> Result(TempDirectory);
-    llvm::sys::path::append(Result, Name);
+  std::string path(StringRef Name) const {
+    SmallString<128> Result(TempDirectory);
+    sys::path::append(Result, Name);
     return Result.str().str();
   }
 
-  static std::unique_ptr<llvm::Module> makeModule(llvm::LLVMContext &Context,
+  static std::unique_ptr<llvm::Module> makeModule(LLVMContext &Context,
                                                   unsigned Functions = 1) {
     auto Module = std::make_unique<llvm::Module>("codegen-test", Context);
     for (unsigned I = 0; I != Functions; ++I) {
       llvm::Function *Function = llvm::Function::Create(
           llvm::FunctionType::get(llvm::Type::getInt32Ty(Context), false),
           llvm::GlobalValue::ExternalLinkage,
-          I == 0 ? "main" : ("part" + llvm::Twine(I)).str(), *Module);
-      llvm::BasicBlock *Block =
-          llvm::BasicBlock::Create(Context, "entry", Function);
-      llvm::IRBuilder<> Builder(Block);
-      Builder.CreateRet(
-          llvm::ConstantInt::get(llvm::Type::getInt32Ty(Context), I));
+          I == 0 ? "main" : ("part" + Twine(I)).str(), *Module);
+      BasicBlock *Block = BasicBlock::Create(Context, "entry", Function);
+      IRBuilder<> Builder(Block);
+      Builder.CreateRet(ConstantInt::get(llvm::Type::getInt32Ty(Context), I));
     }
     return Module;
   }
@@ -71,57 +71,53 @@ TEST_F(CodeGenTest, CanonicalizesDarwinTriples) {
 }
 
 TEST_F(CodeGenTest, MapsOptimizationLevels) {
-  EXPECT_EQ(codegen::parseOptimizationLevel(""), llvm::CodeGenOptLevel::None);
-  EXPECT_EQ(codegen::parseOptimizationLevel("0"), llvm::CodeGenOptLevel::None);
-  EXPECT_EQ(codegen::parseOptimizationLevel("1"), llvm::CodeGenOptLevel::Less);
-  EXPECT_EQ(codegen::parseOptimizationLevel("2"),
-            llvm::CodeGenOptLevel::Default);
-  EXPECT_EQ(codegen::parseOptimizationLevel("3"),
-            llvm::CodeGenOptLevel::Aggressive);
-  EXPECT_EQ(codegen::parseOptimizationLevel("s"),
-            llvm::CodeGenOptLevel::Aggressive);
+  EXPECT_EQ(codegen::parseOptimizationLevel(""), CodeGenOptLevel::None);
+  EXPECT_EQ(codegen::parseOptimizationLevel("0"), CodeGenOptLevel::None);
+  EXPECT_EQ(codegen::parseOptimizationLevel("1"), CodeGenOptLevel::Less);
+  EXPECT_EQ(codegen::parseOptimizationLevel("2"), CodeGenOptLevel::Default);
+  EXPECT_EQ(codegen::parseOptimizationLevel("3"), CodeGenOptLevel::Aggressive);
+  EXPECT_EQ(codegen::parseOptimizationLevel("s"), CodeGenOptLevel::Aggressive);
   EXPECT_EQ(codegen::parseOptimizationLevel("unknown"),
-            llvm::CodeGenOptLevel::Default);
+            CodeGenOptLevel::Default);
 }
 
 TEST_F(CodeGenTest, CreatesHostAndCrossTargetMachines) {
   codegen::TargetSettings Host;
   auto HostMachine =
-      codegen::createTargetMachine(Host, llvm::CodeGenOptLevel::Default);
+      codegen::createTargetMachine(Host, CodeGenOptLevel::Default);
   ASSERT_TRUE(static_cast<bool>(HostMachine))
-      << llvm::toString(HostMachine.takeError());
+      << toString(HostMachine.takeError());
   EXPECT_FALSE(
       (*HostMachine)->createDataLayout().getStringRepresentation().empty());
 
   codegen::TargetSettings Cross;
   Cross.Triple = "aarch64-unknown-linux-gnu";
   auto CrossMachine =
-      codegen::createTargetMachine(Cross, llvm::CodeGenOptLevel::None);
+      codegen::createTargetMachine(Cross, CodeGenOptLevel::None);
   ASSERT_TRUE(static_cast<bool>(CrossMachine))
-      << llvm::toString(CrossMachine.takeError());
-  EXPECT_TRUE(llvm::StringRef(
-                  (*CrossMachine)->createDataLayout().getStringRepresentation())
-                  .contains("e-m:e"));
+      << toString(CrossMachine.takeError());
+  EXPECT_TRUE(
+      StringRef((*CrossMachine)->createDataLayout().getStringRepresentation())
+          .contains("e-m:e"));
 }
 
 TEST_F(CodeGenTest, RejectsUnknownTargetsAndCompression) {
   codegen::TargetSettings Unknown;
   Unknown.Triple = "not-a-real-arch-unknown-unknown";
-  auto Machine =
-      codegen::createTargetMachine(Unknown, llvm::CodeGenOptLevel::None);
+  auto Machine = codegen::createTargetMachine(Unknown, CodeGenOptLevel::None);
   EXPECT_FALSE(static_cast<bool>(Machine));
-  llvm::consumeError(Machine.takeError());
+  consumeError(Machine.takeError());
 
   codegen::TargetSettings Compression;
   Compression.DebugCompression = "brotli";
   auto CompressionMachine =
-      codegen::createTargetMachine(Compression, llvm::CodeGenOptLevel::None);
+      codegen::createTargetMachine(Compression, CodeGenOptLevel::None);
   EXPECT_FALSE(static_cast<bool>(CompressionMachine));
-  llvm::consumeError(CompressionMachine.takeError());
+  consumeError(CompressionMachine.takeError());
 }
 
 TEST_F(CodeGenTest, VerifiesValidAndInvalidModules) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   auto Valid = makeModule(Context);
   EXPECT_FALSE(static_cast<bool>(codegen::verifyModule(*Valid)));
 
@@ -130,16 +126,15 @@ TEST_F(CodeGenTest, VerifiesValidAndInvalidModules) {
   Function->begin()->getTerminator()->eraseFromParent();
   auto Error = codegen::verifyModule(*Invalid);
   ASSERT_TRUE(static_cast<bool>(Error));
-  EXPECT_TRUE(
-      llvm::StringRef(llvm::toString(std::move(Error))).contains("terminator"));
+  EXPECT_TRUE(StringRef(toString(std::move(Error))).contains("terminator"));
 }
 
 TEST_F(CodeGenTest, WritesAllOutputFormats) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   auto Module = makeModule(Context);
 
   codegen::EmissionSettings Settings;
-  Settings.OptLevel = llvm::CodeGenOptLevel::None;
+  Settings.OptLevel = CodeGenOptLevel::None;
   for (auto [Kind, Name] :
        {std::pair{codegen::OutputKind::Object, "module.o"},
         std::pair{codegen::OutputKind::Assembly, "module.s"},
@@ -150,36 +145,36 @@ TEST_F(CodeGenTest, WritesAllOutputFormats) {
     EXPECT_FALSE(
         static_cast<bool>(codegen::writeModule(*Module, Output, Settings)))
         << "failed to write " << Output;
-    auto Buffer = llvm::MemoryBuffer::getFile(Output);
+    auto Buffer = MemoryBuffer::getFile(Output);
     ASSERT_TRUE(static_cast<bool>(Buffer)) << Output;
     EXPECT_FALSE((*Buffer)->getBuffer().empty()) << Output;
-    EXPECT_FALSE(static_cast<bool>(llvm::sys::fs::remove(Output)));
+    EXPECT_FALSE(static_cast<bool>(sys::fs::remove(Output)));
   }
 }
 
 TEST_F(CodeGenTest, RejectsInvalidOutputPathAndModule) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   auto Module = makeModule(Context);
   codegen::EmissionSettings Settings;
 
   std::string MissingDirectory = path("missing/output.o");
   auto PathError = codegen::writeModule(*Module, MissingDirectory, Settings);
   ASSERT_TRUE(static_cast<bool>(PathError));
-  EXPECT_TRUE(llvm::StringRef(llvm::toString(std::move(PathError)))
-                  .contains("cannot write"));
+  EXPECT_TRUE(
+      StringRef(toString(std::move(PathError))).contains("cannot write"));
 
   llvm::Function *Function = Module->getFunction("main");
   Function->begin()->getTerminator()->eraseFromParent();
   std::string Output = path("invalid.o");
   auto ModuleError = codegen::writeModule(*Module, Output, Settings);
   ASSERT_TRUE(static_cast<bool>(ModuleError));
-  EXPECT_TRUE(llvm::StringRef(llvm::toString(std::move(ModuleError)))
-                  .contains("invalid module"));
-  EXPECT_FALSE(llvm::sys::fs::exists(Output));
+  EXPECT_TRUE(
+      StringRef(toString(std::move(ModuleError))).contains("invalid module"));
+  EXPECT_FALSE(sys::fs::exists(Output));
 }
 
 TEST_F(CodeGenTest, SplitsCodeGenerationUnits) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   auto Module = makeModule(Context, 5);
   unsigned Partitions = 0;
   auto Error = codegen::emitCodeGenUnits(
@@ -199,13 +194,13 @@ TEST_F(CodeGenTest, ReportsLinkFailures) {
   std::string Output = path("missing-executable");
   auto Error = codegen::linkExecutable({MissingObject}, Output, Settings);
   EXPECT_TRUE(static_cast<bool>(Error));
-  llvm::consumeError(std::move(Error));
+  consumeError(std::move(Error));
 
   Settings.Driver = codegen::LinkDriver::InProcess;
   auto InProcessError =
       codegen::linkExecutable({MissingObject}, Output, Settings);
   EXPECT_TRUE(static_cast<bool>(InProcessError));
-  llvm::consumeError(std::move(InProcessError));
+  consumeError(std::move(InProcessError));
 }
 
 } // namespace

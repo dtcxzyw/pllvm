@@ -5,6 +5,8 @@
 
 #include "llvm/ADT/StringSwitch.h"
 
+using namespace llvm;
+
 namespace pllvm {
 
 namespace {
@@ -22,14 +24,14 @@ public:
       return eofToken();
     return Tokens->getToken(TokenIndex(Index));
   }
-  llvm::StringRef spelling(size_t Offset = 0) const {
+  StringRef spelling(size_t Offset = 0) const {
     uint32_t Index = Current.getRawEncoding() + static_cast<uint32_t>(Offset);
     if (Index > End.getRawEncoding())
       return {};
     return Tokens->getSpelling(TokenIndex(Index));
   }
   bool at(TokenKind Kind) const { return peek().Kind == Kind; }
-  bool atKeyword(llvm::StringRef Text) const {
+  bool atKeyword(StringRef Text) const {
     return peek().Kind == TokenKind::Identifier && spelling() == Text;
   }
   void advance() {
@@ -46,7 +48,7 @@ public:
     advance();
     return true;
   }
-  bool consumeKeyword(llvm::StringRef Text) {
+  bool consumeKeyword(StringRef Text) {
     if (!atKeyword(Text))
       return false;
     advance();
@@ -70,8 +72,8 @@ static bool isTypeStart(const TokenCursor &Cursor) {
   case TokenKind::Less:
     return true;
   case TokenKind::Identifier: {
-    llvm::StringRef Spelling = Cursor.spelling();
-    if (llvm::StringSwitch<bool>(Spelling)
+    StringRef Spelling = Cursor.spelling();
+    if (StringSwitch<bool>(Spelling)
             .Cases({"void", "ptr", "label", "token", "metadata", "str", "list",
                     "target", "x86_amx"},
                    true)
@@ -203,7 +205,7 @@ static NodeId parseAggregate(ParseTree &Tree, TokenCursor &Cursor,
 static NodeId parseExpression(ParseTree &Tree, TokenCursor &Cursor,
                               unsigned Depth) {
   TokenIndex Begin = Cursor.getIndex();
-  llvm::StringRef Opcode = Cursor.spelling();
+  StringRef Opcode = Cursor.spelling();
   Cursor.advance();
   uint32_t FirstChild = static_cast<uint32_t>(Tree.size());
   bool HasRange = false;

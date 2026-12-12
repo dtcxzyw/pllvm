@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 struct EngineCache;
@@ -75,8 +77,8 @@ struct CodeFragment {
 
 struct Value {
   ValueKind Kind = ValueKind::Void;
-  llvm::APInt Integer{1, 0};
-  llvm::APFloat Float{llvm::APFloat::IEEEdouble()};
+  APInt Integer{1, 0};
+  APFloat Float{APFloat::IEEEdouble()};
   std::string Text;
   std::vector<Value> Elements;
   uint64_t Handle = 0;
@@ -84,14 +86,14 @@ struct Value {
   /// Width of an integer value; zero means "unspecified".
   unsigned Bits = 0;
 
-  static Value integer(llvm::APInt Value) {
+  static Value integer(APInt Value) {
     struct Value Result;
     Result.Kind = ValueKind::Integer;
     Result.Bits = Value.getBitWidth();
     Result.Integer = std::move(Value);
     return Result;
   }
-  static Value floating(llvm::APFloat Value) {
+  static Value floating(APFloat Value) {
     struct Value Result;
     Result.Kind = ValueKind::Float;
     Result.Float = std::move(Value);
@@ -179,14 +181,14 @@ struct FunctionDefinition {
   TokenIndex BodyClose;
   /// Optional pre-parsed parameters. When empty the engine parses the
   /// parameter token range itself.
-  llvm::SmallVector<Parameter, 0> Parameters;
+  SmallVector<Parameter, 0> Parameters;
   /// Declared return category. Void means an untyped/implicit return.
   ValueKind ReturnKind = ValueKind::Void;
   unsigned ReturnBits = 0;
   /// When true a bare `quote` statement accumulates the implicit result.
   bool AccumulateQuoteStatements = false;
   /// Quote body token index to pre-parsed template id.
-  llvm::DenseMap<uint32_t, uint64_t> QuoteTemplates;
+  DenseMap<uint32_t, uint64_t> QuoteTemplates;
 };
 
 /// Host services for the engine. The engine owns parsing, control flow, and
@@ -197,34 +199,32 @@ public:
 
   /// The target data layout used for compile-time type queries such as
   /// getelementptr offsets.
-  virtual llvm::StringRef dataLayout() const { return {}; }
+  virtual StringRef dataLayout() const { return {}; }
 
   /// Resolves a `$name` constant that is not a parameter.
-  virtual llvm::Expected<Value> findConstant(llvm::StringRef Name) = 0;
+  virtual Expected<Value> findConstant(StringRef Name) = 0;
 
   /// Resolves a type spelling used as a compile-time value. Macro expansion
   /// returns a textual type; procedural macros return a type handle.
-  virtual llvm::Expected<Value> resolveType(llvm::StringRef Spelling,
-                                            TokenIndex Location) {
+  virtual Expected<Value> resolveType(StringRef Spelling, TokenIndex Location) {
     (void)Spelling;
     (void)Location;
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "type values are not available here");
+    return createStringError(inconvertibleErrorCode(),
+                             "type values are not available here");
   }
 
   /// Calls `@callee`. Builder intrinsics and user meta functions both arrive
   /// here so a single dispatch point implements the documented ABI.
-  virtual llvm::Expected<Value> call(llvm::StringRef Callee,
-                                     llvm::ArrayRef<Value> Arguments,
-                                     TokenIndex Location) = 0;
+  virtual Expected<Value> call(StringRef Callee, ArrayRef<Value> Arguments,
+                               TokenIndex Location) = 0;
 
   /// Evaluates a configuration predicate used as a value. Returns i1.
-  virtual llvm::Expected<Value> evaluatePredicate(llvm::StringRef Expression,
-                                                  TokenIndex Location) {
+  virtual Expected<Value> evaluatePredicate(StringRef Expression,
+                                            TokenIndex Location) {
     (void)Expression;
     (void)Location;
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+    return createStringError(
+        inconvertibleErrorCode(),
         "configuration predicates are not available in this context");
   }
 
@@ -245,8 +245,8 @@ public:
 
   /// Executes a definition with already-evaluated arguments. The number and
   /// kinds of arguments must match the parsed parameters.
-  llvm::Expected<Value> execute(const FunctionDefinition &Definition,
-                                llvm::ArrayRef<Value> Arguments);
+  Expected<Value> execute(const FunctionDefinition &Definition,
+                          ArrayRef<Value> Arguments);
 
 private:
   Runtime &RuntimeRef;
@@ -256,7 +256,7 @@ private:
 
 /// Parses a compile-time parameter list. Exposed so hosts can type-check
 /// invocation arguments before executing a body.
-llvm::Expected<llvm::SmallVector<Parameter, 0>>
+Expected<SmallVector<Parameter, 0>>
 parseParameters(const TokenizedBuffer &Tokens, TokenIndex Begin, TokenIndex End,
                 bool MacroStyle);
 

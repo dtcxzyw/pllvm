@@ -9,10 +9,12 @@
 #include "llvm/IR/LLVMContext.h"
 #include "gtest/gtest.h"
 
+using namespace llvm;
+
 using namespace pllvm::builder;
 
 TEST(Builder, BuildsAndVerifiesAFunction) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "builder-test");
   Handle I64 = Builder.integerType(64);
   ASSERT_NE(I64, InvalidHandle);
@@ -46,7 +48,7 @@ TEST(Builder, BuildsAndVerifiesAFunction) {
 }
 
 TEST(Builder, ConstantIntegerAcceptsUnsignedBitPatterns) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "unsigned-constants");
   Handle I1 = Builder.integerType(1);
   Handle I8 = Builder.integerType(8);
@@ -57,7 +59,7 @@ TEST(Builder, ConstantIntegerAcceptsUnsignedBitPatterns) {
 }
 
 TEST(Builder, ErasedHandlesBecomeInvalid) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "erased-handles");
   Handle I32 = Builder.integerType(32);
   Handle Global = Builder.global(I32, "g", false);
@@ -90,7 +92,7 @@ TEST(Builder, ErasedHandlesBecomeInvalid) {
 }
 
 TEST(Builder, RejectsInvalidOperandTypes) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "operand-validation");
   Handle I32 = Builder.integerType(32);
   Handle I64 = Builder.integerType(64);
@@ -103,27 +105,27 @@ TEST(Builder, RejectsInvalidOperandTypes) {
 
   Handle SixtyFour = Builder.constantInteger(I64, 1);
   EXPECT_EQ(Builder.add(Block, Argument, SixtyFour), InvalidHandle);
-  EXPECT_NE(Builder.lastError().find("same type"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("same type"), StringRef::npos);
 
   EXPECT_EQ(Builder.store(Block, Argument, Argument), InvalidHandle);
-  EXPECT_NE(Builder.lastError().find("pointer"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("pointer"), StringRef::npos);
 
   EXPECT_EQ(Builder.condBr(Block, Argument, Block, Block), InvalidHandle);
-  EXPECT_NE(Builder.lastError().find("i1"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("i1"), StringRef::npos);
 
   EXPECT_EQ(Builder.ret(Block, SixtyFour), InvalidHandle);
-  EXPECT_NE(Builder.lastError().find("return type"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("return type"), StringRef::npos);
 
   EXPECT_EQ(Builder.cast(llvm::Instruction::FPToSI, Block, Argument, I64),
             InvalidHandle);
-  EXPECT_NE(Builder.lastError().find("cast"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("cast"), StringRef::npos);
 
   EXPECT_EQ(Builder.call(Block, Function, {SixtyFour}), InvalidHandle);
-  EXPECT_NE(Builder.lastError().find("argument"), llvm::StringRef::npos);
+  EXPECT_NE(Builder.lastError().find("argument"), StringRef::npos);
 }
 
 TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "constant-expr");
   Handle I64 = Builder.integerType(64);
   Handle FloatType = Builder.floatType(3);
@@ -134,25 +136,25 @@ TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
   ASSERT_NE(Sum, InvalidHandle);
   Handle I1 = Builder.integerType(1);
   Handle Less = Builder.constantExpr(llvm::Instruction::ICmp, I1, {Two, Three},
-                                     llvm::CmpInst::ICMP_SLT);
+                                     CmpInst::ICMP_SLT);
   ASSERT_NE(Less, InvalidHandle);
   Handle Flag = Builder.global(I1, "less", false);
   ASSERT_NE(Flag, InvalidHandle);
   ASSERT_TRUE(Builder.setGlobalInitializer(Flag, Less));
   Handle Greater = Builder.constantExpr(llvm::Instruction::ICmp, I1,
-                                        {Two, Three}, llvm::CmpInst::ICMP_SGT);
+                                        {Two, Three}, CmpInst::ICMP_SGT);
   ASSERT_NE(Greater, InvalidHandle);
   Handle Flag2 = Builder.global(I1, "greater", false);
   ASSERT_NE(Flag2, InvalidHandle);
   ASSERT_TRUE(Builder.setGlobalInitializer(Flag2, Greater));
   Handle Eq = Builder.constantExpr(llvm::Instruction::ICmp, I1, {Two, Three},
-                                   llvm::CmpInst::ICMP_EQ);
+                                   CmpInst::ICMP_EQ);
   ASSERT_NE(Eq, InvalidHandle);
   Handle Flag3 = Builder.global(I1, "equal", false);
   ASSERT_NE(Flag3, InvalidHandle);
   ASSERT_TRUE(Builder.setGlobalInitializer(Flag3, Eq));
-  Handle BadPredicate = Builder.constantExpr(
-      llvm::Instruction::ICmp, I1, {Two, Three}, llvm::CmpInst::FCMP_OEQ);
+  Handle BadPredicate = Builder.constantExpr(llvm::Instruction::ICmp, I1,
+                                             {Two, Three}, CmpInst::FCMP_OEQ);
   EXPECT_EQ(BadPredicate, InvalidHandle);
   Builder.clearError();
   Handle Floating = Builder.constantFloat(FloatType, 1.5);
@@ -171,7 +173,7 @@ TEST(Builder, CoversConstantExpressionsAddressSpacesAndFloats) {
 
 #if LLVM_VERSION_MAJOR >= 24
 TEST(Builder, BitExtractAndInsert) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "bit-access");
   Handle Byte = Builder.byteType(8);
   Handle I32 = Builder.integerType(32);
@@ -197,7 +199,7 @@ TEST(Builder, BitExtractAndInsert) {
 #endif
 
 TEST(Builder, InvalidHandlesProduceErrors) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "builder-error");
   EXPECT_EQ(Builder.add(0, 0, 0), InvalidHandle);
   EXPECT_FALSE(Builder.lastError().empty());
@@ -235,7 +237,7 @@ TEST(Builder, CAbiUsesStringsAndHandleLists) {
 }
 
 TEST(Builder, CoversInstructionFamiliesAndReflection) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "families");
   Handle I1 = Builder.integerType(1);
   Handle I32 = Builder.integerType(32);
@@ -253,8 +255,7 @@ TEST(Builder, CoversInstructionFamiliesAndReflection) {
   Handle Wide = Builder.cast(llvm::Instruction::SExt, Block, Loaded, I64);
   Handle Truncated = Builder.cast(llvm::Instruction::Trunc, Block, Wide, I32);
   Handle Ptr = Builder.gep(Block, I32, Slot, {One});
-  Handle Condition =
-      Builder.icmp(llvm::CmpInst::ICMP_EQ, Block, Truncated, One);
+  Handle Condition = Builder.icmp(CmpInst::ICMP_EQ, Block, Truncated, One);
   Handle Selected = Builder.select(Block, Condition, Truncated, One);
   Builder.ret(Block, Selected);
   EXPECT_TRUE(Builder.isValidHandle(Slot));
@@ -305,7 +306,7 @@ TEST(Builder, CoversInstructionFamiliesAndReflection) {
   Handle Fa = Builder.parameter(FloatBlock, DoubleType, "a");
   Handle Fb = Builder.parameter(FloatBlock, DoubleType, "b");
   Handle Neg = Builder.fneg(FloatBlock, Fa);
-  Handle Cmp = Builder.fcmp(llvm::CmpInst::FCMP_OEQ, FloatBlock, Neg, Fb);
+  Handle Cmp = Builder.fcmp(CmpInst::FCMP_OEQ, FloatBlock, Neg, Fb);
   (void)Cmp;
   Handle Zero = Builder.constantZero(DoubleType);
   Builder.ret(FloatBlock, Zero);
@@ -340,7 +341,7 @@ TEST(Builder, CoversInstructionFamiliesAndReflection) {
 }
 
 TEST(Builder, MetadataAndAttributeConstructors) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "attrs");
   Handle I32 = Builder.integerType(32);
   Handle FnType = Builder.functionType(I32, {});
@@ -362,7 +363,7 @@ TEST(Builder, MetadataAndAttributeConstructors) {
 }
 
 TEST(Builder, DebugInfoConstructorsAndAttachments) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "debug_info");
   Handle I32 = Builder.integerType(32);
   Handle FnType = Builder.functionType(I32, {I32});
@@ -383,7 +384,7 @@ TEST(Builder, DebugInfoConstructorsAndAttachments) {
   ASSERT_NE(SubroutineType, InvalidHandle);
   Handle Subprogram = Builder.diSubprogram(
       File, "add", "add", File, 1, SubroutineType, 1, 0,
-      static_cast<unsigned>(llvm::DISubprogram::SPFlagDefinition));
+      static_cast<unsigned>(DISubprogram::SPFlagDefinition));
   ASSERT_NE(Subprogram, InvalidHandle);
   ASSERT_TRUE(Builder.attachSubprogram(Function, Subprogram));
 
@@ -489,7 +490,7 @@ TEST(Builder, CAbiReflectionAndControlFlow) {
 }
 
 TEST(Builder, AddsOperandBundlesToCalls) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "operand-bundles");
   Handle I32 = Builder.integerType(32);
   Handle Type = Builder.functionType(I32, {I32});
@@ -510,7 +511,7 @@ TEST(Builder, AddsOperandBundlesToCalls) {
 }
 
 TEST(Builder, ErasedMetadataHandlesBecomeInvalid) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "metadata-erasure");
   Handle Text = Builder.metadataString("tag");
   ASSERT_NE(Text, InvalidHandle);
@@ -575,7 +576,7 @@ TEST(Builder, CAbiErasureModuleAndCallAttributes) {
 }
 
 TEST(Builder, CoversPropertiesConstantsAndMetadata) {
-  llvm::LLVMContext Context;
+  LLVMContext Context;
   Builder Builder(Context, "properties");
   Handle I8 = Builder.integerType(8);
   Handle I32 = Builder.integerType(32);

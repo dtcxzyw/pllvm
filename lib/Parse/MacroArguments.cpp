@@ -10,18 +10,20 @@
 #include <memory>
 #include <optional>
 
+using namespace llvm;
+
 namespace pllvm::detail {
 
 std::string valueKey(const Value &InputValue) {
   switch (InputValue.Kind) {
   case ValueKind::Integer: {
-    llvm::SmallString<40> Text;
+    SmallString<40> Text;
     InputValue.Integer.toString(Text, 10, true);
     return "i" + std::to_string(InputValue.Integer.getBitWidth()) + ":" +
            Text.str().str();
   }
   case ValueKind::Float: {
-    llvm::SmallString<40> Text;
+    SmallString<40> Text;
     InputValue.Float.bitcastToAPInt().toString(Text, 16, false);
     return "f" + Text.str().str();
   }
@@ -45,14 +47,14 @@ std::string valueKey(const Value &InputValue) {
 
 std::string joinSpellings(const TokenizedBuffer &Tokens, uint32_t Begin,
                           uint32_t End) {
-  llvm::SmallVector<llvm::StringRef, 0> Spellings;
+  SmallVector<StringRef, 0> Spellings;
   Spellings.reserve(End - Begin);
   for (uint32_t I = Begin; I < End; ++I)
     Spellings.push_back(Tokens.getSpelling(TokenIndex(I)));
-  return llvm::join(Spellings, " ");
+  return join(Spellings, " ");
 }
 
-llvm::StringRef argumentSpelling(const Argument &Argument, size_t Index) {
+StringRef argumentSpelling(const Argument &Argument, size_t Index) {
   if (Index < Argument.Synthetic.size() &&
       Argument.Synthetic[Index].first == Index)
     return Argument.Synthetic[Index].second;
@@ -64,22 +66,20 @@ llvm::StringRef argumentSpelling(const Argument &Argument, size_t Index) {
 
 /// Returns the space-joined spelling of an argument's tokens.
 std::string joinArgumentSpellings(const Argument &Argument) {
-  llvm::SmallVector<llvm::StringRef, 0> Spellings;
+  SmallVector<StringRef, 0> Spellings;
   Spellings.reserve(Argument.Tokens.size());
   for (size_t I = 0; I != Argument.Tokens.size(); ++I)
     Spellings.push_back(argumentSpelling(Argument, I));
-  return llvm::join(Spellings, " ");
+  return join(Spellings, " ");
 }
 
 /// Returns a view of the synthetic spelling recorded for one output token, or
 /// an empty view when there is none. DenseMap::lookup copies the stored string
 /// for every query, including the many tokens without an entry.
-llvm::StringRef
-syntheticSpelling(const llvm::DenseMap<uint32_t, std::string> &Synthetics,
-                  uint32_t Index) {
+StringRef syntheticSpelling(const DenseMap<uint32_t, std::string> &Synthetics,
+                            uint32_t Index) {
   auto It = Synthetics.find(Index);
-  return It == Synthetics.end() ? llvm::StringRef()
-                                : llvm::StringRef(It->second);
+  return It == Synthetics.end() ? StringRef() : StringRef(It->second);
 }
 
 /// Counts the tokens a code fragment contributes without materializing it.
@@ -99,9 +99,9 @@ std::atomic<uint64_t> NextQuoteMetadataId{1000000000};
 
 } // namespace
 
-bool Expander::parseInvocation(
-    uint32_t Start, uint32_t &End, llvm::ArrayRef<meta::Parameter> Parameters,
-    llvm::SmallVector<Argument, 0> &Arguments) const {
+bool Expander::parseInvocation(uint32_t Start, uint32_t &End,
+                               ArrayRef<meta::Parameter> Parameters,
+                               SmallVector<Argument, 0> &Arguments) const {
   uint32_t Open = Start + 1; // after @name
   if (!at(Open, TokenKind::Exclaim))
     return false;
@@ -130,7 +130,7 @@ bool Expander::parseInvocation(
     uint32_t Begin = ArgumentStart;
     bool ExplicitKind = false;
     if (Begin + 1 < ArgumentEnd && at(Begin, TokenKind::Identifier)) {
-      llvm::StringRef Kind = Tokens.getSpelling(TokenIndex(Begin));
+      StringRef Kind = Tokens.getSpelling(TokenIndex(Begin));
       if (Kind == "type") {
         Argument.Kind = meta::Parameter::Kind::Type;
         ExplicitKind = true;
@@ -208,7 +208,7 @@ Expander::argumentFragment(const Argument &Argument) const {
   for (size_t I = 0; I != Argument.Tokens.size(); ++I) {
     CodeFragment::Piece Piece;
     Piece.Tok = Argument.Tokens[I];
-    llvm::StringRef Spelling = argumentSpelling(Argument, I);
+    StringRef Spelling = argumentSpelling(Argument, I);
     if (!Spelling.empty())
       Piece.Spelling = Spelling.str();
     else
@@ -249,7 +249,7 @@ Argument Expander::fragmentArgument(const CodeFragment &Fragment) const {
 Value Expander::argumentValue(const Argument &Argument,
                               const meta::Parameter &Parameter,
                               TokenIndex Location) {
-  auto SpellingAt = [&](size_t Index) -> llvm::StringRef {
+  auto SpellingAt = [&](size_t Index) -> StringRef {
     return argumentSpelling(Argument, Index);
   };
   if (Parameter.ParamKind == meta::Parameter::Kind::Integer) {
@@ -267,14 +267,14 @@ Value Expander::argumentValue(const Argument &Argument,
                          {"macro argument expects an integer"});
       return Value();
     }
-    llvm::StringRef Digits = SpellingAt(Begin);
+    StringRef Digits = SpellingAt(Begin);
     unsigned Radix = 10;
     if (Digits.starts_with("0x") || Digits.starts_with("0X")) {
       Digits = Digits.drop_front(2);
       Radix = 16;
     }
     unsigned Bits = Parameter.Bits ? Parameter.Bits : 64;
-    llvm::APInt IntValue(Bits, Digits, Radix);
+    APInt IntValue(Bits, Digits, Radix);
     if (Negative)
       IntValue = -IntValue;
     return Value::integer(std::move(IntValue));
@@ -295,20 +295,20 @@ Value Expander::argumentValue(const Argument &Argument,
                          {"macro argument expects a floating-point value"});
       return Value();
     }
-    const llvm::fltSemantics *Semantics = &llvm::APFloat::IEEEdouble();
+    const fltSemantics *Semantics = &APFloat::IEEEdouble();
     if (Parameter.Bits == 16)
-      Semantics = &llvm::APFloat::IEEEhalf();
+      Semantics = &APFloat::IEEEhalf();
     else if (Parameter.Bits == 32)
-      Semantics = &llvm::APFloat::IEEEsingle();
+      Semantics = &APFloat::IEEEsingle();
     else if (Parameter.Bits == 80)
-      Semantics = &llvm::APFloat::x87DoubleExtended();
+      Semantics = &APFloat::x87DoubleExtended();
     else if (Parameter.Bits == 128)
-      Semantics = &llvm::APFloat::IEEEquad();
-    llvm::APFloat FloatValue(*Semantics);
-    auto Status = FloatValue.convertFromString(
-        SpellingAt(Begin), llvm::APFloat::rmNearestTiesToEven);
+      Semantics = &APFloat::IEEEquad();
+    APFloat FloatValue(*Semantics);
+    auto Status = FloatValue.convertFromString(SpellingAt(Begin),
+                                               APFloat::rmNearestTiesToEven);
     if (!Status) {
-      llvm::consumeError(Status.takeError());
+      consumeError(Status.takeError());
       Diagnostics.report(DiagnosticID::err_macro_invalid,
                          Tokens.getLocation(Location),
                          {"invalid floating-point macro argument"});
@@ -325,7 +325,7 @@ Value Expander::argumentValue(const Argument &Argument,
                          {"macro argument expects a string"});
       return Value();
     }
-    llvm::StringRef StringValue = SpellingAt(0);
+    StringRef StringValue = SpellingAt(0);
     if (StringValue.starts_with("c\""))
       StringValue = StringValue.drop_front(1);
     if (StringValue.size() >= 2 && StringValue.front() == '"' &&
@@ -350,7 +350,7 @@ Value Expander::argumentValue(const Argument &Argument,
   }
   case meta::Parameter::Kind::Value: {
     if (Argument.Tokens.empty())
-      return Value::integer(llvm::APInt(64, 0));
+      return Value::integer(APInt(64, 0));
     bool Negative = false;
     size_t Begin = 0;
     if (Argument.Tokens[0].Kind == TokenKind::Minus) {
@@ -359,18 +359,18 @@ Value Expander::argumentValue(const Argument &Argument,
     }
     if (Begin < Argument.Tokens.size() &&
         Argument.Tokens[Begin].Kind == TokenKind::Integer) {
-      llvm::APInt IntValue(64, Argument.Synthetic[Begin].second, 10);
+      APInt IntValue(64, Argument.Synthetic[Begin].second, 10);
       if (Negative)
         IntValue = -IntValue;
       return Value::integer(std::move(IntValue));
     }
     if (Begin < Argument.Tokens.size() &&
         Argument.Tokens[Begin].Kind == TokenKind::Float) {
-      llvm::APFloat FloatValue(llvm::APFloat::IEEEdouble());
+      APFloat FloatValue(APFloat::IEEEdouble());
       auto Status = FloatValue.convertFromString(
-          Argument.Synthetic[Begin].second, llvm::APFloat::rmNearestTiesToEven);
+          Argument.Synthetic[Begin].second, APFloat::rmNearestTiesToEven);
       if (!Status) {
-        llvm::consumeError(Status.takeError());
+        consumeError(Status.takeError());
         Diagnostics.report(DiagnosticID::err_macro_invalid,
                            Tokens.getLocation(Location),
                            {"invalid floating-point macro argument"});
@@ -403,7 +403,7 @@ Value Expander::argumentValue(const Argument &Argument,
   return Value::code(argumentFragment(Argument));
 }
 
-llvm::Expected<Value> Expander::resolveType(llvm::StringRef Spelling) {
+Expected<Value> Expander::resolveType(StringRef Spelling) {
   Value Result = Value::text(ValueKind::Type, Spelling.str());
   // A quote splice reproduces a type from its token structure. Scalar names
   // are already a single token, but a composite spelling such as
@@ -429,7 +429,7 @@ llvm::Expected<Value> Expander::resolveType(llvm::StringRef Spelling) {
   return Result;
 }
 
-llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
+Expected<Value> Expander::findConstant(StringRef Name) {
   auto Cached = ConstantCache.find(Name);
   if (Cached != ConstantCache.end())
     return Cached->second;
@@ -456,7 +456,7 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
     if (ValueIndex >= Tokens.size())
       break;
     if (at(ValueIndex, TokenKind::Integer)) {
-      llvm::APInt IntValue(64, Tokens.getSpelling(TokenIndex(ValueIndex)), 10);
+      APInt IntValue(64, Tokens.getSpelling(TokenIndex(ValueIndex)), 10);
       if (Negative)
         IntValue = -IntValue;
       Value Converted = Value::integer(std::move(IntValue));
@@ -464,12 +464,12 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
       return Converted;
     }
     if (at(ValueIndex, TokenKind::Float)) {
-      llvm::APFloat FloatValue(llvm::APFloat::IEEEdouble());
+      APFloat FloatValue(APFloat::IEEEdouble());
       auto Status = FloatValue.convertFromString(
           Tokens.getSpelling(TokenIndex(ValueIndex)),
-          llvm::APFloat::rmNearestTiesToEven);
+          APFloat::rmNearestTiesToEven);
       if (!Status) {
-        llvm::consumeError(Status.takeError());
+        consumeError(Status.takeError());
         break;
       }
       if (Negative)
@@ -489,8 +489,8 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
         at(ValueIndex + 1, TokenKind::LParen)) {
       uint32_t Close =
           findMatching(ValueIndex + 1, TokenKind::LParen, TokenKind::RParen);
-      llvm::StringRef Callee = Tokens.getSpelling(TokenIndex(ValueIndex));
-      llvm::SmallVector<Value, 2> Arguments;
+      StringRef Callee = Tokens.getSpelling(TokenIndex(ValueIndex));
+      SmallVector<Value, 2> Arguments;
       uint32_t ArgumentIndex = ValueIndex + 2;
       while (ArgumentIndex < Close) {
         uint32_t ArgumentEnd = ArgumentIndex;
@@ -499,8 +499,8 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
         std::string Text = joinSpellings(Tokens, ArgumentIndex, ArgumentEnd);
         if (!Text.empty()) {
           if (at(ArgumentIndex, TokenKind::Integer))
-            Arguments.push_back(Value::integer(llvm::APInt(
-                64, Tokens.getSpelling(TokenIndex(ArgumentIndex)), 10)));
+            Arguments.push_back(Value::integer(
+                APInt(64, Tokens.getSpelling(TokenIndex(ArgumentIndex)), 10)));
           else
             Arguments.push_back(Value::text(ValueKind::Value, Text));
         }
@@ -514,16 +514,16 @@ llvm::Expected<Value> Expander::findConstant(llvm::StringRef Name) {
     }
     break;
   }
-  return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                 "unknown meta constant '$" + Name.str() + "'");
+  return createStringError(inconvertibleErrorCode(),
+                           "unknown meta constant '$" + Name.str() + "'");
 }
 
-llvm::Expected<Value> Expander::callFunction(llvm::StringRef Callee,
-                                             llvm::ArrayRef<Value> Arguments,
-                                             TokenIndex Location) {
+Expected<Value> Expander::callFunction(StringRef Callee,
+                                       ArrayRef<Value> Arguments,
+                                       TokenIndex Location) {
   (void)Location;
   std::string Name = Callee.str();
-  if (llvm::StringRef(Name).starts_with("@"))
+  if (StringRef(Name).starts_with("@"))
     Name.erase(0, 1);
   // Pure string/integer helpers cannot mutate the module, so hygienic macro
   // bodies may use them even though builder intrinsics stay unavailable.
@@ -538,32 +538,32 @@ llvm::Expected<Value> Expander::callFunction(llvm::StringRef Callee,
                    Arguments[0].Kind == ValueKind::String &&
                    Arguments[1].Kind == ValueKind::String &&
                    Arguments[0].Text == Arguments[1].Text;
-      return Value::integer(llvm::APInt(1, Equal ? 1 : 0));
+      return Value::integer(APInt(1, Equal ? 1 : 0));
     }
     if (Name == "pllvm.str_concat") {
       if (Arguments.size() < 2 || !IsText(Arguments[0]) ||
           !IsText(Arguments[1]))
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "str_concat expects two strings");
+        return createStringError(inconvertibleErrorCode(),
+                                 "str_concat expects two strings");
       return Value::text(ValueKind::String,
                          Arguments[0].Text + Arguments[1].Text);
     }
     if (Arguments.empty() || Arguments[0].Kind != ValueKind::Integer)
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "int_to_str expects an integer");
-    llvm::SmallString<32> Text;
+      return createStringError(inconvertibleErrorCode(),
+                               "int_to_str expects an integer");
+    SmallString<32> Text;
     Arguments[0].Integer.toString(Text, 10, /*Signed=*/true);
     return Value::text(ValueKind::String, Text.str().str());
   }
-  if (llvm::StringRef(Name).starts_with("pllvm."))
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
+  if (StringRef(Name).starts_with("pllvm."))
+    return createStringError(
+        inconvertibleErrorCode(),
         "builder intrinsic '@" + Name +
             "' is not available during hygienic expansion");
   auto Definition = MetaFunctions.find(Name);
   if (Definition == MetaFunctions.end())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unknown meta function '@" + Name + "'");
+    return createStringError(inconvertibleErrorCode(),
+                             "unknown meta function '@" + Name + "'");
   std::string Key = Name;
   for (const Value &Argument : Arguments)
     Key += ":" + valueKey(Argument);
@@ -571,8 +571,8 @@ llvm::Expected<Value> Expander::callFunction(llvm::StringRef Callee,
   if (Cached != CallCache.end())
     return Cached->second;
   if (!ActiveCalls.insert(Key).second)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "recursive meta function '" + Name + "'");
+    return createStringError(inconvertibleErrorCode(),
+                             "recursive meta function '" + Name + "'");
   meta::FunctionDefinition Function;
   Function.Name = Name;
   Function.Tokens = Definition->second.Buffer.get();
@@ -590,22 +590,21 @@ llvm::Expected<Value> Expander::callFunction(llvm::StringRef Callee,
   return *Result;
 }
 
-void Expander::appendSplice(const Argument &Argument,
-                            llvm::StringRef ExpansionId, unsigned SpliceIndex,
-                            TokenIndex Invocation,
-                            llvm::SmallVectorImpl<Token> &Output,
-                            llvm::DenseMap<uint32_t, std::string> &Synthetic,
-                            llvm::DenseMap<uint32_t, uint32_t> &Lines,
+void Expander::appendSplice(const Argument &Argument, StringRef ExpansionId,
+                            unsigned SpliceIndex, TokenIndex Invocation,
+                            SmallVectorImpl<Token> &Output,
+                            DenseMap<uint32_t, std::string> &Synthetic,
+                            DenseMap<uint32_t, uint32_t> &Lines,
                             uint32_t LineBase) {
   std::string Suffix = ExpansionId.str() + "_" + std::to_string(SpliceIndex);
   uint32_t ArgumentLineBase =
       Argument.Lines.empty() ? 0 : Argument.Lines.front();
-  llvm::StringMap<std::string> Renames;
-  auto SpellingOf = [&](size_t Index) -> llvm::StringRef {
+  StringMap<std::string> Renames;
+  auto SpellingOf = [&](size_t Index) -> StringRef {
     return argumentSpelling(Argument, Index);
   };
-  llvm::StringSet<> DefinedLocals;
-  llvm::StringSet<> DefinedLabels;
+  StringSet<> DefinedLocals;
+  StringSet<> DefinedLabels;
   bool InFunctionHeader = false;
   unsigned ParameterDepth = 0;
   for (size_t I = 0; I < Argument.Tokens.size(); ++I) {
@@ -649,7 +648,7 @@ void Expander::appendSplice(const Argument &Argument,
                     Token.Kind == TokenKind::Integer) &&
                    I + 1 < Argument.Tokens.size() &&
                    Argument.Tokens[I + 1].Kind == TokenKind::Colon;
-    llvm::StringRef Original = SpellingOf(I);
+    StringRef Original = SpellingOf(I);
     // A definition written inside the fragment owns its spelling even when the
     // invocation module also declares a named type with the same name. Only
     // references that stay outside the fragment are external type references.
@@ -671,7 +670,7 @@ void Expander::appendSplice(const Argument &Argument,
     if (RenameLocal || IsLabel) {
       auto Inserted = Renames.try_emplace(Original);
       if (Inserted.second) {
-        llvm::StringRef Base = Original;
+        StringRef Base = Original;
         if (Token.Kind == TokenKind::LocalName && Base.starts_with("%"))
           Base = Base.drop_front();
         Inserted.first->second = "__pllvm_macro_" + Suffix + "_" + Base.str();
@@ -697,17 +696,15 @@ void Expander::appendSplice(const Argument &Argument,
 }
 
 void Expander::materializeLiteral(
-    const CodeFragment &Fragment, llvm::StringRef ExpansionId,
-    bool RenameLocals, TokenIndex Invocation, unsigned &SpliceCounter,
-    llvm::StringMap<std::string> &Renames,
-    llvm::StringMap<std::string> &LabelRenames,
-    const llvm::DenseMap<uint32_t, std::string> &TypeRenames,
-    llvm::SmallVectorImpl<Token> &Output,
-    llvm::DenseMap<uint32_t, std::string> &Synthetic,
-    llvm::DenseMap<uint32_t, uint32_t> &Lines, uint32_t LineBase) {
+    const CodeFragment &Fragment, StringRef ExpansionId, bool RenameLocals,
+    TokenIndex Invocation, unsigned &SpliceCounter,
+    StringMap<std::string> &Renames, StringMap<std::string> &LabelRenames,
+    const DenseMap<uint32_t, std::string> &TypeRenames,
+    SmallVectorImpl<Token> &Output, DenseMap<uint32_t, std::string> &Synthetic,
+    DenseMap<uint32_t, uint32_t> &Lines, uint32_t LineBase) {
   // Metadata definitions are module-scoped, so a quote that defines a node
   // must get a fresh id on every expansion.
-  llvm::StringMap<std::string> MetadataRenames;
+  StringMap<std::string> MetadataRenames;
   if (RenameLocals) {
     for (size_t I = 0; I + 1 < Fragment.Pieces.size(); ++I) {
       const CodeFragment::Piece &Piece = Fragment.Pieces[I];
@@ -716,15 +713,15 @@ void Expander::materializeLiteral(
           Piece.Tok.Kind != TokenKind::MetadataName ||
           Next.Tok.Kind != TokenKind::Equal)
         continue;
-      llvm::StringRef Base = llvm::StringRef(Piece.Spelling).drop_front();
+      StringRef Base = StringRef(Piece.Spelling).drop_front();
       // Named metadata is merged across expansions; only numbered nodes need
       // a fresh id.
       if (Base.empty() ||
-          Base.find_first_not_of("0123456789") != llvm::StringRef::npos)
+          Base.find_first_not_of("0123456789") != StringRef::npos)
         continue;
       MetadataRenames.try_emplace(
           Piece.Spelling,
-          ("!" + llvm::Twine(NextQuoteMetadataId.fetch_add(1))).str());
+          ("!" + Twine(NextQuoteMetadataId.fetch_add(1))).str());
     }
   }
   for (size_t I = 0; I != Fragment.Pieces.size(); ++I) {
@@ -794,13 +791,13 @@ void Expander::materializeLiteral(
                    Fragment.Pieces[I + 1].Tok.Kind == TokenKind::Colon;
     bool IsNamedType =
         Token.Kind == TokenKind::LocalName && Piece.Spelling.size() > 1 &&
-        NamedTypeNames.contains(llvm::StringRef(Piece.Spelling).drop_front());
+        NamedTypeNames.contains(StringRef(Piece.Spelling).drop_front());
     if (RenameLocals && (Token.Kind == TokenKind::LocalName || IsLabel) &&
         !IsNamedType) {
-      llvm::StringRef Original = Piece.Spelling;
+      StringRef Original = Piece.Spelling;
       auto Inserted = Renames.try_emplace(Original);
       if (Inserted.second) {
-        llvm::StringRef Base = Original;
+        StringRef Base = Original;
         if (Token.Kind == TokenKind::LocalName && Base.starts_with("%"))
           Base = Base.drop_front();
         Inserted.first->second =
@@ -820,50 +817,50 @@ void Expander::materializeLiteral(
   }
 }
 
-void Expander::materialize(const CodeFragment &Fragment,
-                           llvm::StringRef ExpansionId, TokenIndex Invocation,
-                           llvm::SmallVectorImpl<Token> &Output,
-                           llvm::DenseMap<uint32_t, std::string> &Synthetic,
-                           llvm::DenseMap<uint32_t, uint32_t> &Lines,
+void Expander::materialize(const CodeFragment &Fragment, StringRef ExpansionId,
+                           TokenIndex Invocation,
+                           SmallVectorImpl<Token> &Output,
+                           DenseMap<uint32_t, std::string> &Synthetic,
+                           DenseMap<uint32_t, uint32_t> &Lines,
                            uint32_t LineBase) {
   unsigned SpliceCounter = 0;
-  llvm::StringMap<std::string> Renames;
-  llvm::StringMap<std::string> LabelRenames;
+  StringMap<std::string> Renames;
+  StringMap<std::string> LabelRenames;
   // Quote-template sections are the contiguous template ids that the parser
   // instantiates separately. A named type defined in two sections must get a
   // different fresh name in each, while references inside a section resolve to
   // that section's definition. References from a section without a definition
   // use the first definition of the spelling, which keeps the previous
   // cross-section behavior.
-  llvm::SmallVector<uint32_t, 0> SectionOfPiece(Fragment.Pieces.size(), 0);
+  SmallVector<uint32_t, 0> SectionOfPiece(Fragment.Pieces.size(), 0);
   for (size_t I = 1; I < Fragment.Pieces.size(); ++I)
     SectionOfPiece[I] =
         SectionOfPiece[I - 1] +
         (Fragment.Pieces[I].TemplateId != Fragment.Pieces[I - 1].TemplateId);
-  llvm::DenseMap<uint32_t, llvm::StringMap<std::string>> SectionTypeDefs;
-  llvm::StringMap<std::string> FirstTypeDef;
-  llvm::StringSet<> UsedTypeNames;
+  DenseMap<uint32_t, StringMap<std::string>> SectionTypeDefs;
+  StringMap<std::string> FirstTypeDef;
+  StringSet<> UsedTypeNames;
   for (size_t I = 0; I + 2 < Fragment.Pieces.size(); ++I) {
     const CodeFragment::Piece &Piece = Fragment.Pieces[I];
     if (Piece.Splice || Piece.Tok.Kind != TokenKind::LocalName ||
         Fragment.Pieces[I + 1].Tok.Kind != TokenKind::Equal ||
         Fragment.Pieces[I + 2].Spelling != "type")
       continue;
-    llvm::StringRef Spelling = Piece.Spelling;
-    llvm::StringRef Base = Spelling;
+    StringRef Spelling = Piece.Spelling;
+    StringRef Base = Spelling;
     if (Base.starts_with("%"))
       Base = Base.drop_front();
     std::string Fresh =
         ("%__pllvm_macro_" + ExpansionId + "_type_" + Base).str();
     unsigned Ordinal = 1;
     while (!UsedTypeNames.insert(Fresh).second)
-      Fresh = ("%__pllvm_macro_" + ExpansionId + "_type_" + Base +
-               llvm::Twine(Ordinal++))
-                  .str();
+      Fresh =
+          ("%__pllvm_macro_" + ExpansionId + "_type_" + Base + Twine(Ordinal++))
+              .str();
     SectionTypeDefs[SectionOfPiece[I]][Spelling] = Fresh;
     FirstTypeDef.try_emplace(Spelling, Fresh);
   }
-  llvm::DenseMap<uint32_t, std::string> TypeRenames;
+  DenseMap<uint32_t, std::string> TypeRenames;
   for (size_t I = 0; I < Fragment.Pieces.size(); ++I) {
     const CodeFragment::Piece &Piece = Fragment.Pieces[I];
     if (Piece.Splice || Piece.Tok.Kind != TokenKind::LocalName)
@@ -916,16 +913,16 @@ bool Expander::codePieceContext(const CodeFragment::Piece &Piece,
 }
 
 SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
-    const CodeFragment &Argument, llvm::ArrayRef<Token> ArgumentTokens,
-    const llvm::DenseMap<uint32_t, std::string> &Synthetics,
-    const llvm::DenseMap<uint32_t, uint32_t> &Lines, bool InFunction) {
+    const CodeFragment &Argument, ArrayRef<Token> ArgumentTokens,
+    const DenseMap<uint32_t, std::string> &Synthetics,
+    const DenseMap<uint32_t, uint32_t> &Lines, bool InFunction) {
   SyntaxBuilder Builder;
   SyntaxFragment Fragment;
   for (uint32_t I = 0; I != ArgumentTokens.size(); ++I)
     Builder.append(Fragment, ArgumentTokens[I],
                    syntheticSpelling(Synthetics, I), Lines.lookup(I));
 
-  llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> Slots;
+  SmallVector<SyntaxBuilder::TemplateSlot, 0> Slots;
   uint32_t Cursor = 0;
   for (const CodeFragment::Piece &Piece : Argument.Pieces) {
     uint32_t Count = 1;
@@ -955,7 +952,7 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
                  : SyntaxBuilder::FragmentContext::Module;
 
   if (MixedTemplates) {
-    llvm::SmallVector<SyntaxFragment, 0> Sections;
+    SmallVector<SyntaxFragment, 0> Sections;
     size_t PieceBegin = 0;
     while (PieceBegin != Argument.Pieces.size()) {
       size_t PieceEnd = PieceBegin + 1;
@@ -963,10 +960,10 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
              Argument.Pieces[PieceEnd].TemplateId ==
                  Argument.Pieces[PieceBegin].TemplateId)
         ++PieceEnd;
-      llvm::SmallVector<SyntaxBuilder::TemplateSlot, 0> SectionSlots;
+      SmallVector<SyntaxBuilder::TemplateSlot, 0> SectionSlots;
       for (size_t I = PieceBegin; I != PieceEnd; ++I)
         SectionSlots.push_back(Slots[I]);
-      llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> SectionArgs(
+      SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> SectionArgs(
           SectionSlots.size());
       for (size_t SlotIndex = 0; SlotIndex != SectionSlots.size();
            ++SlotIndex) {
@@ -977,9 +974,9 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
             Argument.Pieces[PieceBegin + SlotIndex];
         if (!Piece.Splice)
           continue;
-        llvm::SmallVector<Token, 0> ArgumentTokens;
-        llvm::DenseMap<uint32_t, std::string> ArgumentSynthetics;
-        llvm::DenseMap<uint32_t, uint32_t> ArgumentLines;
+        SmallVector<Token, 0> ArgumentTokens;
+        DenseMap<uint32_t, std::string> ArgumentSynthetics;
+        DenseMap<uint32_t, uint32_t> ArgumentLines;
         for (uint32_t Raw = Slot.RawBegin; Raw != Slot.RawEnd; ++Raw) {
           uint32_t Index = static_cast<uint32_t>(ArgumentTokens.size());
           ArgumentTokens.push_back(Fragment.Tokens[Raw]);
@@ -1030,7 +1027,7 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
       PieceBegin = PieceEnd;
     }
     std::shared_ptr<ParsedFile> Parsed;
-    llvm::SmallVector<uint32_t, 0> ParsedToRaw;
+    SmallVector<uint32_t, 0> ParsedToRaw;
     if (!SyntaxBuilder::concatenateParsedFragments(
             Sections, InFunction, SourceManagerRef, Tokens.getFileID(), Parsed,
             ParsedToRaw))
@@ -1038,7 +1035,7 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
     return {Parsed, ParsedToRaw};
   }
 
-  llvm::SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> Nested(Slots.size());
+  SmallVector<SyntaxBuilder::ParsedCodeArgument, 0> Nested(Slots.size());
   for (size_t SlotIndex = 0; SlotIndex != Slots.size(); ++SlotIndex) {
     if (!Slots[SlotIndex].Code ||
         Slots[SlotIndex].RawBegin == Slots[SlotIndex].RawEnd)
@@ -1046,9 +1043,9 @@ SyntaxBuilder::ParsedCodeArgument Expander::buildParsedCodeArgument(
     const CodeFragment::Piece &Piece = Argument.Pieces[SlotIndex];
     if (!Piece.Splice)
       continue;
-    llvm::SmallVector<Token, 0> ArgumentTokens;
-    llvm::DenseMap<uint32_t, std::string> ArgumentSynthetics;
-    llvm::DenseMap<uint32_t, uint32_t> ArgumentLines;
+    SmallVector<Token, 0> ArgumentTokens;
+    DenseMap<uint32_t, std::string> ArgumentSynthetics;
+    DenseMap<uint32_t, uint32_t> ArgumentLines;
     for (uint32_t Raw = Slots[SlotIndex].RawBegin;
          Raw != Slots[SlotIndex].RawEnd; ++Raw) {
       uint32_t Index = static_cast<uint32_t>(ArgumentTokens.size());

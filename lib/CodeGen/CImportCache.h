@@ -13,6 +13,8 @@
 #include <string>
 #include <utility>
 
+using namespace llvm;
+
 namespace clang {
 class ASTUnit;
 } // namespace clang
@@ -21,12 +23,12 @@ namespace pllvm::codegen {
 
 /// The resolved inputs and on-disk locations for one importC header set.
 struct CImportHeaderSet {
-  llvm::SmallVector<llvm::SmallString<256>, 0> Resolved;
+  SmallVector<SmallString<256>, 0> Resolved;
   /// The source clang parses: the first header, or an umbrella naming the set.
-  llvm::SmallString<256> ParsePath;
-  llvm::SmallString<256> CachePath;
-  llvm::SmallString<256> DependencyPath;
-  llvm::SmallString<256> UmbrellaPath;
+  SmallString<256> ParsePath;
+  SmallString<256> CachePath;
+  SmallString<256> DependencyPath;
+  SmallString<256> UmbrellaPath;
   /// The persistent umbrella changed and invalidated the cached PCH.
   bool UmbrellaRewritten = false;
 };
@@ -40,8 +42,8 @@ public:
   /// Persistent selects the importC PCH cache. Without it, prepare() always
   /// writes a transient umbrella input for a one-off parse, as the public
   /// header-set fingerprint needs.
-  CImportCache(const CImportOptions &Options,
-               llvm::ArrayRef<std::string> Headers, bool Persistent = true);
+  CImportCache(const CImportOptions &Options, ArrayRef<std::string> Headers,
+               bool Persistent = true);
   ~CImportCache();
 
   CImportCache(const CImportCache &) = delete;
@@ -51,23 +53,23 @@ public:
   const CImportHeaderSet &prepare();
 
   /// Hashes every file clang loaded for the parsed unit.
-  static llvm::SmallVector<std::pair<std::string, uint64_t>, 16>
+  static SmallVector<std::pair<std::string, uint64_t>, 16>
   collectDependencies(clang::ASTUnit &Unit);
 
   /// Whether DependencyPath still names the current contents of every listed
   /// dependency.
-  static bool dependenciesMatch(llvm::StringRef DependencyPath);
+  static bool dependenciesMatch(StringRef DependencyPath);
 
   /// Writes the dependency list for a parsed unit.
   static bool writeDependencyFile(clang::ASTUnit &Unit,
-                                  llvm::StringRef DependencyPath);
+                                  StringRef DependencyPath);
 
 private:
   std::string buildUmbrellaSource() const;
   uint64_t computeCacheKey() const;
 
   const CImportOptions &Options;
-  llvm::SmallVector<std::string, 0> Headers;
+  SmallVector<std::string, 0> Headers;
   bool Persistent;
   CImportHeaderSet Set;
   uint64_t CacheKey = 0;

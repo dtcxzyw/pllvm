@@ -5,6 +5,8 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
+using namespace llvm;
+
 namespace pllvm::meta {
 
 /// The argument kind of a compiler-provided reflection helper.
@@ -15,17 +17,17 @@ enum class MetaReturnKind : unsigned char { Bool, Integer };
 
 /// One reflection helper exposed by the compiler under `pllvm.meta`.
 struct MetaFunction {
-  llvm::StringRef Name;
+  StringRef Name;
   MetaReturnKind Return;
-  llvm::ArrayRef<MetaParamKind> Params;
+  ArrayRef<MetaParamKind> Params;
 };
 
 /// Returns the reflection helpers exposed by the compiler.
-llvm::ArrayRef<MetaFunction> getMetaFunctions();
+ArrayRef<MetaFunction> getMetaFunctions();
 
 /// Finds a helper by its unqualified compiler name, such as
 /// `pllvm.meta.size_is`.
-const MetaFunction *findMetaFunction(llvm::StringRef Name);
+const MetaFunction *findMetaFunction(StringRef Name);
 
 } // namespace pllvm::meta
 
