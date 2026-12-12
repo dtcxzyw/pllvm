@@ -416,73 +416,155 @@ std::optional<AnyValue> Libc::unsetenv(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
+namespace {
+
+constexpr uint32_t RandomMultiplier = 1103515245;
+constexpr uint32_t RandomIncrement = 12345;
+
+} // namespace
+
+/// Advances the shared rand/random state and returns the new 32-bit state.
+static uint32_t nextRandom(uint32_t &State) {
+  State = State * RandomMultiplier + RandomIncrement;
+  return State;
+}
+
+/// Returns the absolute value of \p Arg in the target width of \p Type.
+static std::optional<AnyValue> absoluteValue(const TargetABI &ABI, CType Type,
+                                             const AnyValue &Arg,
+                                             ExecutorBase &Exec,
+                                             StringRef Name) {
+  std::optional<CTypeInfo> Info = ABI.getCType(Type);
+  if (!Info) {
+    Exec.reportError() << Name << ": unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  APInt Value =
+      Arg.asInteger().sextOrTrunc(static_cast<unsigned>(Info->Size * 8));
+  if (Value.isNegative())
+    Value.negate();
+  return AnyValue(Value);
+}
+
 std::optional<AnyValue> Libc::rand(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
   (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  uint32_t State = nextRandom(RandState);
+  return AnyValue(APInt(Exec.getIntSize(), State >> 1));
 }
 
 std::optional<AnyValue> Libc::srand(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
-  (void)Args;
   (void)Exec;
-  return std::nullopt;
+  RandState = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+  return AnyValue();
 }
 
 std::optional<AnyValue> Libc::random(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::Long);
+  if (!Info) {
+    Exec.reportError() << "random: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+
+  uint64_t Value = nextRandom(RandState);
+  if (Bits > 32)
+    Value |= static_cast<uint64_t>(nextRandom(RandState)) << 32;
+  APInt Result(Bits, Value);
+  Result.clearSignBit();
+  return AnyValue(Result);
 }
 
 std::optional<AnyValue> Libc::srandom(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
   (void)Exec;
-  return std::nullopt;
+  RandState = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+  return AnyValue();
 }
 
 std::optional<AnyValue> Libc::abs(ArrayRef<AnyValue> Args, ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  return absoluteValue(*ABI, CType::Int, Args[0], Exec, "abs");
 }
 
 std::optional<AnyValue> Libc::labs(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  return absoluteValue(*ABI, CType::Long, Args[0], Exec, "labs");
 }
 
 std::optional<AnyValue> Libc::llabs(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  return absoluteValue(*ABI, CType::LongLong, Args[0], Exec, "llabs");
 }
 
 std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,
                                            ExecutorBase &Exec) {
-  (void)Args;
   (void)Exec;
-  return std::nullopt;
+  uint64_t Alignment = Args[0].asInteger().getZExtValue();
+  uint64_t Size = Args[1].asInteger().getZExtValue();
+
+  if (!llvm::isPowerOf2_64(Alignment) || Size % Alignment != 0) {
+    setErrno(ErrnoInvalid);
+    return nullPointer();
+  }
+
+  auto Obj = Ctx.allocate(Size, Alignment, "aligned_alloc", 0,
+                          MemInitKind::Uninitialized, MemAllocKind::Malloc);
+  if (!Obj) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(Obj));
 }
 
 std::optional<AnyValue> Libc::posixMemalign(ArrayRef<AnyValue> Args,
                                             ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  const auto &DL = Ctx.getDataLayout();
+  uint64_t PtrSize = DL.getPointerSize(0);
+  llvm::Align PtrAlign(DL.getPointerABIAlignment(0));
+
+  uint64_t Alignment = Args[1].asInteger().getZExtValue();
+  uint64_t Size = Args[2].asInteger().getZExtValue();
+  if (!llvm::isPowerOf2_64(Alignment) || Alignment % PtrSize != 0)
+    return AnyValue(APInt(Exec.getIntSize(), ErrnoInvalid));
+
+  auto [Slot, Offset] = Exec.verifyMemAccess(Args[0].asPointer(), PtrSize,
+                                             PtrAlign, /*IsStore=*/true);
+  if (!Slot)
+    return AnyValue::poison();
+  (void)Offset;
+
+  auto Obj = Ctx.allocate(Size, Alignment, "posix_memalign", 0,
+                          MemInitKind::Uninitialized, MemAllocKind::Malloc);
+  if (!Obj)
+    return AnyValue(APInt(Exec.getIntSize(), ErrnoNoMem));
+
+  Exec.store(Args[0], PtrAlign, AnyValue(Ctx.deriveFromMemoryObject(Obj)),
+             llvm::PointerType::get(Ctx.getContext(), 0));
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 std::optional<AnyValue> Libc::reallocarray(ArrayRef<AnyValue> Args,
                                            ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  unsigned Bits = getSizeTBits();
+  if (Bits == 0) {
+    Exec.reportError() << "reallocarray: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  APInt Nmemb = Args[1].asInteger().zextOrTrunc(Bits);
+  APInt Size = Args[2].asInteger().zextOrTrunc(Bits);
+  bool Overflow = false;
+  APInt Product = Nmemb.umul_ov(Size, Overflow);
+  if (Overflow) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+
+  AnyValue ReallocArgs[] = {Args[0], AnyValue(Product)};
+  return realloc(ArrayRef<AnyValue>(ReallocArgs, 2), Exec);
 }
 
 } // namespace pllvm::ubi

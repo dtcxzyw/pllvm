@@ -1,0 +1,207 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: default-seed=1
+; CHECK-NEXT: rand-seq=1
+; CHECK-NEXT: rand-range=1
+; CHECK-NEXT: random-reset=1
+; CHECK-NEXT: random-positive=1
+; CHECK-NEXT: abs=5,7,9
+; CHECK-NEXT: aligned=1
+; CHECK-NEXT: aligned-data=42
+; CHECK-NEXT: aligned-bad-null=1
+; CHECK-NEXT: aligned-bad-errno=22
+; CHECK-NEXT: aligned-size-null=1
+; CHECK-NEXT: aligned-size-errno=22
+; CHECK-NEXT: reallocarray=1
+; CHECK-NEXT: reallocarray-grow=1
+; CHECK-NEXT: reallocarray-data=42
+; CHECK-NEXT: reallocarray-overflow-null=1
+; CHECK-NEXT: reallocarray-overflow-errno=12
+; CHECK-NEXT: posix=0
+; CHECK-NEXT: posix-aligned=1
+; CHECK-NEXT: posix-data=42
+; CHECK-NEXT: posix-bad=22
+; CHECK-NEXT: posix-bad-errno=0
+; CHECK-NEXT: posix-notptr=22
+
+@memptr = global ptr null
+@default_fmt = private constant [17 x i8] c"default-seed=%d\0A\00"
+@rand_seq_fmt = private constant [13 x i8] c"rand-seq=%d\0A\00"
+@rand_range_fmt = private constant [15 x i8] c"rand-range=%d\0A\00"
+@random_reset_fmt = private constant [17 x i8] c"random-reset=%d\0A\00"
+@random_positive_fmt = private constant [20 x i8] c"random-positive=%d\0A\00"
+@abs_fmt = private constant [18 x i8] c"abs=%d,%lld,%lld\0A\00"
+@aligned_fmt = private constant [12 x i8] c"aligned=%d\0A\00"
+@aligned_data_fmt = private constant [17 x i8] c"aligned-data=%d\0A\00"
+@aligned_bad_null_fmt = private constant [21 x i8] c"aligned-bad-null=%d\0A\00"
+@aligned_bad_errno_fmt = private constant [22 x i8] c"aligned-bad-errno=%d\0A\00"
+@aligned_size_null_fmt = private constant [22 x i8] c"aligned-size-null=%d\0A\00"
+@aligned_size_errno_fmt = private constant [23 x i8] c"aligned-size-errno=%d\0A\00"
+@reallocarray_fmt = private constant [17 x i8] c"reallocarray=%d\0A\00"
+@reallocarray_grow_fmt = private constant [22 x i8] c"reallocarray-grow=%d\0A\00"
+@reallocarray_data_fmt = private constant [22 x i8] c"reallocarray-data=%d\0A\00"
+@reallocarray_overflow_null_fmt = private constant [31 x i8] c"reallocarray-overflow-null=%d\0A\00"
+@reallocarray_overflow_errno_fmt = private constant [32 x i8] c"reallocarray-overflow-errno=%d\0A\00"
+@posix_fmt = private constant [10 x i8] c"posix=%d\0A\00"
+@posix_aligned_fmt = private constant [18 x i8] c"posix-aligned=%d\0A\00"
+@posix_data_fmt = private constant [15 x i8] c"posix-data=%d\0A\00"
+@posix_bad_fmt = private constant [14 x i8] c"posix-bad=%d\0A\00"
+@posix_bad_errno_fmt = private constant [20 x i8] c"posix-bad-errno=%d\0A\00"
+@posix_notptr_fmt = private constant [17 x i8] c"posix-notptr=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @rand()
+declare void @srand(i32)
+declare i64 @random()
+declare void @srandom(i32)
+declare i32 @abs(i32)
+declare i64 @labs(i64)
+declare i64 @llabs(i64)
+declare ptr @aligned_alloc(i64, i64)
+declare i32 @posix_memalign(ptr, i64, i64)
+declare ptr @reallocarray(ptr, i64, i64)
+
+define i32 @main() {
+entry:
+  ; The default state matches srand(1).
+  %r0 = call i32 @rand()
+  call void @srand(i32 1)
+  %r1 = call i32 @rand()
+  %default_eq = icmp eq i32 %r0, %r1
+  %default_ok = zext i1 %default_eq to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @default_fmt, i32 %default_ok)
+
+  ; srand resets the sequence and successive values differ.
+  call void @srand(i32 12345)
+  %r2 = call i32 @rand()
+  %r3 = call i32 @rand()
+  call void @srand(i32 12345)
+  %r4 = call i32 @rand()
+  %r5 = call i32 @rand()
+  %seq_eq1 = icmp eq i32 %r2, %r4
+  %seq_eq2 = icmp eq i32 %r3, %r5
+  %seq_ne = icmp ne i32 %r2, %r3
+  %seq_ok1 = and i1 %seq_eq1, %seq_eq2
+  %seq_ok = and i1 %seq_ok1, %seq_ne
+  %seq_oki = zext i1 %seq_ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @rand_seq_fmt, i32 %seq_oki)
+
+  %r2_nonneg = icmp sge i32 %r2, 0
+  %r2_max = icmp sle i32 %r2, 2147483647
+  %r3_nonneg = icmp sge i32 %r3, 0
+  %r3_max = icmp sle i32 %r3, 2147483647
+  %range_ok1 = and i1 %r2_nonneg, %r2_max
+  %range_ok2 = and i1 %r3_nonneg, %r3_max
+  %range_ok = and i1 %range_ok1, %range_ok2
+  %range_oki = zext i1 %range_ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @rand_range_fmt, i32 %range_oki)
+
+  ; srandom shares the rand state and resets it deterministically.
+  call void @srandom(i32 7)
+  %q1 = call i64 @random()
+  %q2 = call i64 @random()
+  call void @srandom(i32 7)
+  %q3 = call i64 @random()
+  %q4 = call i64 @random()
+  %q_eq1 = icmp eq i64 %q1, %q3
+  %q_eq2 = icmp eq i64 %q2, %q4
+  %q_reset = and i1 %q_eq1, %q_eq2
+  %q_reseti = zext i1 %q_reset to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @random_reset_fmt, i32 %q_reseti)
+
+  %q_nonneg = icmp sge i64 %q1, 0
+  %q_posi = zext i1 %q_nonneg to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @random_positive_fmt, i32 %q_posi)
+
+  %a = call i32 @abs(i32 -5)
+  %l = call i64 @labs(i64 -7)
+  %ll = call i64 @llabs(i64 -9)
+  %p6 = call i32 (ptr, ...) @printf(ptr @abs_fmt, i32 %a, i64 %l, i64 %ll)
+
+  ; aligned_alloc returns a usable, correctly aligned allocation.
+  %ap = call ptr @aligned_alloc(i64 64, i64 128)
+  %ap_nonnull = icmp ne ptr %ap, null
+  %ap_addr = ptrtoint ptr %ap to i64
+  %ap_mask = and i64 %ap_addr, 63
+  %ap_aligned = icmp eq i64 %ap_mask, 0
+  %ap_ok = and i1 %ap_nonnull, %ap_aligned
+  %ap_oki = zext i1 %ap_ok to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @aligned_fmt, i32 %ap_oki)
+  store i32 42, ptr %ap, align 4
+  %ap_data = load i32, ptr %ap, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @aligned_data_fmt, i32 %ap_data)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %ap_bad = call ptr @aligned_alloc(i64 3, i64 6)
+  %ap_bad_null = icmp eq ptr %ap_bad, null
+  %ap_bad_n = zext i1 %ap_bad_null to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @aligned_bad_null_fmt, i32 %ap_bad_n)
+  %ap_bad_errno = load i32, ptr %ep, align 4
+  %p10 = call i32 (ptr, ...) @printf(ptr @aligned_bad_errno_fmt,
+                                     i32 %ap_bad_errno)
+
+  store i32 0, ptr %ep, align 4
+  %ap_size = call ptr @aligned_alloc(i64 16, i64 17)
+  %ap_size_null = icmp eq ptr %ap_size, null
+  %ap_size_n = zext i1 %ap_size_null to i32
+  %p11 = call i32 (ptr, ...) @printf(ptr @aligned_size_null_fmt,
+                                     i32 %ap_size_n)
+  %ap_size_errno = load i32, ptr %ep, align 4
+  %p12 = call i32 (ptr, ...) @printf(ptr @aligned_size_errno_fmt,
+                                     i32 %ap_size_errno)
+
+  ; reallocarray allocates, grows while preserving data, and detects overflow.
+  %rp = call ptr @reallocarray(ptr null, i64 4, i64 4)
+  %rp_nonnull = icmp ne ptr %rp, null
+  %rp_n = zext i1 %rp_nonnull to i32
+  %p13 = call i32 (ptr, ...) @printf(ptr @reallocarray_fmt, i32 %rp_n)
+  store i32 42, ptr %rp, align 4
+  %rp2 = call ptr @reallocarray(ptr %rp, i64 8, i64 4)
+  %rp2_nonnull = icmp ne ptr %rp2, null
+  %rp2_data = load i32, ptr %rp2, align 4
+  %rp2_data_ok = icmp eq i32 %rp2_data, 42
+  %rp2_ok = and i1 %rp2_nonnull, %rp2_data_ok
+  %rp2_oki = zext i1 %rp2_ok to i32
+  %p14 = call i32 (ptr, ...) @printf(ptr @reallocarray_grow_fmt,
+                                     i32 %rp2_oki)
+  %p15a = call i32 (ptr, ...) @printf(ptr @reallocarray_data_fmt,
+                                      i32 %rp2_data)
+
+  store i32 0, ptr %ep, align 4
+  %rov = call ptr @reallocarray(ptr null, i64 4611686018427387904, i64 4)
+  %rov_null = icmp eq ptr %rov, null
+  %rov_n = zext i1 %rov_null to i32
+  %p15 = call i32 (ptr, ...) @printf(ptr @reallocarray_overflow_null_fmt,
+                                     i32 %rov_n)
+  %rov_errno = load i32, ptr %ep, align 4
+  %p16 = call i32 (ptr, ...) @printf(ptr @reallocarray_overflow_errno_fmt,
+                                     i32 %rov_errno)
+
+  ; posix_memalign returns its error code and leaves errno untouched.
+  %rc = call i32 @posix_memalign(ptr @memptr, i64 64, i64 100)
+  %p17 = call i32 (ptr, ...) @printf(ptr @posix_fmt, i32 %rc)
+  %mp = load ptr, ptr @memptr, align 8
+  %mp_nonnull = icmp ne ptr %mp, null
+  %mp_addr = ptrtoint ptr %mp to i64
+  %mp_mask = and i64 %mp_addr, 63
+  %mp_aligned = icmp eq i64 %mp_mask, 0
+  %mp_ok = and i1 %mp_nonnull, %mp_aligned
+  %mp_oki = zext i1 %mp_ok to i32
+  %p18 = call i32 (ptr, ...) @printf(ptr @posix_aligned_fmt, i32 %mp_oki)
+  store i32 42, ptr %mp, align 4
+  %mp_data = load i32, ptr %mp, align 4
+  %p19 = call i32 (ptr, ...) @printf(ptr @posix_data_fmt, i32 %mp_data)
+
+  store i32 0, ptr %ep, align 4
+  %rc_bad = call i32 @posix_memalign(ptr @memptr, i64 24, i64 8)
+  %p20 = call i32 (ptr, ...) @printf(ptr @posix_bad_fmt, i32 %rc_bad)
+  %bad_errno = load i32, ptr %ep, align 4
+  %p21 = call i32 (ptr, ...) @printf(ptr @posix_bad_errno_fmt,
+                                     i32 %bad_errno)
+
+  %rc_notptr = call i32 @posix_memalign(ptr @memptr, i64 4, i64 8)
+  %p22 = call i32 (ptr, ...) @printf(ptr @posix_notptr_fmt,
+                                     i32 %rc_notptr)
+  ret i32 0
+}
