@@ -1,0 +1,142 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry invalid_main %s -- 2>&1 | %FileCheck %s --check-prefix=INVALID
+
+; CHECK: getrlimit=0 cur=1 max=1
+; CHECK-NEXT: setrlimit=0
+; CHECK-NEXT: getrusage=0 utime=1 maxrss=1
+; CHECK-NEXT: statvfs=0 bsize=1 blocks=1 namemax=1
+; CHECK-NEXT: fstatvfs=0 bsize=1
+; CHECK-NEXT: pathconf=1
+; CHECK-NEXT: fpathconf=1
+; CHECK-NEXT: badrlimit=-1 errno=22
+; CHECK-NEXT: badpath=-1 errno=2
+; INVALID: UB: Invalid memory access via a pointer with nullary provenance.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.rlimit = type { i64, i64 }
+%struct.timeval = type { i64, i64 }
+%struct.rusage = type { %struct.timeval, %struct.timeval, [14 x i64] }
+%struct.statvfs = type { i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, [6 x i32] }
+
+@root = private constant [2 x i8] c"/\00"
+@missing = private constant [10 x i8] c"/nonexist\00"
+
+@rlim = global %struct.rlimit zeroinitializer, align 8
+@rlim2 = global %struct.rlimit zeroinitializer, align 8
+@rusage = global %struct.rusage zeroinitializer, align 8
+@svfs = global %struct.statvfs zeroinitializer, align 8
+@svfs2 = global %struct.statvfs zeroinitializer, align 8
+
+@fmt_getrlimit = private constant [28 x i8] c"getrlimit=%d cur=%d max=%d\0A\00"
+@fmt_setrlimit = private constant [14 x i8] c"setrlimit=%d\0A\00"
+@fmt_getrusage = private constant [33 x i8] c"getrusage=%d utime=%d maxrss=%d\0A\00"
+@fmt_statvfs = private constant [42 x i8] c"statvfs=%d bsize=%d blocks=%d namemax=%d\0A\00"
+@fmt_fstatvfs = private constant [22 x i8] c"fstatvfs=%d bsize=%d\0A\00"
+@fmt_pathconf = private constant [13 x i8] c"pathconf=%d\0A\00"
+@fmt_fpathconf = private constant [14 x i8] c"fpathconf=%d\0A\00"
+@fmt_badrlimit = private constant [23 x i8] c"badrlimit=%d errno=%d\0A\00"
+@fmt_badpath = private constant [21 x i8] c"badpath=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @getrlimit(i32, ptr)
+declare i32 @setrlimit(i32, ptr)
+declare i32 @getrusage(i32, ptr)
+declare i32 @statvfs(ptr, ptr)
+declare i32 @fstatvfs(i32, ptr)
+declare i64 @pathconf(ptr, i32)
+declare i64 @fpathconf(i32, i32)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  ; RLIMIT_NOFILE is resource 7 on Linux.
+  %gr = call i32 @getrlimit(i32 7, ptr @rlim)
+  %cur = load i64, ptr @rlim, align 8
+  %maxp = getelementptr %struct.rlimit, ptr @rlim, i64 0, i32 1
+  %max = load i64, ptr %maxp, align 8
+  %cur.ok = icmp ugt i64 %cur, 0
+  %max.ok = icmp uge i64 %max, %cur
+  %cur.i = zext i1 %cur.ok to i32
+  %max.i = zext i1 %max.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_getrlimit, i32 %gr, i32 %cur.i,
+                                    i32 %max.i)
+
+  ; Setting the current limits to their current values must succeed.
+  %sr = call i32 @setrlimit(i32 7, ptr @rlim)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_setrlimit, i32 %sr)
+
+  ; RUSAGE_SELF is 0.
+  %gu = call i32 @getrusage(i32 0, ptr @rusage)
+  %utimep = getelementptr %struct.rusage, ptr @rusage, i64 0, i32 0, i32 0
+  %utime = load i64, ptr %utimep, align 8
+  %maxrssp = getelementptr %struct.rusage, ptr @rusage, i64 0, i32 2, i64 0
+  %maxrss = load i64, ptr %maxrssp, align 8
+  %utime.ok = icmp sge i64 %utime, 0
+  %maxrss.ok = icmp sge i64 %maxrss, 0
+  %utime.i = zext i1 %utime.ok to i32
+  %maxrss.i = zext i1 %maxrss.ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_getrusage, i32 %gu, i32 %utime.i,
+                                    i32 %maxrss.i)
+
+  %st = call i32 @statvfs(ptr @root, ptr @svfs)
+  %bsize = load i64, ptr @svfs, align 8
+  %blocksp = getelementptr %struct.statvfs, ptr @svfs, i64 0, i32 2
+  %blocks = load i64, ptr %blocksp, align 8
+  %namemaxp = getelementptr %struct.statvfs, ptr @svfs, i64 0, i32 10
+  %namemax = load i64, ptr %namemaxp, align 8
+  %bsize.ok = icmp ugt i64 %bsize, 0
+  %blocks.ok = icmp ugt i64 %blocks, 0
+  %namemax.ok = icmp ugt i64 %namemax, 0
+  %bsize.i = zext i1 %bsize.ok to i32
+  %blocks.i = zext i1 %blocks.ok to i32
+  %namemax.i = zext i1 %namemax.ok to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_statvfs, i32 %st, i32 %bsize.i,
+                                    i32 %blocks.i, i32 %namemax.i)
+
+  %fd = call i32 (ptr, i32, ...) @open(ptr @root, i32 0)
+  %fs = call i32 @fstatvfs(i32 %fd, ptr @svfs2)
+  %fbsize = load i64, ptr @svfs2, align 8
+  %fbsize.ok = icmp ugt i64 %fbsize, 0
+  %fbsize.i = zext i1 %fbsize.ok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_fstatvfs, i32 %fs, i32 %fbsize.i)
+
+  ; _PC_NAME_MAX is 3 on Linux.
+  %pc = call i64 @pathconf(ptr @root, i32 3)
+  %pc.ok = icmp sgt i64 %pc, 0
+  %pc.i = zext i1 %pc.ok to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_pathconf, i32 %pc.i)
+
+  %fpc = call i64 @fpathconf(i32 %fd, i32 3)
+  %fpc.ok = icmp sgt i64 %fpc, 0
+  %fpc.i = zext i1 %fpc.ok to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_fpathconf, i32 %fpc.i)
+
+  %closed = call i32 @close(i32 %fd)
+
+  ; Invalid resource numbers fail with EINVAL.
+  %errnop = call ptr @__errno_location()
+  store i32 0, ptr %errnop, align 4
+  %bad = call i32 @getrlimit(i32 9999, ptr @rlim2)
+  %bad.errno = load i32, ptr %errnop, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_badrlimit, i32 %bad,
+                                    i32 %bad.errno)
+
+  ; Missing paths fail with ENOENT.
+  store i32 0, ptr %errnop, align 4
+  %badpath = call i64 @pathconf(ptr @missing, i32 3)
+  %badpath.errno = load i32, ptr %errnop, align 4
+  %badpath.i = trunc i64 %badpath to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_badpath, i32 %badpath.i,
+                                    i32 %badpath.errno)
+  ret i32 0
+}
+
+define i32 @invalid_main() {
+entry:
+  %r = call i32 @getrusage(i32 0, ptr null)
+  ret i32 0
+}
