@@ -1,0 +1,112 @@
+; RUN: %pllvm --ubi %s < /dev/null | %FileCheck %s
+; CHECK: ints=6 42 -17 17 10 6a 6A
+; CHECK-NEXT: str=3 hello won Z
+; CHECK-NEXT: set=3 abc 123 rest
+; CHECK-NEXT: flt=3 1.5 2.25 100 13
+; CHECK-NEXT: ptr=0x1234
+; CHECK-NEXT: lens=4 7 -2 1234567890123 42
+; CHECK-NEXT: eof=-1 mismatch=0 empty=-1
+
+@ints_in = private constant [19 x i8] c"42 -17 17 10 6a 6A\00"
+@ints_fmt = private constant [18 x i8] c"%d %i %u %o %x %X\00"
+@ints_out = private constant [27 x i8] c"ints=%d %d %d %u %o %x %X\0A\00"
+
+@d = global i32 0
+@i = global i32 0
+@u = global i32 0
+@o = global i32 0
+@x = global i32 0
+@X = global i32 0
+
+@str_in = private constant [18 x i8] c"hello wonderful Z\00"
+@str_fmt = private constant [14 x i8] c"%s %3s %*s %c\00"
+@str_out = private constant [17 x i8] c"str=%d %s %s %c\0A\00"
+@s = global [16 x i8] zeroinitializer
+@wid = global [16 x i8] zeroinitializer
+@c = global i8 0
+
+@set_in = private constant [12 x i8] c"abc123,rest\00"
+@set_fmt = private constant [12 x i8] c"%[a-z]%d,%s\00"
+@set_out = private constant [17 x i8] c"set=%d %s %d %s\0A\00"
+@set = global [16 x i8] zeroinitializer
+@set_num = global i32 0
+@set_rest = global [16 x i8] zeroinitializer
+
+@flt_in = private constant [14 x i8] c"1.5 2.25 100%\00"
+@flt_fmt = private constant [15 x i8] c"%f %lf %d%% %n\00"
+@flt_out = private constant [20 x i8] c"flt=%d %g %g %d %d\0A\00"
+@flt = global float 0.0
+@dbl = global double 0.0
+@pct = global i32 0
+@n = global i32 0
+
+@ptr_in = private constant [7 x i8] c"0x1234\00"
+@ptr_fmt = private constant [3 x i8] c"%p\00"
+@ptr_out = private constant [8 x i8] c"ptr=%p\0A\00"
+@ptr = global ptr null
+
+@lens_in = private constant [22 x i8] c"7 -2 1234567890123 42\00"
+@lens_fmt = private constant [18 x i8] c"%hhd %hd %lld %zu\00"
+@lens_out = private constant [25 x i8] c"lens=%d %d %d %lld %llu\0A\00"
+@small = global i8 0
+@shortv = global i16 0
+@big = global i64 0
+@szt = global i64 0
+
+@bad_in = private constant [4 x i8] c"xyz\00"
+@empty_in = private constant [1 x i8] c"\00"
+@int_fmt = private constant [3 x i8] c"%d\00"
+@v = global i32 0
+@eof_out = private constant [29 x i8] c"eof=%d mismatch=%d empty=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @sscanf(ptr, ptr, ...)
+declare i32 @scanf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %r1 = call i32 (ptr, ptr, ...) @sscanf(ptr @ints_in, ptr @ints_fmt, ptr @d, ptr @i, ptr @u, ptr @o, ptr @x, ptr @X)
+  %dv = load i32, ptr @d
+  %iv = load i32, ptr @i
+  %uv = load i32, ptr @u
+  %ov = load i32, ptr @o
+  %xv = load i32, ptr @x
+  %Xv = load i32, ptr @X
+  %p1 = call i32 (ptr, ...) @printf(ptr @ints_out, i32 %r1, i32 %dv, i32 %iv, i32 %uv, i32 %ov, i32 %xv, i32 %Xv)
+
+  %r2 = call i32 (ptr, ptr, ...) @sscanf(ptr @str_in, ptr @str_fmt, ptr @s, ptr @wid, ptr @c)
+  %cv = load i8, ptr @c
+  %ci = zext i8 %cv to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @str_out, i32 %r2, ptr @s, ptr @wid, i32 %ci)
+
+  %r3 = call i32 (ptr, ptr, ...) @sscanf(ptr @set_in, ptr @set_fmt, ptr @set, ptr @set_num, ptr @set_rest)
+  %sv = load i32, ptr @set_num
+  %p3 = call i32 (ptr, ...) @printf(ptr @set_out, i32 %r3, ptr @set, i32 %sv, ptr @set_rest)
+
+  %r4 = call i32 (ptr, ptr, ...) @sscanf(ptr @flt_in, ptr @flt_fmt, ptr @flt, ptr @dbl, ptr @pct, ptr @n)
+  %fv = load float, ptr @flt
+  %fd = fpext float %fv to double
+  %lv = load double, ptr @dbl
+  %pv = load i32, ptr @pct
+  %nv = load i32, ptr @n
+  %p4 = call i32 (ptr, ...) @printf(ptr @flt_out, i32 %r4, double %fd, double %lv, i32 %pv, i32 %nv)
+
+  %r5 = call i32 (ptr, ptr, ...) @sscanf(ptr @ptr_in, ptr @ptr_fmt, ptr @ptr)
+  %ptrv = load ptr, ptr @ptr
+  %p5 = call i32 (ptr, ...) @printf(ptr @ptr_out, ptr %ptrv)
+
+  %r6 = call i32 (ptr, ptr, ...) @sscanf(ptr @lens_in, ptr @lens_fmt, ptr @small, ptr @shortv, ptr @big, ptr @szt)
+  %smallv = load i8, ptr @small
+  %smalli = zext i8 %smallv to i32
+  %shortv = load i16, ptr @shortv
+  %shorti = sext i16 %shortv to i32
+  %bigv = load i64, ptr @big
+  %sztv = load i64, ptr @szt
+  %p6 = call i32 (ptr, ...) @printf(ptr @lens_out, i32 %r6, i32 %smalli, i32 %shorti, i64 %bigv, i64 %sztv)
+
+  %r7 = call i32 (ptr, ptr, ...) @sscanf(ptr @bad_in, ptr @int_fmt, ptr @v)
+  %r8 = call i32 (ptr, ptr, ...) @sscanf(ptr @empty_in, ptr @int_fmt, ptr @v)
+  %r9 = call i32 (ptr, ...) @scanf(ptr @int_fmt, ptr @v)
+  %p7 = call i32 (ptr, ...) @printf(ptr @eof_out, i32 %r9, i32 %r7, i32 %r8)
+  ret i32 0
+}
