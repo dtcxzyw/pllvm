@@ -1,0 +1,107 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry bad_mode %s -- 2>&1 | %FileCheck %s --check-prefix=BADMODE
+; RUN: %not %pllvm --ubi --ubi-entry null_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULLPATH
+; RUN: %not %pllvm --ubi --ubi-entry zero_fgets %s -- 2>&1 | %FileCheck %s --check-prefix=ZEROFGETS
+; RUN: %not %pllvm --ubi --ubi-entry bad_whence %s -- 2>&1 | %FileCheck %s --check-prefix=BADWHENCE
+; RUN: %not %pllvm --ubi --ubi-entry bad_setvbuf %s -- 2>&1 | %FileCheck %s --check-prefix=BADSETVBUF
+; RUN: %not %pllvm --ubi --ubi-entry null_fread %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFREAD
+; RUN: %not %pllvm --ubi --ubi-entry null_getdelim %s -- 2>&1 | %FileCheck %s --check-prefix=NULLGETDELIM
+
+; CHECK: fread0=0
+; CHECK-NEXT: seek=0
+; CHECK-NEXT: setvbuf=0
+; BADMODE: UB: fopen: invalid mode string.
+; NULLPATH: UB: fopen: null path pointer.
+; ZEROFGETS: UB: fgets: non-positive buffer size.
+; BADWHENCE: UB: fseek: invalid whence.
+; BADSETVBUF: UB: setvbuf: invalid mode.
+; NULLFREAD: UB: fread: null buffer pointer.
+; NULLGETDELIM: UB: getdelim: null line pointer.
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@mode_r = private constant [2 x i8] c"r\00"
+@mode_w = private constant [2 x i8] c"w\00"
+@badmode = private constant [3 x i8] c"rq\00"
+@empty = private constant [1 x i8] zeroinitializer
+@buf = global [8 x i8] zeroinitializer, align 8
+@cap = global i64 0, align 8
+@line = global ptr null, align 8
+@fmt_fread = private constant [11 x i8] c"fread0=%d\0A\00"
+@fmt_seek = private constant [9 x i8] c"seek=%d\0A\00"
+@fmt_setvbuf = private constant [12 x i8] c"setvbuf=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
+declare ptr @fgets(ptr, i32, ptr)
+declare i32 @fseek(ptr, i64, i32)
+declare i32 @setvbuf(ptr, ptr, i32, i64)
+declare i64 @getdelim(ptr, ptr, i32, ptr)
+
+define i32 @main() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %r = call i64 @fread(ptr @buf, i64 0, i64 0, ptr %f)
+  %ri = trunc i64 %r to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_fread, i32 %ri)
+
+  %g = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %seek = call i32 @fseek(ptr %g, i64 0, i32 0)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_seek, i32 %seek)
+  %c1 = call i32 @fclose(ptr %g)
+
+  %h = call ptr @fopen(ptr @devnull, ptr @mode_w)
+  %sv = call i32 @setvbuf(ptr %h, ptr null, i32 2, i64 0)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_setvbuf, i32 %sv)
+  %c2 = call i32 @fclose(ptr %h)
+  %c3 = call i32 @fclose(ptr %f)
+  ret i32 0
+}
+
+define i32 @bad_mode() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @badmode)
+  ret i32 0
+}
+
+define i32 @null_path() {
+entry:
+  %f = call ptr @fopen(ptr null, ptr @mode_r)
+  ret i32 0
+}
+
+define i32 @zero_fgets() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %s = call ptr @fgets(ptr @buf, i32 0, ptr %f)
+  ret i32 0
+}
+
+define i32 @bad_whence() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %s = call i32 @fseek(ptr %f, i64 0, i32 7)
+  ret i32 0
+}
+
+define i32 @bad_setvbuf() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_w)
+  %s = call i32 @setvbuf(ptr %f, ptr null, i32 9, i64 0)
+  ret i32 0
+}
+
+define i32 @null_fread() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %r = call i64 @fread(ptr null, i64 0, i64 0, ptr %f)
+  ret i32 0
+}
+
+define i32 @null_getdelim() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %r = call i64 @getdelim(ptr null, ptr @cap, i32 10, ptr %f)
+  ret i32 0
+}

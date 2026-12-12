@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/Support/Alignment.h"
@@ -25,12 +27,43 @@ using llvm::ubi::MemAllocKind;
 using llvm::ubi::MemInitKind;
 using llvm::ubi::MemoryObject;
 
+/// Returns true if \p Mode is one of the mode strings accepted by fopen and
+/// freopen on Linux. The first character selects the open mode; the remaining
+/// characters may request binary mode, exclusive creation, close-on-exec, and
+/// the standards-defined update mode.
+static bool isValidStreamMode(llvm::StringRef Mode) {
+  if (Mode.empty())
+    return false;
+  if (Mode.front() != 'r' && Mode.front() != 'w' && Mode.front() != 'a')
+    return false;
+
+  unsigned PlusCount = 0;
+  for (char C : Mode.drop_front()) {
+    if (C == '+') {
+      if (++PlusCount > 1)
+        return false;
+      continue;
+    }
+    if (C != 'b' && C != 'c' && C != 'e' && C != 'm' && C != 'x')
+      return false;
+  }
+  return true;
+}
+
 std::optional<AnyValue> Libc::fopen(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "fopen", "path", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "fopen", "mode", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Path = Exec.readCString(Args[0].asPointer());
   auto Mode = Exec.readCString(Args[1].asPointer());
   if (!Path || !Mode)
     return AnyValue::poison();
+  if (!isValidStreamMode(*Mode)) {
+    Exec.reportImmediateUB() << "fopen: invalid mode string.";
+    return AnyValue::poison();
+  }
 
   errno = 0;
   std::FILE *File = std::fopen(Path->c_str(), Mode->c_str());
@@ -98,6 +131,8 @@ std::optional<AnyValue> Libc::fread(ArrayRef<AnyValue> Args,
 
   uint64_t Size = Args[1].asInteger().getZExtValue();
   uint64_t Count = Args[2].asInteger().getZExtValue();
+  if (!checkNonNullPointer(Args[0], "fread", "buffer", Exec, Ctx))
+    return AnyValue::poison();
   if (Size == 0 || Count == 0)
     return AnyValue(APInt(getSizeTBits(), 0));
   if (Count > UINT64_MAX / Size) {
@@ -119,13 +154,18 @@ std::optional<AnyValue> Libc::fread(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::fgets(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "fgets", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+
   std::FILE *File = getFile(Args[2], Exec);
   if (!File)
     return AnyValue::poison();
 
   int Size = static_cast<int>(Args[1].asInteger().getSExtValue());
-  if (Size <= 0)
-    return nullPointer();
+  if (Size <= 0) {
+    Exec.reportImmediateUB() << "fgets: non-positive buffer size.";
+    return AnyValue::poison();
+  }
 
   std::vector<char> Buffer(static_cast<size_t>(Size));
   if (!std::fgets(Buffer.data(), Size, File))
@@ -183,6 +223,10 @@ std::optional<AnyValue> Libc::fseek(ArrayRef<AnyValue> Args,
 
   long Offset = static_cast<long>(Args[1].asInteger().getSExtValue());
   int Whence = static_cast<int>(Args[2].asInteger().getSExtValue());
+  if (Whence != SEEK_SET && Whence != SEEK_CUR && Whence != SEEK_END) {
+    Exec.reportImmediateUB() << "fseek: invalid whence.";
+    return AnyValue::poison();
+  }
   errno = 0;
   int Result = std::fseek(File, Offset, Whence);
   if (Result != 0 && errno != 0)
@@ -230,6 +274,10 @@ std::optional<AnyValue> Libc::setvbuf(ArrayRef<AnyValue> Args,
 
   int Mode = static_cast<int>(Args[2].asInteger().getSExtValue());
   uint64_t Size = Args[3].asInteger().getZExtValue();
+  if (Mode != _IOFBF && Mode != _IOLBF && Mode != _IONBF) {
+    Exec.reportImmediateUB() << "setvbuf: invalid mode.";
+    return AnyValue::poison();
+  }
   const auto &Buffer = Args[1].asPointer();
   if (!Buffer.isNullPtr(0, Ctx.getDataLayout()) && Size != 0) {
     auto [Obj, Offset] =
@@ -258,6 +306,10 @@ std::optional<AnyValue> Libc::freopen(ArrayRef<AnyValue> Args,
   auto Mode = Exec.readCString(Args[1].asPointer());
   if (!Mode)
     return AnyValue::poison();
+  if (!isValidStreamMode(*Mode)) {
+    Exec.reportImmediateUB() << "freopen: invalid mode string.";
+    return AnyValue::poison();
+  }
 
   std::FILE *File = getFile(Args[2], Exec);
   MemoryObject *Token = getFileObject(Args[2], Exec);
@@ -301,6 +353,9 @@ std::optional<AnyValue> Libc::getdelim(ArrayRef<AnyValue> Args,
 
   std::FILE *File = getFile(Args[3], Exec);
   if (!File)
+    return AnyValue::poison();
+  if (!checkNonNullPointer(Args[0], "getdelim", "line", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "getdelim", "size", Exec, Ctx))
     return AnyValue::poison();
 
   unsigned SizeBits = static_cast<unsigned>(SizeInfo->Size * 8);
