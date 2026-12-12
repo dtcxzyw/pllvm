@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -49,6 +51,11 @@ constexpr int NlRadixChar = 65536;
 constexpr int NlThouSep = 65537;
 constexpr int NlCrncyStr = 262159;
 
+// Linux LC_* category values, including the GNU categories after LC_ALL. The
+// guest ABI uses these values on every libc that pllvm currently models.
+constexpr int64_t LcCtype = 0;
+constexpr int64_t LcIdentification = 12;
+
 // The C locale name and the nl_langinfo(CODESET) spelling are kept in one
 // place so that the two interfaces stay consistent.
 constexpr char CLocaleName[] = "C";
@@ -78,6 +85,28 @@ struct State {
 static State &getState(Context &Ctx) {
   static llvm::DenseMap<const Context *, State> States;
   return States[&Ctx];
+}
+
+/// Returns the live conversion handle named by \p Arg. Reports undefined
+/// behavior for an invalid, stale, or wrong-kind descriptor.
+static IconvHandle *getIconvHandle(Context &Ctx, State &S, const AnyValue &Arg,
+                                   StringRef Function, ExecutorBase &Exec) {
+  const auto &Ptr = Arg.asPointer();
+  auto It = S.Iconvs.find(Ptr.address().getZExtValue());
+  if (It == S.Iconvs.end()) {
+    Exec.reportImmediateUB() << Function << ": invalid conversion descriptor.";
+    return nullptr;
+  }
+
+  MemoryObject *Obj = Ctx.checkProvenance(
+      Ptr, [](const llvm::ubi::Provenance &) { return true; });
+  if (!Obj || Ptr.address() != Obj->getAddress() ||
+      Obj != It->second.Token.get() || Obj->getName() != "iconv_open" ||
+      !Obj->isHeapAllocated() || Obj->getState() != MemoryObjectState::Alive) {
+    Exec.reportImmediateUB() << Function << ": invalid conversion descriptor.";
+    return nullptr;
+  }
+  return &It->second;
 }
 
 /// Allocates a guest string with global lifetime. Returns null when the
@@ -146,8 +175,10 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
 
   auto HandleSetlocale = [&]() -> std::optional<AnyValue> {
     int64_t Category = Args[0].asInteger().getSExtValue();
-    if (Category < 0 || Category > 6)
-      return nullPointer();
+    if (Category < LcCtype || Category > LcIdentification) {
+      Exec.reportImmediateUB() << "setlocale: invalid category.";
+      return AnyValue::poison();
+    }
 
     State &S = getState(Ctx);
     if (Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
@@ -246,8 +277,8 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
     case NlThouSep:
     case NlCrncyStr:
     default:
-      // THOUSEP and CRNCYSTR are empty in the C locale. Unknown items also
-      // return an empty string.
+      // THOUSEP and CRNCYSTR are empty in the C locale. POSIX defines an
+      // empty string for any invalid item, so unknown items are not UB.
       Result = ensureGuestString(Ctx, S.Locale.Empty, "nl_langinfo", "");
       break;
     }
@@ -259,10 +290,18 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
   };
 
   auto HandleIconvOpen = [&]() -> std::optional<AnyValue> {
+    if (!checkNonNullPointer(Args[0], "iconv_open", "tocode", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "iconv_open", "fromcode", Exec, Ctx))
+      return AnyValue::poison();
+
     auto ToCode = Exec.readCString(Args[0].asPointer());
     auto FromCode = Exec.readCString(Args[1].asPointer());
     if (!ToCode || !FromCode)
       return AnyValue::poison();
+    if (ToCode->empty() || FromCode->empty()) {
+      setErrno(ErrnoInvalid);
+      return allOnesPointer(Ctx);
+    }
 
     errno = 0;
     iconv_t Host = ::iconv_open(ToCode->c_str(), FromCode->c_str());
@@ -298,13 +337,10 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
     }
 
     State &S = getState(Ctx);
-    auto It = S.Iconvs.find(Args[0].asPointer().address().getZExtValue());
-    if (It == S.Iconvs.end() ||
-        It->second.Token->getState() != MemoryObjectState::Alive) {
-      setErrno(ErrnoBadFd);
-      return AnyValue(APInt::getAllOnes(getSizeTBits()));
-    }
-    iconv_t Host = It->second.Host;
+    IconvHandle *Handle = getIconvHandle(Ctx, S, Args[0], "iconv", Exec);
+    if (!Handle)
+      return AnyValue::poison();
+    iconv_t Host = Handle->Host;
 
     unsigned SizeBits = getSizeTBits();
     auto SizeAlign = Align(SizeInfo->Align);
@@ -314,16 +350,13 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
 
     auto AllOnes = [&]() { return AnyValue(APInt::getAllOnes(SizeBits)); };
 
-    // A null input buffer resets the conversion state.
-    if (Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
-      errno = 0;
-      size_t Result = ::iconv(Host, nullptr, nullptr, nullptr, nullptr);
-      if (Result == static_cast<size_t>(-1)) {
-        setErrno(errno != 0 ? errno : ErrnoInvalid);
-        return AllOnes();
-      }
-      return AnyValue(APInt(SizeBits, Result));
-    }
+    // The pointer and count arguments are all required. The pointer slots are
+    // written back with the converted range.
+    if (!checkNonNullPointer(Args[1], "iconv", "input", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "iconv", "input size", Exec, Ctx) ||
+        !checkNonNullPointer(Args[3], "iconv", "output", Exec, Ctx) ||
+        !checkNonNullPointer(Args[4], "iconv", "output size", Exec, Ctx))
+      return AnyValue::poison();
 
     auto LoadSize = [&](unsigned Index) -> std::optional<uint64_t> {
       AnyValue Value = Exec.load(Args[Index], SizeAlign, SizeTy, true);
@@ -346,6 +379,11 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
 
     if ((*InPtrSlot).asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+      if (*InLeft != 0) {
+        Exec.reportImmediateUB() << "iconv: null input buffer.";
+        return AnyValue::poison();
+      }
+      // A null *inbuf resets the conversion state.
       errno = 0;
       size_t Result = ::iconv(Host, nullptr, nullptr, nullptr, nullptr);
       if (Result == static_cast<size_t>(-1)) {
@@ -356,6 +394,12 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
     }
 
     if ((*OutPtrSlot).asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+      if (*OutLeft != 0) {
+        Exec.reportImmediateUB() << "iconv: null output buffer.";
+        return AnyValue::poison();
+      }
+      // The host may dereference the output pointer even when no output space
+      // is available, so report the defined EINVAL failure instead.
       setErrno(ErrnoInvalid);
       return AllOnes();
     }
@@ -424,18 +468,23 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
 
   auto HandleIconvClose = [&]() -> std::optional<AnyValue> {
     State &S = getState(Ctx);
-    auto It = S.Iconvs.find(Args[0].asPointer().address().getZExtValue());
-    if (It == S.Iconvs.end() ||
-        It->second.Token->getState() != MemoryObjectState::Alive) {
+    const auto &Ptr = Args[0].asPointer();
+    // A null descriptor has the defined EBADF failure.
+    if (Ptr.isNullPtr(0, Ctx.getDataLayout())) {
       setErrno(ErrnoBadFd);
       return AnyValue(
           APInt(Exec.getIntSize(), static_cast<uint64_t>(-1), true));
     }
 
-    int Result = ::iconv_close(It->second.Host);
+    uint64_t Key = Ptr.address().getZExtValue();
+    IconvHandle *Handle = getIconvHandle(Ctx, S, Args[0], "iconv_close", Exec);
+    if (!Handle)
+      return AnyValue::poison();
+
+    int Result = ::iconv_close(Handle->Host);
     int HostError = errno;
-    IntrusiveRefCntPtr<MemoryObject> Token = std::move(It->second.Token);
-    S.Iconvs.erase(It);
+    IntrusiveRefCntPtr<MemoryObject> Token = std::move(Handle->Token);
+    S.Iconvs.erase(Key);
 
     if (!Ctx.free(*Token)) {
       Exec.reportImmediateUB() << "iconv_close: failed to release token.";

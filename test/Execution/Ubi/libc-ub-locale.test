@@ -1,0 +1,189 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry setlocale_bad_category %s -- 2>&1 | %FileCheck %s --check-prefix=BADCATEGORY
+; RUN: %not %pllvm --ubi --ubi-entry iconv_open_null_tocode %s -- 2>&1 | %FileCheck %s --check-prefix=NULLTOCODE
+; RUN: %not %pllvm --ubi --ubi-entry iconv_null_inbuf_slot %s -- 2>&1 | %FileCheck %s --check-prefix=NULLINBUFSLOT
+; RUN: %not %pllvm --ubi --ubi-entry iconv_null_input_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULLINPUT
+; RUN: %not %pllvm --ubi --ubi-entry iconv_null_output_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULLOUTPUT
+; RUN: %not %pllvm --ubi --ubi-entry iconv_stale_descriptor %s -- 2>&1 | %FileCheck %s --check-prefix=STALE
+; RUN: %not %pllvm --ubi --ubi-entry iconv_close_stale %s -- 2>&1 | %FileCheck %s --check-prefix=STALECLOSE
+
+; CHECK: query=C
+; CHECK-NEXT: set=C
+; CHECK-NEXT: dp=.
+; CHECK-NEXT: ts=
+; CHECK-NEXT: unsupported=
+; CHECK-NEXT: open=0
+; CHECK-NEXT: iconv=0 inleft=0 outleft=11 cmp=0
+; CHECK-NEXT: close=0
+; CHECK-NEXT: open2=0
+; CHECK-NEXT: iconv2=0 inleft=0 outleft=11 cmp=0
+; CHECK-NEXT: close2=0
+; CHECK-NEXT: badclose=-1 errno=9
+; BADCATEGORY: UB: setlocale: invalid category.
+; NULLTOCODE: UB: iconv_open: null tocode pointer.
+; NULLINBUFSLOT: UB: iconv: null input pointer.
+; NULLINPUT: UB: iconv: null input buffer.
+; NULLOUTPUT: UB: iconv: null output buffer.
+; STALE: UB: iconv: invalid conversion descriptor.
+; STALECLOSE: UB: iconv_close: invalid conversion descriptor.
+
+@c = private constant [2 x i8] c"C\00"
+@text = private constant [6 x i8] c"hello\00"
+@utf8 = private constant [6 x i8] c"UTF-8\00"
+@ascii = private constant [9 x i8] c"US-ASCII\00"
+
+@out = global [16 x i8] zeroinitializer, align 8
+@inptr = global ptr null, align 8
+@outptr = global ptr null, align 8
+@inleft = global i64 0, align 8
+@outleft = global i64 0, align 8
+
+@fmt_query = private constant [10 x i8] c"query=%s\0A\00"
+@fmt_set = private constant [8 x i8] c"set=%s\0A\00"
+@fmt_dp = private constant [7 x i8] c"dp=%s\0A\00"
+@fmt_ts = private constant [7 x i8] c"ts=%s\0A\00"
+@fmt_unsupported = private constant [16 x i8] c"unsupported=%s\0A\00"
+@fmt_open = private constant [9 x i8] c"open=%d\0A\00"
+@fmt_iconv = private constant [44 x i8] c"iconv=%lld inleft=%lld outleft=%lld cmp=%d\0A\00"
+@fmt_close = private constant [10 x i8] c"close=%d\0A\00"
+@fmt_open2 = private constant [10 x i8] c"open2=%d\0A\00"
+@fmt_iconv2 = private constant [45 x i8] c"iconv2=%lld inleft=%lld outleft=%lld cmp=%d\0A\00"
+@fmt_close2 = private constant [11 x i8] c"close2=%d\0A\00"
+@fmt_badclose = private constant [22 x i8] c"badclose=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @setlocale(i32, ptr)
+declare ptr @localeconv()
+declare ptr @nl_langinfo(i32)
+declare ptr @iconv_open(ptr, ptr)
+declare i64 @iconv(ptr, ptr, ptr, ptr, ptr)
+declare i32 @iconv_close(ptr)
+declare i32 @strcmp(ptr, ptr)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  ; Querying and setting the C locale.
+  %query = call ptr @setlocale(i32 6, ptr null)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_query, ptr %query)
+
+  %set = call ptr @setlocale(i32 0, ptr @c)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_set, ptr %set)
+
+  ; localeconv exposes the C locale's decimal point and thousands separator.
+  %lconv = call ptr @localeconv()
+  %dp = load ptr, ptr %lconv, align 8
+  %tsp = getelementptr { ptr, ptr }, ptr %lconv, i64 0, i32 1
+  %ts = load ptr, ptr %tsp, align 8
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_dp, ptr %dp)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_ts, ptr %ts)
+
+  ; PM_STR is a valid nl_item that has no value in the C locale.
+  %pm = call ptr @nl_langinfo(i32 131111)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_unsupported, ptr %pm)
+
+  ; Convert UTF-8 "hello" to US-ASCII.
+  store ptr @text, ptr @inptr, align 8
+  store i64 5, ptr @inleft, align 8
+  store ptr @out, ptr @outptr, align 8
+  store i64 16, ptr @outleft, align 8
+  %cd = call ptr @iconv_open(ptr @ascii, ptr @utf8)
+  %cdbad = icmp eq ptr %cd, inttoptr (i64 -1 to ptr)
+  %cdbadint = zext i1 %cdbad to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_open, i32 %cdbadint)
+  %converted = call i64 @iconv(ptr %cd, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  %cmp = call i32 @strcmp(ptr @out, ptr @text)
+  %inleft1 = load i64, ptr @inleft, align 8
+  %outleft1 = load i64, ptr @outleft, align 8
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_iconv, i64 %converted, i64 %inleft1, i64 %outleft1, i32 %cmp)
+  %closed = call i32 @iconv_close(ptr %cd)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_close, i32 %closed)
+
+  ; Convert US-ASCII "hello" to UTF-8.
+  store ptr @text, ptr @inptr, align 8
+  store i64 5, ptr @inleft, align 8
+  store ptr @out, ptr @outptr, align 8
+  store i64 16, ptr @outleft, align 8
+  %cd2 = call ptr @iconv_open(ptr @utf8, ptr @ascii)
+  %cdbad2 = icmp eq ptr %cd2, inttoptr (i64 -1 to ptr)
+  %cdbadint2 = zext i1 %cdbad2 to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_open2, i32 %cdbadint2)
+  %converted2 = call i64 @iconv(ptr %cd2, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  %cmp2 = call i32 @strcmp(ptr @out, ptr @text)
+  %inleft2 = load i64, ptr @inleft, align 8
+  %outleft2 = load i64, ptr @outleft, align 8
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_iconv2, i64 %converted2, i64 %inleft2, i64 %outleft2, i32 %cmp2)
+  %closed2 = call i32 @iconv_close(ptr %cd2)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_close2, i32 %closed2)
+
+  ; A null descriptor has the defined EBADF failure.
+  %badclose = call i32 @iconv_close(ptr null)
+  %errp = call ptr @__errno_location()
+  %err = load i32, ptr %errp, align 4
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_badclose, i32 %badclose, i32 %err)
+  ret i32 0
+}
+
+define i32 @setlocale_bad_category() {
+entry:
+  %r = call ptr @setlocale(i32 99, ptr null)
+  ret i32 0
+}
+
+define i32 @iconv_open_null_tocode() {
+entry:
+  %cd = call ptr @iconv_open(ptr null, ptr @utf8)
+  ret i32 0
+}
+
+define i32 @iconv_null_inbuf_slot() {
+entry:
+  %cd = call ptr @iconv_open(ptr @utf8, ptr @utf8)
+  store i64 0, ptr @inleft, align 8
+  store ptr @out, ptr @outptr, align 8
+  store i64 16, ptr @outleft, align 8
+  %r = call i64 @iconv(ptr %cd, ptr null, ptr @inleft, ptr @outptr, ptr @outleft)
+  ret i32 0
+}
+
+define i32 @iconv_null_input_buffer() {
+entry:
+  %cd = call ptr @iconv_open(ptr @utf8, ptr @utf8)
+  store ptr null, ptr @inptr, align 8
+  store i64 1, ptr @inleft, align 8
+  store ptr @out, ptr @outptr, align 8
+  store i64 16, ptr @outleft, align 8
+  %r = call i64 @iconv(ptr %cd, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  ret i32 0
+}
+
+define i32 @iconv_null_output_buffer() {
+entry:
+  %cd = call ptr @iconv_open(ptr @utf8, ptr @utf8)
+  store ptr @text, ptr @inptr, align 8
+  store i64 5, ptr @inleft, align 8
+  store ptr null, ptr @outptr, align 8
+  store i64 16, ptr @outleft, align 8
+  %r = call i64 @iconv(ptr %cd, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  ret i32 0
+}
+
+define i32 @iconv_stale_descriptor() {
+entry:
+  %cd = call ptr @iconv_open(ptr @utf8, ptr @utf8)
+  %closed = call i32 @iconv_close(ptr %cd)
+  store ptr @text, ptr @inptr, align 8
+  store i64 5, ptr @inleft, align 8
+  store ptr @out, ptr @outptr, align 8
+  store i64 16, ptr @outleft, align 8
+  %r = call i64 @iconv(ptr %cd, ptr @inptr, ptr @inleft, ptr @outptr, ptr @outleft)
+  ret i32 0
+}
+
+define i32 @iconv_close_stale() {
+entry:
+  %cd = call ptr @iconv_open(ptr @utf8, ptr @utf8)
+  %first = call i32 @iconv_close(ptr %cd)
+  %second = call i32 @iconv_close(ptr %cd)
+  ret i32 0
+}
