@@ -31,6 +31,17 @@ becomes `argv[0]`, and arguments after `--` become `argv[1..]`:
 pllvm ubi --bin coremark -- 0x0 0x0 0x66 1000 7 1 2000
 ```
 
+The build also provides `llubi-ext`, a standalone driver for the same
+interpreter. It takes one LLVM IR module, accepts the command-line options of
+LLVM's `llubi`, and links pllvm's libc shims:
+
+```sh
+llubi-ext --entry-function main program.ll arg1 arg2
+```
+
+`llubi-ext` is available with LLVM 24 and newer and does not depend on the
+pllvm compiler frontend or module syntax.
+
 `pllvm test` uses the generated test harness for `#[test]` functions. The first
 positional argument filters test names; `--lib` selects library unit tests,
 `--tests` selects integration tests, and `--test NAME` selects one integration

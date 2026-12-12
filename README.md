@@ -63,6 +63,9 @@ macro at compile time. Generated code carries no template or macro machinery.
 - A package tool that resolves dependencies, builds modules, links binaries,
   and runs tests and benchmarks.
 - `portc`, which turns an existing C build into a pllvm package.
+- `llubi-ext`, a standalone UB-aware interpreter for a single LLVM IR module.
+  It accepts the same command-line options as LLVM's `llubi` and adds the
+  bundled libc and POSIX shims.
 
 ## Build from source
 
@@ -77,6 +80,19 @@ cmake --preset dev
 cmake --build --preset dev
 ./build/dev/bin/pllvm --version
 ```
+
+With LLVM 24 or newer, the build also produces `llubi-ext` next to `pllvm`.
+It takes one LLVM IR module, mirrors upstream `llubi`'s options, and runs the
+program with pllvm's libc and POSIX extensions:
+
+```sh
+./build/dev/bin/llubi-ext --entry-function main program.ll arg1 arg2
+./build/dev/bin/llubi-ext --help
+```
+
+`llubi-ext` is part of the default `all` target and can also be built on its
+own with `cmake --build --preset dev --target llubi-ext`. It links only the
+UB-aware interpreter library, not the pllvm compiler frontend.
 
 The setup scripts are idempotent and install the pinned LLVM/clang, uv, the
 Python tooling environment, GoogleTest, and the pre-commit hook. The `release`,
