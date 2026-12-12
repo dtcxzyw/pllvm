@@ -15,7 +15,7 @@ Handle Builder::integerType(unsigned Bits) {
     P->setError("invalid integer bit width");
     return InvalidHandle;
   }
-  return P->Store.addType(llvm::IntegerType::get(Module->getContext(), Bits));
+  return P->Store.addType(IntegerType::get(Module->getContext(), Bits));
 }
 
 Handle Builder::floatType(unsigned Kind) {
@@ -50,8 +50,7 @@ Handle Builder::floatType(unsigned Kind) {
 }
 
 Handle Builder::pointerType(unsigned AddressSpace) {
-  return P->Store.addType(
-      llvm::PointerType::get(Module->getContext(), AddressSpace));
+  return P->Store.addType(PointerType::get(Module->getContext(), AddressSpace));
 }
 
 Handle Builder::arrayType(Handle Element, uint64_t Count) {
@@ -60,7 +59,7 @@ Handle Builder::arrayType(Handle Element, uint64_t Count) {
     P->setError("invalid array element type handle");
     return InvalidHandle;
   }
-  return P->Store.addType(llvm::ArrayType::get(Type, Count));
+  return P->Store.addType(ArrayType::get(Type, Count));
 }
 
 Handle Builder::vectorType(Handle Element, uint64_t Count, bool Scalable) {
@@ -85,10 +84,9 @@ Handle Builder::structType(ArrayRef<Handle> Fields, bool Packed,
     }
     FieldTypes.push_back(Type);
   }
-  llvm::StructType *Type =
-      Name.empty()
-          ? llvm::StructType::get(Module->getContext(), FieldTypes, Packed)
-          : llvm::StructType::create(Module->getContext(), Name);
+  StructType *Type =
+      Name.empty() ? StructType::get(Module->getContext(), FieldTypes, Packed)
+                   : StructType::create(Module->getContext(), Name);
   if (!Name.empty())
     Type->setBody(FieldTypes, Packed);
   return P->Store.addType(Type);

@@ -29,32 +29,32 @@ using namespace llvm;
 
 namespace pllvm::lowering {
 
-llvm::GlobalValue::LinkageTypes toLLVMLinkage(semir::Linkage Linkage) {
+GlobalValue::LinkageTypes toLLVMLinkage(semir::Linkage Linkage) {
   switch (Linkage) {
   case semir::Linkage::External:
-    return llvm::GlobalValue::ExternalLinkage;
+    return GlobalValue::ExternalLinkage;
   case semir::Linkage::AvailableExternally:
-    return llvm::GlobalValue::AvailableExternallyLinkage;
+    return GlobalValue::AvailableExternallyLinkage;
   case semir::Linkage::LinkOnceAny:
-    return llvm::GlobalValue::LinkOnceAnyLinkage;
+    return GlobalValue::LinkOnceAnyLinkage;
   case semir::Linkage::LinkOnceODR:
-    return llvm::GlobalValue::LinkOnceODRLinkage;
+    return GlobalValue::LinkOnceODRLinkage;
   case semir::Linkage::WeakAny:
-    return llvm::GlobalValue::WeakAnyLinkage;
+    return GlobalValue::WeakAnyLinkage;
   case semir::Linkage::WeakODR:
-    return llvm::GlobalValue::WeakODRLinkage;
+    return GlobalValue::WeakODRLinkage;
   case semir::Linkage::Appending:
-    return llvm::GlobalValue::AppendingLinkage;
+    return GlobalValue::AppendingLinkage;
   case semir::Linkage::Internal:
-    return llvm::GlobalValue::InternalLinkage;
+    return GlobalValue::InternalLinkage;
   case semir::Linkage::Private:
-    return llvm::GlobalValue::PrivateLinkage;
+    return GlobalValue::PrivateLinkage;
   case semir::Linkage::ExternalWeak:
-    return llvm::GlobalValue::ExternalWeakLinkage;
+    return GlobalValue::ExternalWeakLinkage;
   case semir::Linkage::Common:
-    return llvm::GlobalValue::CommonLinkage;
+    return GlobalValue::CommonLinkage;
   }
-  return llvm::GlobalValue::ExternalLinkage;
+  return GlobalValue::ExternalLinkage;
 }
 
 const fltSemantics &getFloatSemantics(semir::FloatKind Kind) {
@@ -77,31 +77,30 @@ const fltSemantics &getFloatSemantics(semir::FloatKind Kind) {
   llvm_unreachable("unknown float kind");
 }
 
-llvm::GlobalValue::ThreadLocalMode toLLVMTLSModel(semir::TLSModel Model) {
+GlobalValue::ThreadLocalMode toLLVMTLSModel(semir::TLSModel Model) {
   switch (Model) {
   case semir::TLSModel::GeneralDynamic:
-    return llvm::GlobalValue::GeneralDynamicTLSModel;
+    return GlobalValue::GeneralDynamicTLSModel;
   case semir::TLSModel::LocalDynamic:
-    return llvm::GlobalValue::LocalDynamicTLSModel;
+    return GlobalValue::LocalDynamicTLSModel;
   case semir::TLSModel::InitialExec:
-    return llvm::GlobalValue::InitialExecTLSModel;
+    return GlobalValue::InitialExecTLSModel;
   case semir::TLSModel::LocalExec:
-    return llvm::GlobalValue::LocalExecTLSModel;
+    return GlobalValue::LocalExecTLSModel;
   }
-  return llvm::GlobalValue::GeneralDynamicTLSModel;
+  return GlobalValue::GeneralDynamicTLSModel;
 }
 
-llvm::GlobalValue::VisibilityTypes
-toLLVMVisibility(semir::Visibility Visibility) {
+GlobalValue::VisibilityTypes toLLVMVisibility(semir::Visibility Visibility) {
   switch (Visibility) {
   case semir::Visibility::Default:
-    return llvm::GlobalValue::DefaultVisibility;
+    return GlobalValue::DefaultVisibility;
   case semir::Visibility::Hidden:
-    return llvm::GlobalValue::HiddenVisibility;
+    return GlobalValue::HiddenVisibility;
   case semir::Visibility::Protected:
-    return llvm::GlobalValue::ProtectedVisibility;
+    return GlobalValue::ProtectedVisibility;
   }
-  return llvm::GlobalValue::DefaultVisibility;
+  return GlobalValue::DefaultVisibility;
 }
 
 static bool hasModuleFlag(llvm::Module &Module, StringRef Key) {
@@ -130,22 +129,20 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
   llvm::Function *LlvmFn = Functions[Id.getRawEncoding()];
   if (!LlvmFn)
     return;
-  LlvmFn->setLinkage(
-      static_cast<llvm::GlobalValue::LinkageTypes>(Function.Link));
+  LlvmFn->setLinkage(static_cast<GlobalValue::LinkageTypes>(Function.Link));
   LlvmFn->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(Function.Vis));
+      static_cast<GlobalValue::VisibilityTypes>(Function.Vis));
   LlvmFn->setCallingConv(static_cast<llvm::CallingConv::ID>(Function.CC));
   LlvmFn->setDLLStorageClass(
-      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
-          Function.DLLStorage));
+      static_cast<GlobalValue::DLLStorageClassTypes>(Function.DLLStorage));
   LlvmFn->setDSOLocal(Function.DsoLocal ||
                       Function.Link == semir::Linkage::Internal ||
                       Function.Link == semir::Linkage::Private ||
                       Function.Vis != semir::Visibility::Default);
   LlvmFn->setUnnamedAddr(
-      Function.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
-      : Function.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
-                                  : llvm::GlobalValue::UnnamedAddr::None);
+      Function.UnnamedAddr == 1   ? GlobalValue::UnnamedAddr::Global
+      : Function.UnnamedAddr == 2 ? GlobalValue::UnnamedAddr::Local
+                                  : GlobalValue::UnnamedAddr::None);
   for (const semir::MetadataAttachment &Attachment :
        Function.MetadataAttachments)
     if (auto *Metadata = dyn_cast_or_null<MDNode>(getMetadata(Attachment.ID)))
@@ -163,7 +160,7 @@ void Lowering::lowerFunction(semir::FunctionId Id) {
     LlvmFn->setPrologueData(getConstant(Function.PrologueData));
   if (Function.PersonalityIsNull)
     LlvmFn->setPersonalityFn(
-        ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
+        ConstantPointerNull::get(PointerType::get(Context, 0)));
   else if (Function.Personality.isValid()) {
     StringRef Personality = Sem.Names.get(Function.Personality);
     for (size_t Index = 0; Index != Sem.Functions.size(); ++Index)
@@ -454,17 +451,16 @@ Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
         Global.AddressSpace);
     Variable->setVisibility(toLLVMVisibility(Global.Vis));
     Variable->setDLLStorageClass(
-        static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
-            Global.DLLStorage));
+        static_cast<GlobalValue::DLLStorageClassTypes>(Global.DLLStorage));
     Variable->setDSOLocal(Global.DsoLocal ||
                           Global.Link == semir::Linkage::Internal ||
                           Global.Link == semir::Linkage::Private ||
                           Global.Vis != semir::Visibility::Default);
     Variable->setExternallyInitialized(Global.ExternallyInitialized);
     Variable->setUnnamedAddr(
-        Global.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
-        : Global.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
-                                  : llvm::GlobalValue::UnnamedAddr::None);
+        Global.UnnamedAddr == 1   ? GlobalValue::UnnamedAddr::Global
+        : Global.UnnamedAddr == 2 ? GlobalValue::UnnamedAddr::Local
+                                  : GlobalValue::UnnamedAddr::None);
     if (!Global.Attributes.empty()) {
       AttributeSet Set = getAttributeSet(Global.Attributes);
       Variable->setAttributes(Set);
@@ -481,7 +477,7 @@ Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
         Variable->setComdat(It->second);
     }
     if (Global.SanitizerMetadata) {
-      llvm::GlobalValue::SanitizerMetadata Metadata;
+      GlobalValue::SanitizerMetadata Metadata;
       Metadata.NoAddress = (Global.SanitizerMetadata & 1) != 0;
       Metadata.NoHWAddress = (Global.SanitizerMetadata & 2) != 0;
       Metadata.Memtag = (Global.SanitizerMetadata & 4) != 0;
@@ -507,16 +503,15 @@ Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
             Sem.Names.get(Alias.Name), Resolver, Out.get());
         Created->setVisibility(toLLVMVisibility(Alias.Vis));
         Created->setDLLStorageClass(
-            static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
-                Alias.DLLStorage));
+            static_cast<GlobalValue::DLLStorageClassTypes>(Alias.DLLStorage));
         Created->setDSOLocal(Alias.DsoLocal ||
                              Alias.Link == semir::Linkage::Internal ||
                              Alias.Link == semir::Linkage::Private ||
                              Alias.Vis != semir::Visibility::Default);
         Created->setUnnamedAddr(
-            Alias.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
-            : Alias.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
-                                     : llvm::GlobalValue::UnnamedAddr::None);
+            Alias.UnnamedAddr == 1   ? GlobalValue::UnnamedAddr::Global
+            : Alias.UnnamedAddr == 2 ? GlobalValue::UnnamedAddr::Local
+                                     : GlobalValue::UnnamedAddr::None);
         if (Alias.IsThreadLocal)
           Created->setThreadLocalMode(toLLVMTLSModel(Alias.TLS));
         if (Alias.Partition.isValid())
@@ -531,8 +526,7 @@ Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
                               Sem.Names.get(Alias.Name), Constant, Out.get());
       Created->setVisibility(toLLVMVisibility(Alias.Vis));
       Created->setDLLStorageClass(
-          static_cast<llvm::GlobalValue::DLLStorageClassTypes>(
-              Alias.DLLStorage));
+          static_cast<GlobalValue::DLLStorageClassTypes>(Alias.DLLStorage));
       Created->setDSOLocal(Alias.DsoLocal ||
                            Alias.Link == semir::Linkage::Internal ||
                            Alias.Link == semir::Linkage::Private ||
@@ -542,9 +536,9 @@ Expected<std::unique_ptr<llvm::Module>> Lowering::run() {
       if (Alias.Partition.isValid())
         Created->setPartition(Sem.Names.get(Alias.Partition));
       Created->setUnnamedAddr(
-          Alias.UnnamedAddr == 1   ? llvm::GlobalValue::UnnamedAddr::Global
-          : Alias.UnnamedAddr == 2 ? llvm::GlobalValue::UnnamedAddr::Local
-                                   : llvm::GlobalValue::UnnamedAddr::None);
+          Alias.UnnamedAddr == 1   ? GlobalValue::UnnamedAddr::Global
+          : Alias.UnnamedAddr == 2 ? GlobalValue::UnnamedAddr::Local
+                                   : GlobalValue::UnnamedAddr::None);
       Aliases[I] = Created;
     }
   }

@@ -33,7 +33,7 @@ void Sema::Impl::validateIntrinsicSignature(semir::TypeId FunctionType,
     Parameters.push_back(Type);
   }
   auto *Signature =
-      llvm::FunctionType::get(Result, Parameters, (Record.Flags & 1) != 0);
+      FunctionType::get(Result, Parameters, (Record.Flags & 1) != 0);
   SmallVector<llvm::Type *, 4> OverloadTypes;
   std::string SignatureError;
   raw_string_ostream Stream(SignatureError);
@@ -349,7 +349,7 @@ bool Sema::Impl::validateInlineAsm(semir::TypeId FunctionType,
     Parameters.push_back(Type);
   }
   auto *Function =
-      llvm::FunctionType::get(Result, Parameters, (Record.Flags & 1) != 0);
+      FunctionType::get(Result, Parameters, (Record.Flags & 1) != 0);
   if (llvm::Error VerifyError = InlineAsm::verify(Function, Constraints)) {
     error(DiagnosticID::err_inline_asm, Location,
           {toString(std::move(VerifyError))});

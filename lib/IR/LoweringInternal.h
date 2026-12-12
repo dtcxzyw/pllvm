@@ -51,11 +51,10 @@ struct fltSemantics;
 
 namespace pllvm::lowering {
 
-llvm::GlobalValue::LinkageTypes toLLVMLinkage(semir::Linkage Linkage);
+GlobalValue::LinkageTypes toLLVMLinkage(semir::Linkage Linkage);
 const fltSemantics &getFloatSemantics(semir::FloatKind Kind);
-llvm::GlobalValue::ThreadLocalMode toLLVMTLSModel(semir::TLSModel Model);
-llvm::GlobalValue::VisibilityTypes
-toLLVMVisibility(semir::Visibility Visibility);
+GlobalValue::ThreadLocalMode toLLVMTLSModel(semir::TLSModel Model);
+GlobalValue::VisibilityTypes toLLVMVisibility(semir::Visibility Visibility);
 
 /// Caches LLVM metadata built from SemIR metadata records.  A SemIR record may
 /// refer to itself, so a record that is visited again before it is finished
@@ -181,8 +180,8 @@ private:
   DIType *getDebugTypeFor(llvm::Type *Ty);
   /// Returns a subroutine type with the return type, parameter types, and a
   /// trailing null for a variadic signature.
-  DISubroutineType *getDebugSubroutineType(llvm::FunctionType *FunctionType);
-  void emitValueDebugInfo(StringRef Name, llvm::Instruction *Lowered,
+  DISubroutineType *getDebugSubroutineType(FunctionType *FunctionType);
+  void emitValueDebugInfo(StringRef Name, Instruction *Lowered,
                           llvm::Value *Value, DISubprogram *Subprogram,
                           unsigned Line, unsigned Column);
   void insertDbgValue(llvm::Value *Value, DILocalVariable *Variable,
@@ -221,7 +220,7 @@ private:
   SmallVector<llvm::Value *, 0> Values;
   SmallVector<llvm::Function *, 0> Functions;
   SmallVector<GlobalVariable *, 0> Globals;
-  SmallVector<llvm::GlobalValue *, 0> Aliases;
+  SmallVector<GlobalValue *, 0> Aliases;
   SmallVector<BasicBlock *, 0> Blocks;
   StringMap<llvm::Comdat *> Comdats;
   /// Lazily computed `llvm::Attribute` handles, indexed by SemIR attribute.
@@ -263,7 +262,7 @@ private:
   DenseMap<uint32_t, InlineAsm *> InlineAsms;
   /// Maps a lowered instruction back to its SemIR instruction, so verifier
   /// messages can be attributed to the source line that produced it.
-  DenseMap<const llvm::Instruction *, semir::InstId> LoweredInsts;
+  DenseMap<const Instruction *, semir::InstId> LoweredInsts;
   /// SemIR normally has one value per instruction, so the result of an
   /// instruction is found through a direct index. Values that alias the same
   /// instruction (forward references) are chained through `NextResultValue`.

@@ -520,14 +520,14 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
     llvm::Value *Callee = Values[0];
     if (Extra.CallAddressSpace != ~0u) {
       llvm::Type *TargetType =
-          llvm::PointerType::get(Context, Extra.CallAddressSpace);
+          PointerType::get(Context, Extra.CallAddressSpace);
       if (Callee->getType() != TargetType)
         Callee = Builder.CreateAddrSpaceCast(Callee, TargetType);
     }
     // Use the function type written at the call site.  A direct callee may be
     // declared with a different signature, which LLVM permits through its
     // opaque pointer type.
-    llvm::FunctionType *FunctionType = dyn_cast_or_null<llvm::FunctionType>(
+    FunctionType *FunctionType = dyn_cast_or_null<llvm::FunctionType>(
         getType(semir::TypeId(Extra.Extra0)));
     if (!FunctionType) {
       if (auto *Fn = dyn_cast<llvm::Function>(Callee))
@@ -596,7 +596,7 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
           static_cast<llvm::CallingConv::ID>(Extra.CallingConv));
     if (Inst.Kind == semir::Opcode::Call && Extra.TailCallKind != 0)
       llvm::cast<llvm::CallInst>(Call)->setTailCallKind(
-          static_cast<llvm::CallInst::TailCallKind>(Extra.TailCallKind));
+          static_cast<CallInst::TailCallKind>(Extra.TailCallKind));
     if (isa<FPMathOperator>(Call))
       Call->setFastMathFlags(getFastMath(InstId, Function, false));
     if (auto *CalleeFunction = dyn_cast<llvm::Function>(Values[0])) {

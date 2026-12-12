@@ -126,7 +126,7 @@ bool Builder::eraseNamedMetadata(Handle MetadataHandle) {
 
 Handle Builder::metadataIntegerWidth(unsigned Bits, uint64_t Value) {
   return P->Store.pushMetadata(ConstantAsMetadata::get(ConstantInt::get(
-      llvm::IntegerType::get(Module->getContext(), Bits ? Bits : 1), Value)));
+      IntegerType::get(Module->getContext(), Bits ? Bits : 1), Value)));
 }
 
 Handle Builder::metadataNode(ArrayRef<Handle> Operands) {
@@ -161,8 +161,8 @@ Handle Builder::metadataFloat(double Value) {
 }
 
 Handle Builder::metadataNull() {
-  return P->Store.addMetadata(ConstantAsMetadata::get(ConstantPointerNull::get(
-      llvm::PointerType::get(Module->getContext(), 0))));
+  return P->Store.addMetadata(ConstantAsMetadata::get(
+      ConstantPointerNull::get(PointerType::get(Module->getContext(), 0))));
 }
 
 Handle Builder::metadataGlobal(Handle ValueHandle) {

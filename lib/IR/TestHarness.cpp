@@ -16,9 +16,10 @@ namespace pllvm {
 /// Installs a constant global, replacing an existing declaration. A harness
 /// module declares the registry symbols for its own use, and compiling that
 /// module with `--test` must define them instead of renaming the definition.
-static llvm::Error installConstantGlobal(
-    llvm::Module &LLVM, StringRef Name, llvm::Constant *Initializer,
-    llvm::GlobalValue::LinkageTypes Linkage, llvm::Align Alignment) {
+static llvm::Error installConstantGlobal(llvm::Module &LLVM, StringRef Name,
+                                         llvm::Constant *Initializer,
+                                         GlobalValue::LinkageTypes Linkage,
+                                         llvm::Align Alignment) {
   GlobalVariable *Existing = LLVM.getNamedGlobal(Name);
   if (!Existing) {
     auto *Global =
@@ -42,13 +43,13 @@ static llvm::Error installConstantGlobal(
 
 llvm::Error emitTestRegistry(const semir::Module &Module, llvm::Module &LLVM) {
   LLVMContext &Context = LLVM.getContext();
-  llvm::PointerType *PointerType = llvm::PointerType::getUnqual(Context);
+  PointerType *PointerType = PointerType::getUnqual(Context);
   llvm::Type *Int32Type = llvm::Type::getInt32Ty(Context);
   llvm::Type *Int64Type = llvm::Type::getInt64Ty(Context);
   // A harness module declares the registry with a named struct type. Reuse
   // the declared element type so an existing declaration can be turned into a
   // definition without changing the symbol's type.
-  llvm::StructType *EntryType = nullptr;
+  StructType *EntryType = nullptr;
   if (auto *Existing = LLVM.getNamedGlobal("pllvm.test.registry"))
     if (auto *Array = dyn_cast<llvm::ArrayType>(Existing->getValueType()))
       EntryType = dyn_cast<llvm::StructType>(Array->getElementType());
@@ -60,8 +61,7 @@ llvm::Error emitTestRegistry(const semir::Module &Module, llvm::Module &LLVM) {
         inconvertibleErrorCode(),
         "reserved symbol 'pllvm.test.registry' has an incompatible type");
   if (!EntryType)
-    EntryType =
-        llvm::StructType::get(Context, {PointerType, PointerType, Int32Type});
+    EntryType = StructType::get(Context, {PointerType, PointerType, Int32Type});
 
   SmallVector<llvm::Constant *, 8> Entries;
   unsigned Index = 0;
@@ -77,12 +77,12 @@ llvm::Error emitTestRegistry(const semir::Module &Module, llvm::Module &LLVM) {
           Name.str().c_str());
 
     auto *NameType =
-        llvm::ArrayType::get(llvm::Type::getInt8Ty(Context), Name.size() + 1);
+        ArrayType::get(llvm::Type::getInt8Ty(Context), Name.size() + 1);
     auto *NameValue = new GlobalVariable(
-        LLVM, NameType, /*isConstant=*/true, llvm::GlobalValue::PrivateLinkage,
+        LLVM, NameType, /*isConstant=*/true, GlobalValue::PrivateLinkage,
         ConstantDataArray::getString(Context, Name),
         (Twine(".pllvm.test.name.") + Twine(Index)).str());
-    NameValue->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    NameValue->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
     NameValue->setAlignment(llvm::Align(1));
 
     uint32_t Flags = Function.IsTestIgnored ? 1 : 0;
@@ -98,20 +98,20 @@ llvm::Error emitTestRegistry(const semir::Module &Module, llvm::Module &LLVM) {
   llvm::Constant *Initializer;
   if (Entries.empty()) {
     Initializer = ConstantArray::get(
-        llvm::ArrayType::get(EntryType, 1),
+        ArrayType::get(EntryType, 1),
         {ConstantStruct::get(EntryType, {ConstantPointerNull::get(PointerType),
                                          ConstantPointerNull::get(PointerType),
                                          ConstantInt::get(Int32Type, 0)})});
   } else {
-    Initializer = ConstantArray::get(
-        llvm::ArrayType::get(EntryType, Entries.size()), Entries);
+    Initializer =
+        ConstantArray::get(ArrayType::get(EntryType, Entries.size()), Entries);
   }
   // Empty registries are weak so a harness object and a test object that has
   // no tests can both provide one. A non-empty registry is the definition the
   // harness must bind to.
-  llvm::GlobalValue::LinkageTypes Linkage =
-      Entries.empty() ? llvm::GlobalValue::WeakAnyLinkage
-                      : llvm::GlobalValue::ExternalLinkage;
+  GlobalValue::LinkageTypes Linkage = Entries.empty()
+                                          ? GlobalValue::WeakAnyLinkage
+                                          : GlobalValue::ExternalLinkage;
   if (llvm::Error Error = installConstantGlobal(
           LLVM, "pllvm.test.registry", Initializer, Linkage, llvm::Align(8)))
     return Error;

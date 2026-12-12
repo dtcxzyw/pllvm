@@ -63,7 +63,7 @@ llvm::Type *Lowering::getType(semir::TypeId Id) {
     Result = llvm::Type::getVoidTy(Context);
     break;
   case semir::TypeKind::Integer:
-    Result = llvm::IntegerType::get(Context, Type.Data0);
+    Result = IntegerType::get(Context, Type.Data0);
     break;
   case semir::TypeKind::Byte:
     Result = llvm::Type::getByteNTy(Context, Type.Data0);
@@ -94,11 +94,10 @@ llvm::Type *Lowering::getType(semir::TypeId Id) {
     }
     break;
   case semir::TypeKind::Pointer:
-    Result = llvm::PointerType::get(Context, Type.Data1);
+    Result = PointerType::get(Context, Type.Data1);
     break;
   case semir::TypeKind::Array:
-    Result =
-        llvm::ArrayType::get(getType(semir::TypeId(Type.Data0)), Type.Data1);
+    Result = ArrayType::get(getType(semir::TypeId(Type.Data0)), Type.Data1);
     break;
   case semir::TypeKind::Vector: {
     llvm::Type *Element = getType(semir::TypeId(Type.Data0));
@@ -112,8 +111,8 @@ llvm::Type *Lowering::getType(semir::TypeId Id) {
   case semir::TypeKind::Struct: {
     if (semir::NameId(Type.Data2).isValid() &&
         !Sem.Names.get(semir::NameId(Type.Data2)).empty()) {
-      Result = llvm::StructType::create(
-          Context, Sem.Names.get(semir::NameId(Type.Data2)));
+      Result =
+          StructType::create(Context, Sem.Names.get(semir::NameId(Type.Data2)));
       Types[Index] = Result;
       if ((Type.Flags & 2) != 0)
         return Result;
@@ -126,7 +125,7 @@ llvm::Type *Lowering::getType(semir::TypeId Id) {
       SmallVector<llvm::Type *, 0> Fields;
       for (semir::TypeId Field : getTypeList(Type.Data0, Type.Data1, "struct"))
         Fields.push_back(getType(Field));
-      Result = llvm::StructType::get(Context, Fields, (Type.Flags & 1) != 0);
+      Result = StructType::get(Context, Fields, (Type.Flags & 1) != 0);
     }
     break;
   }
@@ -135,8 +134,8 @@ llvm::Type *Lowering::getType(semir::TypeId Id) {
     for (semir::TypeId Param :
          getTypeList(Type.Data1, Type.Data2, "function parameter"))
       Params.push_back(getType(Param));
-    Result = llvm::FunctionType::get(getType(semir::TypeId(Type.Data0)), Params,
-                                     (Type.Flags & 1) != 0);
+    Result = FunctionType::get(getType(semir::TypeId(Type.Data0)), Params,
+                               (Type.Flags & 1) != 0);
     break;
   }
   case semir::TypeKind::Label:

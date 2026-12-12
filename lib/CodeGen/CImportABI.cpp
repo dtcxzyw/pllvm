@@ -289,7 +289,7 @@ bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
       }
       if (IsReturn)
         Result.AbiReturn = CoercedType;
-      const llvm::StructLayout *Layout = DataLayout.getStructLayout(Struct);
+      const StructLayout *Layout = DataLayout.getStructLayout(Struct);
       for (unsigned I = 0; I != Fields.size() && I != Struct->getNumElements();
            ++I)
         Parts.push_back(CAbiPart{Fields[I], Layout->getElementOffset(I)});
@@ -305,7 +305,7 @@ bool CImporter::Impl::fillCoercedParts(llvm::Type *Coerced,
       Parts.push_back(CAbiPart{Logical, 0});
       return true;
     }
-    const llvm::StructLayout *Layout = DataLayout.getStructLayout(Struct);
+    const StructLayout *Layout = DataLayout.getStructLayout(Struct);
     for (unsigned I = 0; I != Struct->getNumElements(); ++I) {
       semir::TypeId Element = convertLLVMType(Struct->getElementType(I));
       if (!Element.isValid())

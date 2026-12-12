@@ -117,7 +117,7 @@ void Lowering::lowerBlock(semir::Function &Function, semir::BlockId BlockId,
   if (!DeferredDebugRecords.empty()) {
     // Records cannot trail a block, so anchor them before the terminator.
     IRBuilder<> TailBuilder(LlvmBlock);
-    if (llvm::Instruction *Terminator = LlvmBlock->getTerminator())
+    if (Instruction *Terminator = LlvmBlock->getTerminator())
       TailBuilder.SetInsertPoint(Terminator);
     for (semir::InstId InstId : DeferredDebugRecords)
       (void)lowerInstruction(InstId, TailBuilder, Function, Reachable);

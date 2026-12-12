@@ -176,12 +176,12 @@ entry:
   EXPECT_FALSE(verifyModule(*Result.Module, &errs()));
   llvm::Function *F = Result.Module->getFunction("f");
   ASSERT_NE(F, nullptr);
-  llvm::CallInst *Tail = nullptr;
-  llvm::CallInst *Fast = nullptr;
+  CallInst *Tail = nullptr;
+  CallInst *Fast = nullptr;
   AllocaInst *Inalloca = nullptr;
   AllocaInst *Swifterror = nullptr;
   TruncInst *Trunc = nullptr;
-  for (llvm::Instruction &Inst : F->getEntryBlock()) {
+  for (Instruction &Inst : F->getEntryBlock()) {
     if (auto *Call = dyn_cast<llvm::CallInst>(&Inst)) {
       if (Call->getCalledFunction() &&
           Call->getCalledFunction()->getName() == "g")
@@ -200,7 +200,7 @@ entry:
       Trunc = Cast;
   }
   ASSERT_NE(Tail, nullptr);
-  EXPECT_EQ(Tail->getTailCallKind(), llvm::CallInst::TCK_Tail);
+  EXPECT_EQ(Tail->getTailCallKind(), CallInst::TCK_Tail);
   ASSERT_NE(Fast, nullptr);
   EXPECT_TRUE(Fast->getFastMathFlags().allowReassoc());
   EXPECT_TRUE(Fast->getFastMathFlags().noNaNs());
@@ -213,21 +213,18 @@ entry:
   ASSERT_NE(Dll, nullptr);
   EXPECT_EQ(Dll->getAddressSpace(), 1u);
   EXPECT_EQ(Dll->getPartition(), "part.f");
-  EXPECT_EQ(Dll->getDLLStorageClass(),
-            llvm::GlobalValue::DLLExportStorageClass);
+  EXPECT_EQ(Dll->getDLLStorageClass(), GlobalValue::DLLExportStorageClass);
   GlobalVariable *Gexp = Result.Module->getGlobalVariable("gexp");
   ASSERT_NE(Gexp, nullptr);
   EXPECT_EQ(Gexp->getPartition(), "part.g");
-  EXPECT_EQ(Gexp->getDLLStorageClass(),
-            llvm::GlobalValue::DLLExportStorageClass);
+  EXPECT_EQ(Gexp->getDLLStorageClass(), GlobalValue::DLLExportStorageClass);
   GlobalAlias *Atls = Result.Module->getNamedAlias("atls");
   ASSERT_NE(Atls, nullptr);
-  EXPECT_EQ(Atls->getThreadLocalMode(), llvm::GlobalValue::InitialExecTLSModel);
+  EXPECT_EQ(Atls->getThreadLocalMode(), GlobalValue::InitialExecTLSModel);
   GlobalAlias *Aexp = Result.Module->getNamedAlias("aexp");
   ASSERT_NE(Aexp, nullptr);
   EXPECT_EQ(Aexp->getPartition(), "part.a");
-  EXPECT_EQ(Aexp->getDLLStorageClass(),
-            llvm::GlobalValue::DLLExportStorageClass);
+  EXPECT_EQ(Aexp->getDLLStorageClass(), GlobalValue::DLLExportStorageClass);
 }
 
 TEST(Lowering, MalformedTypeRecordReportsError) {

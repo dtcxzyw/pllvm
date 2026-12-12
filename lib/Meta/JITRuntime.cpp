@@ -153,59 +153,59 @@ uint64_t pllvmMetaJitBinary(uint32_t Opcode, uint64_t LhsHandle,
     const APInt &B = Rhs->Integer;
     APInt Result;
     switch (Opcode) {
-    case llvm::Instruction::Add:
+    case Instruction::Add:
       Result = A + B;
       break;
-    case llvm::Instruction::Sub:
+    case Instruction::Sub:
       Result = A - B;
       break;
-    case llvm::Instruction::Mul:
+    case Instruction::Mul:
       Result = A * B;
       break;
-    case llvm::Instruction::UDiv:
+    case Instruction::UDiv:
       if (B.isZero()) {
         setError("integer division by zero");
         return 0;
       }
       Result = A.udiv(B);
       break;
-    case llvm::Instruction::SDiv:
+    case Instruction::SDiv:
       if (B.isZero()) {
         setError("integer division by zero");
         return 0;
       }
       Result = A.sdiv(B);
       break;
-    case llvm::Instruction::URem:
+    case Instruction::URem:
       if (B.isZero()) {
         setError("integer remainder by zero");
         return 0;
       }
       Result = A.urem(B);
       break;
-    case llvm::Instruction::SRem:
+    case Instruction::SRem:
       if (B.isZero()) {
         setError("integer remainder by zero");
         return 0;
       }
       Result = A.srem(B);
       break;
-    case llvm::Instruction::And:
+    case Instruction::And:
       Result = A & B;
       break;
-    case llvm::Instruction::Or:
+    case Instruction::Or:
       Result = A | B;
       break;
-    case llvm::Instruction::Xor:
+    case Instruction::Xor:
       Result = A ^ B;
       break;
-    case llvm::Instruction::Shl:
+    case Instruction::Shl:
       Result = A.shl(B.getLimitedValue(A.getBitWidth() - 1));
       break;
-    case llvm::Instruction::LShr:
+    case Instruction::LShr:
       Result = A.lshr(B.getLimitedValue(A.getBitWidth() - 1));
       break;
-    case llvm::Instruction::AShr:
+    case Instruction::AShr:
       Result = A.ashr(B.getLimitedValue(A.getBitWidth() - 1));
       break;
     default:
@@ -219,19 +219,19 @@ uint64_t pllvmMetaJitBinary(uint32_t Opcode, uint64_t LhsHandle,
     const APFloat &B = Rhs->Float;
     APFloat Result = A;
     switch (Opcode) {
-    case llvm::Instruction::FAdd:
+    case Instruction::FAdd:
       Result.add(B, APFloat::rmNearestTiesToEven);
       break;
-    case llvm::Instruction::FSub:
+    case Instruction::FSub:
       Result.subtract(B, APFloat::rmNearestTiesToEven);
       break;
-    case llvm::Instruction::FMul:
+    case Instruction::FMul:
       Result.multiply(B, APFloat::rmNearestTiesToEven);
       break;
-    case llvm::Instruction::FDiv:
+    case Instruction::FDiv:
       Result.divide(B, APFloat::rmNearestTiesToEven);
       break;
-    case llvm::Instruction::FRem:
+    case Instruction::FRem:
       Result.mod(B);
       break;
     default:
@@ -241,11 +241,11 @@ uint64_t pllvmMetaJitBinary(uint32_t Opcode, uint64_t LhsHandle,
     return box(Value::floating(std::move(Result)));
   }
   if (Lhs->Kind == ValueKind::String && Rhs->Kind == ValueKind::String &&
-      Opcode == llvm::Instruction::Add) {
+      Opcode == Instruction::Add) {
     return box(Value::text(ValueKind::String, Lhs->Text + Rhs->Text));
   }
   if ((Lhs->Kind == ValueKind::List || Lhs->Kind == ValueKind::Aggregate) &&
-      Rhs->Kind == Lhs->Kind && Opcode == llvm::Instruction::Add) {
+      Rhs->Kind == Lhs->Kind && Opcode == Instruction::Add) {
     std::vector<Value> Elements;
     Elements.reserve(Lhs->Elements.size() + Rhs->Elements.size());
     Elements.insert(Elements.end(), Lhs->Elements.begin(), Lhs->Elements.end());
@@ -443,28 +443,28 @@ uint64_t pllvmMetaJitCast(uint32_t Opcode, uint64_t Handle, uint32_t Kind,
     APInt Result = MetaValue->Integer;
     unsigned Width = Bits == 0 ? 64 : Bits;
     switch (Opcode) {
-    case llvm::Instruction::Trunc:
+    case Instruction::Trunc:
       if (Width >= Result.getBitWidth()) {
         setError("trunc destination type is not narrower than its source");
         return 0;
       }
       Result = Result.trunc(Width);
       break;
-    case llvm::Instruction::ZExt:
+    case Instruction::ZExt:
       if (Width <= Result.getBitWidth()) {
         setError("zext destination type is not wider than its source");
         return 0;
       }
       Result = Result.zext(Width);
       break;
-    case llvm::Instruction::SExt:
+    case Instruction::SExt:
       if (Width <= Result.getBitWidth()) {
         setError("sext destination type is not wider than its source");
         return 0;
       }
       Result = Result.sext(Width);
       break;
-    case llvm::Instruction::BitCast:
+    case Instruction::BitCast:
       Result = Result.zextOrTrunc(Width);
       break;
     default:

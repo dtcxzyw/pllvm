@@ -88,7 +88,7 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
     break;
   case semir::ConstantKind::String: {
     StringRef Text = Sem.Constants.getString(Id);
-    llvm::ArrayType *ArrayType = dyn_cast<llvm::ArrayType>(Type);
+    ArrayType *ArrayType = dyn_cast<llvm::ArrayType>(Type);
     if (ArrayType && ArrayType->getElementType()->isIntegerTy(8)) {
       Result = ConstantDataArray::getString(
           Context, Text, ArrayType->getNumElements() != Text.size());
@@ -233,43 +233,43 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
         Result = ConstantExpr::getPtrToAddr(Operands[0], Type);
         break;
       }
-      llvm::Instruction::CastOps CastOp = llvm::Instruction::BitCast;
+      Instruction::CastOps CastOp = Instruction::BitCast;
       switch (Opcode) {
       case semir::Opcode::Trunc:
-        CastOp = llvm::Instruction::Trunc;
+        CastOp = Instruction::Trunc;
         break;
       case semir::Opcode::ZExt:
-        CastOp = llvm::Instruction::ZExt;
+        CastOp = Instruction::ZExt;
         break;
       case semir::Opcode::SExt:
-        CastOp = llvm::Instruction::SExt;
+        CastOp = Instruction::SExt;
         break;
       case semir::Opcode::FPTrunc:
-        CastOp = llvm::Instruction::FPTrunc;
+        CastOp = Instruction::FPTrunc;
         break;
       case semir::Opcode::FPExt:
-        CastOp = llvm::Instruction::FPExt;
+        CastOp = Instruction::FPExt;
         break;
       case semir::Opcode::FPToUI:
-        CastOp = llvm::Instruction::FPToUI;
+        CastOp = Instruction::FPToUI;
         break;
       case semir::Opcode::FPToSI:
-        CastOp = llvm::Instruction::FPToSI;
+        CastOp = Instruction::FPToSI;
         break;
       case semir::Opcode::UIToFP:
-        CastOp = llvm::Instruction::UIToFP;
+        CastOp = Instruction::UIToFP;
         break;
       case semir::Opcode::SIToFP:
-        CastOp = llvm::Instruction::SIToFP;
+        CastOp = Instruction::SIToFP;
         break;
       case semir::Opcode::PtrToInt:
-        CastOp = llvm::Instruction::PtrToInt;
+        CastOp = Instruction::PtrToInt;
         break;
       case semir::Opcode::IntToPtr:
-        CastOp = llvm::Instruction::IntToPtr;
+        CastOp = Instruction::IntToPtr;
         break;
       case semir::Opcode::AddrSpaceCast:
-        CastOp = llvm::Instruction::AddrSpaceCast;
+        CastOp = Instruction::AddrSpaceCast;
         break;
       default:
         break;
@@ -350,10 +350,10 @@ llvm::Constant *Lowering::getConstant(semir::ConstantId Id) {
             llvm::cast<ConstantInt>(Operands[2]),
             Operands.size() > 3
                 ? Operands[3]
-                : ConstantPointerNull::get(llvm::PointerType::get(Context, 0)),
+                : ConstantPointerNull::get(PointerType::get(Context, 0)),
             Operands.size() > 4
                 ? Operands[4]
-                : ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
+                : ConstantPointerNull::get(PointerType::get(Context, 0)));
       break;
     default:
       break;

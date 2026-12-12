@@ -158,19 +158,19 @@ TEST_F(ParityTest, IntegerBinaryOperationsMatchJIT) {
     int64_t Expected;
   };
   const Case Cases[] = {
-      {"add", llvm::Instruction::Add, 40, 2, 42},
-      {"sub", llvm::Instruction::Sub, 40, 2, 38},
-      {"mul", llvm::Instruction::Mul, 21, 2, 42},
-      {"udiv", llvm::Instruction::UDiv, 84, 2, 42},
-      {"sdiv", llvm::Instruction::SDiv, -84, 2, -42},
-      {"urem", llvm::Instruction::URem, 85, 2, 1},
-      {"srem", llvm::Instruction::SRem, -85, 2, -1},
-      {"shl", llvm::Instruction::Shl, 21, 1, 42},
-      {"lshr", llvm::Instruction::LShr, 84, 1, 42},
-      {"ashr", llvm::Instruction::AShr, -84, 1, -42},
-      {"and", llvm::Instruction::And, 0x2a, 0x2a, 0x2a},
-      {"or", llvm::Instruction::Or, 0x28, 0x02, 0x2a},
-      {"xor", llvm::Instruction::Xor, 0x2b, 0x01, 0x2a},
+      {"add", Instruction::Add, 40, 2, 42},
+      {"sub", Instruction::Sub, 40, 2, 38},
+      {"mul", Instruction::Mul, 21, 2, 42},
+      {"udiv", Instruction::UDiv, 84, 2, 42},
+      {"sdiv", Instruction::SDiv, -84, 2, -42},
+      {"urem", Instruction::URem, 85, 2, 1},
+      {"srem", Instruction::SRem, -85, 2, -1},
+      {"shl", Instruction::Shl, 21, 1, 42},
+      {"lshr", Instruction::LShr, 84, 1, 42},
+      {"ashr", Instruction::AShr, -84, 1, -42},
+      {"and", Instruction::And, 0x2a, 0x2a, 0x2a},
+      {"or", Instruction::Or, 0x28, 0x02, 0x2a},
+      {"xor", Instruction::Xor, 0x2b, 0x01, 0x2a},
   };
 
   JITState Jit;
@@ -265,7 +265,7 @@ TEST_F(ParityTest, ControlFlowCallsMemoryAndAggregatesMatchJIT) {
   builder::Handle Condition =
       Builder.icmp(CmpInst::ICMP_EQ, Entry, Called, Seven);
   builder::Handle Branches[] = {Condition, Yes, No};
-  EXPECT_EQ(Builder.instruction(llvm::Instruction::CondBr, Entry, Branches,
+  EXPECT_EQ(Builder.instruction(Instruction::CondBr, Entry, Branches,
                                 builder::InvalidHandle),
             builder::InvalidHandle);
   builder::Handle Eleven = Builder.constantInteger(I64, 11);
@@ -278,8 +278,8 @@ TEST_F(ParityTest, ControlFlowCallsMemoryAndAggregatesMatchJIT) {
   builder::Handle MemoryArg = Builder.parameter(MemoryBlock, I64, "x");
   builder::Handle Slot = Builder.createAlloca(MemoryBlock, I64);
   builder::Handle StoreOperands[] = {MemoryArg, Slot};
-  EXPECT_EQ(Builder.instruction(llvm::Instruction::Store, MemoryBlock,
-                                StoreOperands, builder::InvalidHandle),
+  EXPECT_EQ(Builder.instruction(Instruction::Store, MemoryBlock, StoreOperands,
+                                builder::InvalidHandle),
             builder::InvalidHandle);
   builder::Handle Loaded = Builder.load(MemoryBlock, I64, Slot);
   EXPECT_EQ(Builder.ret(MemoryBlock, Loaded), builder::InvalidHandle);
@@ -346,13 +346,13 @@ TEST_F(ParityTest, CastsVectorsAndFreezeMatchJIT) {
   builder::Handle CastBlock = Builder.block(JitCastsFn, "entry");
   builder::Handle CastArg = Builder.parameter(CastBlock, I64, "x");
   builder::Handle Truncated =
-      Builder.cast(llvm::Instruction::Trunc, CastBlock, CastArg, I32);
+      Builder.cast(Instruction::Trunc, CastBlock, CastArg, I32);
   builder::Handle Extended =
-      Builder.cast(llvm::Instruction::ZExt, CastBlock, Truncated, I64);
+      Builder.cast(Instruction::ZExt, CastBlock, Truncated, I64);
   builder::Handle Floating =
-      Builder.cast(llvm::Instruction::SIToFP, CastBlock, Extended, F64);
+      Builder.cast(Instruction::SIToFP, CastBlock, Extended, F64);
   builder::Handle Integer =
-      Builder.cast(llvm::Instruction::FPToSI, CastBlock, Floating, I64);
+      Builder.cast(Instruction::FPToSI, CastBlock, Floating, I64);
   EXPECT_EQ(Builder.ret(CastBlock, Integer), builder::InvalidHandle);
 
   builder::Handle JitVectorFn = Builder.function(FnType, "vector");
@@ -372,8 +372,8 @@ TEST_F(ParityTest, CastsVectorsAndFreezeMatchJIT) {
   builder::Handle Second =
       Builder.extractElement(VectorBlock, InsertedTwo, IndexOne);
   builder::Handle SumOperands[] = {First, Second};
-  builder::Handle Sum = Builder.instruction(llvm::Instruction::Add, VectorBlock,
-                                            SumOperands, I64);
+  builder::Handle Sum =
+      Builder.instruction(Instruction::Add, VectorBlock, SumOperands, I64);
   EXPECT_EQ(Builder.ret(VectorBlock, Sum), builder::InvalidHandle);
 
   builder::Handle Freeze = Builder.function(FnType, "freeze_value");
@@ -438,16 +438,11 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
     int64_t B;
   };
   const BinaryCase BinaryCases[] = {
-      {"fadd", llvm::Instruction::FAdd, 0x3ff0000000000000ll,
-       0x4000000000000000ll},
-      {"fsub", llvm::Instruction::FSub, 0x4008000000000000ll,
-       0x3ff0000000000000ll},
-      {"fmul", llvm::Instruction::FMul, 0x4000000000000000ll,
-       0x4008000000000000ll},
-      {"fdiv", llvm::Instruction::FDiv, 0x4010000000000000ll,
-       0x4000000000000000ll},
-      {"frem", llvm::Instruction::FRem, 0x4016000000000000ll,
-       0x4000000000000000ll},
+      {"fadd", Instruction::FAdd, 0x3ff0000000000000ll, 0x4000000000000000ll},
+      {"fsub", Instruction::FSub, 0x4008000000000000ll, 0x3ff0000000000000ll},
+      {"fmul", Instruction::FMul, 0x4000000000000000ll, 0x4008000000000000ll},
+      {"fdiv", Instruction::FDiv, 0x4010000000000000ll, 0x4000000000000000ll},
+      {"frem", Instruction::FRem, 0x4016000000000000ll, 0x4000000000000000ll},
   };
   const char *Predicates[] = {"false", "oeq", "ogt", "oge", "olt", "ole",
                               "one",   "ord", "ueq", "ugt", "uge", "ult",
@@ -490,14 +485,14 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
     builder::Handle Entry = Builder.block(Function, "entry");
     builder::Handle A = Builder.parameter(Entry, I64, "a");
     builder::Handle B = Builder.parameter(Entry, I64, "b");
-    builder::Handle X = Builder.cast(llvm::Instruction::BitCast, Entry, A, F64);
-    builder::Handle Y = Builder.cast(llvm::Instruction::BitCast, Entry, B, F64);
+    builder::Handle X = Builder.cast(Instruction::BitCast, Entry, A, F64);
+    builder::Handle Y = Builder.cast(Instruction::BitCast, Entry, B, F64);
     builder::Handle Operands[] = {X, Y};
     builder::Handle Result =
         Builder.instruction(TestCase.Opcode, Entry, Operands, F64, "r");
     ASSERT_NE(Result, builder::InvalidHandle) << TestCase.Name;
     builder::Handle Out =
-        Builder.cast(llvm::Instruction::BitCast, Entry, Result, I64);
+        Builder.cast(Instruction::BitCast, Entry, Result, I64);
     EXPECT_EQ(Builder.ret(Entry, Out), builder::InvalidHandle);
     Entries.push_back({TestCase.Name, TestCase.A, TestCase.B, *Interpreted});
   }
@@ -520,11 +515,10 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
     builder::Handle Entry = Builder.block(Function, "entry");
     builder::Handle A = Builder.parameter(Entry, I64, "a");
     builder::Handle B = Builder.parameter(Entry, I64, "b");
-    builder::Handle X = Builder.cast(llvm::Instruction::BitCast, Entry, A, F64);
-    builder::Handle Y = Builder.cast(llvm::Instruction::BitCast, Entry, B, F64);
+    builder::Handle X = Builder.cast(Instruction::BitCast, Entry, A, F64);
+    builder::Handle Y = Builder.cast(Instruction::BitCast, Entry, B, F64);
     builder::Handle Compare = Builder.fcmp(PredicatesValues[I], Entry, X, Y);
-    builder::Handle Out =
-        Builder.cast(llvm::Instruction::ZExt, Entry, Compare, I64);
+    builder::Handle Out = Builder.cast(Instruction::ZExt, Entry, Compare, I64);
     EXPECT_EQ(Builder.ret(Entry, Out), builder::InvalidHandle);
     Entries.push_back(
         {Name, 0x3ff0000000000000ll, 0x4000000000000000ll, *Interpreted});
@@ -544,13 +538,13 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
   builder::Handle NanA = Builder.parameter(NanEntry, I64, "a");
   builder::Handle NanB = Builder.parameter(NanEntry, I64, "b");
   builder::Handle NanX =
-      Builder.cast(llvm::Instruction::BitCast, NanEntry, NanA, F64);
+      Builder.cast(Instruction::BitCast, NanEntry, NanA, F64);
   builder::Handle NanY =
-      Builder.cast(llvm::Instruction::BitCast, NanEntry, NanB, F64);
+      Builder.cast(Instruction::BitCast, NanEntry, NanB, F64);
   builder::Handle NanCmp =
       Builder.fcmp(CmpInst::FCMP_UNO, NanEntry, NanX, NanY);
   builder::Handle NanOut =
-      Builder.cast(llvm::Instruction::ZExt, NanEntry, NanCmp, I64);
+      Builder.cast(Instruction::ZExt, NanEntry, NanCmp, I64);
   EXPECT_EQ(Builder.ret(NanEntry, NanOut), builder::InvalidHandle);
   Entries.push_back({"fcmp_nan", 0x3ff0000000000000ll, 0x7ff8000000000000ll,
                      *NanInterpreted});
@@ -567,10 +561,10 @@ TEST_F(ParityTest, FloatingArithmeticAndComparisonMatchJIT) {
   builder::Handle NegEntry = Builder.block(NegFunction, "entry");
   builder::Handle NegArg = Builder.parameter(NegEntry, I64, "a");
   builder::Handle NegValue =
-      Builder.cast(llvm::Instruction::BitCast, NegEntry, NegArg, F64);
+      Builder.cast(Instruction::BitCast, NegEntry, NegArg, F64);
   builder::Handle Negated = Builder.fneg(NegEntry, NegValue);
   builder::Handle NegOut =
-      Builder.cast(llvm::Instruction::BitCast, NegEntry, Negated, I64);
+      Builder.cast(Instruction::BitCast, NegEntry, Negated, I64);
   EXPECT_EQ(Builder.ret(NegEntry, NegOut), builder::InvalidHandle);
   Entries.push_back({"fneg", 0x3ff0000000000000ll, 0, *NegInterpreted});
 
@@ -661,75 +655,75 @@ TEST_F(ParityTest, CompleteCastsMatchJIT) {
     return Function;
   };
 
-  AddFunction(
-      "trunc_zext", [&](builder::Handle Block, builder::Handle Argument) {
-        builder::Handle Truncated =
-            Builder.cast(llvm::Instruction::Trunc, Block, Argument, I32);
-        return Builder.cast(llvm::Instruction::ZExt, Block, Truncated, I64);
-      });
+  AddFunction("trunc_zext",
+              [&](builder::Handle Block, builder::Handle Argument) {
+                builder::Handle Truncated =
+                    Builder.cast(Instruction::Trunc, Block, Argument, I32);
+                return Builder.cast(Instruction::ZExt, Block, Truncated, I64);
+              });
   AddFunction("sext", [&](builder::Handle Block, builder::Handle Argument) {
     builder::Handle Truncated =
-        Builder.cast(llvm::Instruction::Trunc, Block, Argument, I32);
-    return Builder.cast(llvm::Instruction::SExt, Block, Truncated, I64);
+        Builder.cast(Instruction::Trunc, Block, Argument, I32);
+    return Builder.cast(Instruction::SExt, Block, Truncated, I64);
   });
-  AddFunction(
-      "fptrunc_fpext", [&](builder::Handle Block, builder::Handle Argument) {
-        builder::Handle Value =
-            Builder.cast(llvm::Instruction::BitCast, Block, Argument, F64);
-        builder::Handle Truncated =
-            Builder.cast(llvm::Instruction::FPTrunc, Block, Value, F32);
-        builder::Handle Extended =
-            Builder.cast(llvm::Instruction::FPExt, Block, Truncated, F64);
-        return Builder.cast(llvm::Instruction::BitCast, Block, Extended, I64);
-      });
+  AddFunction("fptrunc_fpext",
+              [&](builder::Handle Block, builder::Handle Argument) {
+                builder::Handle Value =
+                    Builder.cast(Instruction::BitCast, Block, Argument, F64);
+                builder::Handle Truncated =
+                    Builder.cast(Instruction::FPTrunc, Block, Value, F32);
+                builder::Handle Extended =
+                    Builder.cast(Instruction::FPExt, Block, Truncated, F64);
+                return Builder.cast(Instruction::BitCast, Block, Extended, I64);
+              });
   AddFunction("fptoui", [&](builder::Handle Block, builder::Handle Argument) {
     builder::Handle Value =
-        Builder.cast(llvm::Instruction::BitCast, Block, Argument, F64);
-    return Builder.cast(llvm::Instruction::FPToUI, Block, Value, I64);
+        Builder.cast(Instruction::BitCast, Block, Argument, F64);
+    return Builder.cast(Instruction::FPToUI, Block, Value, I64);
   });
   AddFunction("fptosi", [&](builder::Handle Block, builder::Handle Argument) {
     builder::Handle Value =
-        Builder.cast(llvm::Instruction::BitCast, Block, Argument, F64);
-    return Builder.cast(llvm::Instruction::FPToSI, Block, Value, I64);
+        Builder.cast(Instruction::BitCast, Block, Argument, F64);
+    return Builder.cast(Instruction::FPToSI, Block, Value, I64);
   });
   AddFunction("uitofp", [&](builder::Handle Block, builder::Handle Argument) {
     builder::Handle Value =
-        Builder.cast(llvm::Instruction::UIToFP, Block, Argument, F64);
-    return Builder.cast(llvm::Instruction::BitCast, Block, Value, I64);
+        Builder.cast(Instruction::UIToFP, Block, Argument, F64);
+    return Builder.cast(Instruction::BitCast, Block, Value, I64);
   });
   AddFunction("sitofp", [&](builder::Handle Block, builder::Handle Argument) {
     builder::Handle Value =
-        Builder.cast(llvm::Instruction::SIToFP, Block, Argument, F64);
-    return Builder.cast(llvm::Instruction::BitCast, Block, Value, I64);
+        Builder.cast(Instruction::SIToFP, Block, Argument, F64);
+    return Builder.cast(Instruction::BitCast, Block, Value, I64);
   });
-  AddFunction("ptrtoint_inttoptr", [&](builder::Handle Block,
-                                       builder::Handle Argument) {
-    builder::Handle Value =
-        Builder.cast(llvm::Instruction::IntToPtr, Block, Argument, Ptr);
-    return Builder.cast(llvm::Instruction::PtrToInt, Block, Value, I64);
-  });
-  AddFunction(
-      "ptrtoaddr", [&](builder::Handle Block, builder::Handle Argument) {
-        builder::Handle Value =
-            Builder.cast(llvm::Instruction::IntToPtr, Block, Argument, Ptr);
-        return Builder.cast(llvm::Instruction::PtrToAddr, Block, Value, I64);
-      });
+  AddFunction("ptrtoint_inttoptr",
+              [&](builder::Handle Block, builder::Handle Argument) {
+                builder::Handle Value =
+                    Builder.cast(Instruction::IntToPtr, Block, Argument, Ptr);
+                return Builder.cast(Instruction::PtrToInt, Block, Value, I64);
+              });
+  AddFunction("ptrtoaddr",
+              [&](builder::Handle Block, builder::Handle Argument) {
+                builder::Handle Value =
+                    Builder.cast(Instruction::IntToPtr, Block, Argument, Ptr);
+                return Builder.cast(Instruction::PtrToAddr, Block, Value, I64);
+              });
   AddFunction(
       "addrspacecast", [&](builder::Handle Block, builder::Handle Argument) {
         builder::Handle Value =
-            Builder.cast(llvm::Instruction::IntToPtr, Block, Argument, Ptr);
+            Builder.cast(Instruction::IntToPtr, Block, Argument, Ptr);
         builder::Handle Casted =
-            Builder.cast(llvm::Instruction::AddrSpaceCast, Block, Value, Ptr1);
+            Builder.cast(Instruction::AddrSpaceCast, Block, Value, Ptr1);
         builder::Handle Back =
-            Builder.cast(llvm::Instruction::AddrSpaceCast, Block, Casted, Ptr);
-        return Builder.cast(llvm::Instruction::PtrToInt, Block, Back, I64);
+            Builder.cast(Instruction::AddrSpaceCast, Block, Casted, Ptr);
+        return Builder.cast(Instruction::PtrToInt, Block, Back, I64);
       });
-  AddFunction("bitcast_roundtrip", [&](builder::Handle Block,
-                                       builder::Handle Argument) {
-    builder::Handle Value =
-        Builder.cast(llvm::Instruction::BitCast, Block, Argument, F64);
-    return Builder.cast(llvm::Instruction::BitCast, Block, Value, I64);
-  });
+  AddFunction("bitcast_roundtrip",
+              [&](builder::Handle Block, builder::Handle Argument) {
+                builder::Handle Value =
+                    Builder.cast(Instruction::BitCast, Block, Argument, F64);
+                return Builder.cast(Instruction::BitCast, Block, Value, I64);
+              });
 
   for (const CastCase &TestCase : Cases) {
     setSource(std::string("meta define i64 @") + TestCase.Name +
@@ -908,8 +902,7 @@ TEST_F(ParityTest, IntegerComparisonsSelectGepAndShuffleMatchJIT) {
     builder::Handle A = Builder.parameter(Entry, I64, "a");
     builder::Handle B = Builder.parameter(Entry, I64, "b");
     builder::Handle Compare = Builder.icmp(PredicateValues[I], Entry, A, B);
-    builder::Handle Out =
-        Builder.cast(llvm::Instruction::ZExt, Entry, Compare, I64);
+    builder::Handle Out = Builder.cast(Instruction::ZExt, Entry, Compare, I64);
     EXPECT_EQ(Builder.ret(Entry, Out), builder::InvalidHandle);
     Compares.push_back({Name, PredicateValues[I], 1, 2, *Interpreted});
   }
@@ -919,8 +912,8 @@ TEST_F(ParityTest, IntegerComparisonsSelectGepAndShuffleMatchJIT) {
   builder::Handle HelperA = Builder.parameter(HelperEntry, I64, "a");
   builder::Handle HelperB = Builder.parameter(HelperEntry, I64, "b");
   builder::Handle HelperOperands[] = {HelperA, HelperB};
-  builder::Handle HelperSum = Builder.instruction(
-      llvm::Instruction::Add, HelperEntry, HelperOperands, I64, "r");
+  builder::Handle HelperSum = Builder.instruction(Instruction::Add, HelperEntry,
+                                                  HelperOperands, I64, "r");
   EXPECT_EQ(Builder.ret(HelperEntry, HelperSum), builder::InvalidHandle);
 
   builder::Handle SelectFunction = Builder.function(FnType, "select_value");
@@ -944,12 +937,12 @@ TEST_F(ParityTest, IntegerComparisonsSelectGepAndShuffleMatchJIT) {
   builder::Handle Element = Builder.gep(GepEntry, ArrayType, Slot, Indices);
   builder::Handle FortyTwo = Builder.constantInteger(I8, 42);
   builder::Handle StoreOperands[] = {FortyTwo, Element};
-  EXPECT_EQ(Builder.instruction(llvm::Instruction::Store, GepEntry,
-                                StoreOperands, builder::InvalidHandle),
+  EXPECT_EQ(Builder.instruction(Instruction::Store, GepEntry, StoreOperands,
+                                builder::InvalidHandle),
             builder::InvalidHandle);
   builder::Handle Loaded = Builder.load(GepEntry, I8, Element);
   builder::Handle Extended =
-      Builder.cast(llvm::Instruction::ZExt, GepEntry, Loaded, I64);
+      Builder.cast(Instruction::ZExt, GepEntry, Loaded, I64);
   EXPECT_EQ(Builder.ret(GepEntry, Extended), builder::InvalidHandle);
 
   builder::Handle MultiFunction = Builder.function(FnType, "multi_call");

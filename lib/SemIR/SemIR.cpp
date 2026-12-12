@@ -149,7 +149,7 @@ public:
       break;
     case TypeKind::Integer:
     case TypeKind::Byte:
-      Result = llvm::IntegerType::get(Context, Record.Data0);
+      Result = IntegerType::get(Context, Record.Data0);
       break;
     case TypeKind::Float:
       switch (static_cast<FloatKind>(Record.Data0)) {
@@ -177,18 +177,18 @@ public:
       }
       break;
     case TypeKind::Pointer:
-      Result = llvm::PointerType::get(Context, Record.Data1);
+      Result = PointerType::get(Context, Record.Data1);
       break;
     case TypeKind::Array:
       if (llvm::Type *Element = get(TypeId(Record.Data0)))
-        Result = llvm::ArrayType::get(Element, Record.Data1);
+        Result = ArrayType::get(Element, Record.Data1);
       break;
     case TypeKind::Vector:
       if (llvm::Type *Element = get(TypeId(Record.Data0)))
         Result = FixedVectorType::get(Element, Record.Data1);
       break;
     case TypeKind::Struct: {
-      auto *Structure = llvm::StructType::create(Context);
+      auto *Structure = StructType::create(Context);
       Result = Structure;
       Cache[TypeIdValue.getRawEncoding()] = Result;
       SmallVector<llvm::Type *, 0> Fields;

@@ -129,8 +129,7 @@ DIType *Lowering::getDebugTypeFor(llvm::Type *Ty) {
   return Result;
 }
 
-DISubroutineType *
-Lowering::getDebugSubroutineType(llvm::FunctionType *FunctionType) {
+DISubroutineType *Lowering::getDebugSubroutineType(FunctionType *FunctionType) {
   SmallVector<llvm::Metadata *, 8> Types;
   llvm::Type *ReturnType = FunctionType->getReturnType();
   Types.push_back(ReturnType->isVoidTy() ? nullptr
@@ -156,7 +155,7 @@ void Lowering::insertDbgValue(llvm::Value *Value, DILocalVariable *Variable,
 #endif
 }
 
-void Lowering::emitValueDebugInfo(StringRef Name, llvm::Instruction *Lowered,
+void Lowering::emitValueDebugInfo(StringRef Name, Instruction *Lowered,
                                   llvm::Value *Value, DISubprogram *Subprogram,
                                   unsigned Line, unsigned Column) {
   if (!DebugBuilder || Options.DebugLineTablesOnly || !Subprogram ||
@@ -206,7 +205,7 @@ void Lowering::emitValueDebugInfo(StringRef Name, llvm::Instruction *Lowered,
         {Value, Variable, std::move(Blocks), Location});
     return;
   }
-  llvm::Instruction *InsertBefore = Lowered->getNextNode();
+  Instruction *InsertBefore = Lowered->getNextNode();
   InsertPosition Position = InsertBefore
                                 ? InsertPosition(InsertBefore->getIterator())
                                 : InsertPosition(Lowered->getParent());
@@ -266,7 +265,7 @@ void Lowering::emitUseDebugInfo(llvm::Function *LlvmFn,
   PendingEdgeDebugValues.clear();
   const DILocation *Fallback = nullptr;
   for (BasicBlock &Block : *LlvmFn) {
-    for (llvm::Instruction &Inst : Block) {
+    for (Instruction &Inst : Block) {
       // Debug records cannot precede a phi. Pad instructions and catchswitch
       // must stay first in their block, so leave them alone as well.
       if (isa<PHINode>(Inst) || Inst.isEHPad() || isa<CatchSwitchInst>(Inst))

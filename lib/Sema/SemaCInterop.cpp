@@ -472,14 +472,14 @@ Sema::Impl::getCDataLLVMType(semir::TypeId Type, LLVMContext &Context,
     }
     break;
   case semir::TypeKind::Pointer:
-    Result = llvm::PointerType::get(Context, Record.Data1);
+    Result = PointerType::get(Context, Record.Data1);
     break;
   case semir::TypeKind::Array: {
     llvm::Type *Element = getCDataLLVMType(semir::TypeId(Record.Data0), Context,
                                            Cache, Active, Error);
     if (!Element)
       return nullptr;
-    Result = llvm::ArrayType::get(Element, Record.Data1);
+    Result = ArrayType::get(Element, Record.Data1);
     break;
   }
   case semir::TypeKind::Vector: {
@@ -513,7 +513,7 @@ Sema::Impl::getCDataLLVMType(semir::TypeId Type, LLVMContext &Context,
       }
       Fields.push_back(Element);
     }
-    Result = llvm::StructType::get(Context, Fields, (Record.Flags & 1) != 0);
+    Result = StructType::get(Context, Fields, (Record.Flags & 1) != 0);
     Active.erase(Type.getRawEncoding());
     break;
   }
@@ -593,7 +593,7 @@ void Sema::Impl::validateCApi() {
   DenseSet<uint32_t> ActiveTypes;
 
   auto LayoutOf = [&](semir::TypeId Type, uint64_t &Size, uint64_t &Align,
-                      const llvm::StructLayout *&StructLayout,
+                      const StructLayout *&StructLayout,
                       std::string &Message) -> bool {
     Message.clear();
     llvm::Type *LlvmType =
@@ -634,7 +634,7 @@ void Sema::Impl::validateCApi() {
     }
     uint64_t Size = 0;
     uint64_t Align = 0;
-    const llvm::StructLayout *StructLayout = nullptr;
+    const StructLayout *StructLayout = nullptr;
     std::string Message;
     if (!LayoutOf(Type, Size, Align, StructLayout, Message)) {
       error(DiagnosticID::err_c_abi, Info.Node,
@@ -718,7 +718,7 @@ void Sema::Impl::validateCApi() {
     semir::TypeId Type = TargetType(Info.Target);
     uint64_t Size = 0;
     uint64_t Align = 0;
-    const llvm::StructLayout *StructLayout = nullptr;
+    const StructLayout *StructLayout = nullptr;
     std::string Message;
     if (!Type.isValid() ||
         !LayoutOf(Type, Size, Align, StructLayout, Message)) {
@@ -757,7 +757,7 @@ void Sema::Impl::validateCApi() {
     semir::TypeId Type = TargetType(Info.Target);
     uint64_t Size = 0;
     uint64_t Align = 0;
-    const llvm::StructLayout *StructLayout = nullptr;
+    const StructLayout *StructLayout = nullptr;
     std::string Message;
     if (!Type.isValid() ||
         !LayoutOf(Type, Size, Align, StructLayout, Message)) {

@@ -21,15 +21,15 @@ using namespace llvm;
 namespace pllvm::builder {
 
 static bool validLinkage(unsigned Linkage) {
-  return Linkage <= llvm::GlobalValue::CommonLinkage;
+  return Linkage <= GlobalValue::CommonLinkage;
 }
 
 static bool validVisibility(unsigned Visibility) {
-  return Visibility <= llvm::GlobalValue::ProtectedVisibility;
+  return Visibility <= GlobalValue::ProtectedVisibility;
 }
 
 static bool validDLLStorage(unsigned Storage) {
-  return Storage <= llvm::GlobalValue::DLLExportStorageClass;
+  return Storage <= GlobalValue::DLLExportStorageClass;
 }
 
 static bool validUnnamedAddr(unsigned Kind) { return Kind <= 2; }
@@ -46,7 +46,7 @@ Handle Builder::function(Handle Type, StringRef Name, unsigned Linkage) {
     return InvalidHandle;
   }
   auto *Function = llvm::Function::Create(
-      FunctionType, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
+      FunctionType, static_cast<GlobalValue::LinkageTypes>(Linkage), Name,
       Module.get());
   return P->Store.addFunction(Function);
 }
@@ -61,7 +61,7 @@ Handle Builder::functionInAddressSpace(Handle Type, StringRef Name,
     return InvalidHandle;
   }
   auto *Function = llvm::Function::Create(
-      FunctionType, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage),
+      FunctionType, static_cast<GlobalValue::LinkageTypes>(Linkage),
       AddressSpace, Name, Module.get());
   return P->Store.addFunction(Function);
 }
@@ -74,7 +74,7 @@ Handle Builder::global(Handle Type, StringRef Name, bool IsConstant) {
   }
   auto *Global =
       new GlobalVariable(*Module, ValueType, IsConstant,
-                         llvm::GlobalValue::ExternalLinkage, nullptr, Name);
+                         GlobalValue::ExternalLinkage, nullptr, Name);
   return P->Store.addGlobal(Global);
 }
 
@@ -86,8 +86,8 @@ Handle Builder::globalInAddressSpace(Handle Type, StringRef Name,
     return InvalidHandle;
   }
   auto *Global = new GlobalVariable(
-      *Module, ValueType, IsConstant, llvm::GlobalValue::ExternalLinkage,
-      nullptr, Name, nullptr, llvm::GlobalValue::NotThreadLocal, AddressSpace);
+      *Module, ValueType, IsConstant, GlobalValue::ExternalLinkage, nullptr,
+      Name, nullptr, GlobalValue::NotThreadLocal, AddressSpace);
   return P->Store.addGlobal(Global);
 }
 
@@ -101,7 +101,7 @@ Handle Builder::alias(Handle Type, StringRef Name, Handle Aliasee,
     return InvalidHandle;
   }
   GlobalAlias *Alias = GlobalAlias::create(
-      AliasType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
+      AliasType, 0, static_cast<GlobalValue::LinkageTypes>(Linkage), Name,
       Target, Module.get());
   return P->Store.addValue(Alias);
 }
@@ -116,7 +116,7 @@ Handle Builder::ifunc(Handle Type, StringRef Name, Handle Resolver,
     return InvalidHandle;
   }
   GlobalIFunc *Ifunc = GlobalIFunc::create(
-      IfuncType, 0, static_cast<llvm::GlobalValue::LinkageTypes>(Linkage), Name,
+      IfuncType, 0, static_cast<GlobalValue::LinkageTypes>(Linkage), Name,
       Target, Module.get());
   return P->Store.addValue(Ifunc);
 }
@@ -131,7 +131,7 @@ bool Builder::setFunctionLinkage(Handle FunctionHandle, unsigned Linkage) {
     P->setError("invalid linkage");
     return false;
   }
-  Function->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(Linkage));
+  Function->setLinkage(static_cast<GlobalValue::LinkageTypes>(Linkage));
   return true;
 }
 
@@ -147,7 +147,7 @@ bool Builder::setFunctionVisibility(Handle FunctionHandle,
     return false;
   }
   Function->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(Visibility));
+      static_cast<GlobalValue::VisibilityTypes>(Visibility));
   return true;
 }
 
@@ -182,7 +182,7 @@ bool Builder::setFunctionUnnamedAddr(Handle FunctionHandle, unsigned Kind) {
     P->setError("invalid unnamed address kind");
     return false;
   }
-  Function->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(Kind));
+  Function->setUnnamedAddr(static_cast<GlobalValue::UnnamedAddr>(Kind));
   return true;
 }
 
@@ -231,7 +231,7 @@ bool Builder::setFunctionDLLStorage(Handle FunctionHandle, unsigned Storage) {
     return false;
   }
   Function->setDLLStorageClass(
-      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(Storage));
+      static_cast<GlobalValue::DLLStorageClassTypes>(Storage));
   return true;
 }
 
@@ -352,11 +352,11 @@ bool Builder::setGlobalDLLStorage(Handle GlobalHandle, unsigned Storage) {
     return false;
   }
   Global->setDLLStorageClass(
-      static_cast<llvm::GlobalValue::DLLStorageClassTypes>(Storage));
+      static_cast<GlobalValue::DLLStorageClassTypes>(Storage));
   return true;
 }
 
-static llvm::GlobalValue *aliasValue(llvm::Value *Value) {
+static GlobalValue *aliasValue(llvm::Value *Value) {
   if (isa_and_nonnull<GlobalAlias>(Value) ||
       isa_and_nonnull<GlobalIFunc>(Value))
     return llvm::cast<llvm::GlobalValue>(Value);
@@ -364,28 +364,27 @@ static llvm::GlobalValue *aliasValue(llvm::Value *Value) {
 }
 
 bool Builder::setAliasLinkage(Handle AliasHandle, unsigned Linkage) {
-  llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
+  GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  Alias->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(Linkage));
+  Alias->setLinkage(static_cast<GlobalValue::LinkageTypes>(Linkage));
   return true;
 }
 
 bool Builder::setAliasVisibility(Handle AliasHandle, unsigned Visibility) {
-  llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
+  GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
-  Alias->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(Visibility));
+  Alias->setVisibility(static_cast<GlobalValue::VisibilityTypes>(Visibility));
   return true;
 }
 
 bool Builder::setAliasDSOLocal(Handle AliasHandle, bool DsoLocal) {
-  llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
+  GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
     return false;
@@ -395,7 +394,7 @@ bool Builder::setAliasDSOLocal(Handle AliasHandle, bool DsoLocal) {
 }
 
 bool Builder::setAliasUnnamedAddr(Handle AliasHandle, unsigned Kind) {
-  llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
+  GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
     return false;
@@ -404,12 +403,12 @@ bool Builder::setAliasUnnamedAddr(Handle AliasHandle, unsigned Kind) {
     P->setError("invalid unnamed address kind");
     return false;
   }
-  Alias->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(Kind));
+  Alias->setUnnamedAddr(static_cast<GlobalValue::UnnamedAddr>(Kind));
   return true;
 }
 
 bool Builder::setAliasPartition(Handle AliasHandle, StringRef Partition) {
-  llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
+  GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
     return false;
@@ -420,15 +419,14 @@ bool Builder::setAliasPartition(Handle AliasHandle, StringRef Partition) {
 
 bool Builder::setAliasThreadLocal(Handle AliasHandle, bool ThreadLocal,
                                   unsigned Model) {
-  llvm::GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
+  GlobalValue *Alias = aliasValue(P->Store.value(AliasHandle));
   if (!Alias) {
     P->setError("invalid alias handle");
     return false;
   }
   Alias->setThreadLocal(ThreadLocal);
   if (ThreadLocal)
-    Alias->setThreadLocalMode(
-        static_cast<llvm::GlobalValue::ThreadLocalMode>(Model));
+    Alias->setThreadLocalMode(static_cast<GlobalValue::ThreadLocalMode>(Model));
   return true;
 }
 
@@ -442,7 +440,7 @@ bool Builder::setGlobalLinkage(Handle GlobalHandle, unsigned Linkage) {
     P->setError("invalid linkage");
     return false;
   }
-  Global->setLinkage(static_cast<llvm::GlobalValue::LinkageTypes>(Linkage));
+  Global->setLinkage(static_cast<GlobalValue::LinkageTypes>(Linkage));
   return true;
 }
 
@@ -456,8 +454,7 @@ bool Builder::setGlobalVisibility(Handle GlobalHandle, unsigned Visibility) {
     P->setError("invalid visibility");
     return false;
   }
-  Global->setVisibility(
-      static_cast<llvm::GlobalValue::VisibilityTypes>(Visibility));
+  Global->setVisibility(static_cast<GlobalValue::VisibilityTypes>(Visibility));
   return true;
 }
 
@@ -469,8 +466,8 @@ bool Builder::setGlobalThreadLocal(Handle GlobalHandle, bool ThreadLocal,
     return false;
   }
   Global->setThreadLocalMode(
-      ThreadLocal ? static_cast<llvm::GlobalValue::ThreadLocalMode>(Model + 1)
-                  : llvm::GlobalValue::NotThreadLocal);
+      ThreadLocal ? static_cast<GlobalValue::ThreadLocalMode>(Model + 1)
+                  : GlobalValue::NotThreadLocal);
   return true;
 }
 
@@ -494,7 +491,7 @@ bool Builder::setGlobalUnnamedAddr(Handle GlobalHandle, unsigned Kind) {
     P->setError("invalid unnamed address kind");
     return false;
   }
-  Global->setUnnamedAddr(static_cast<llvm::GlobalValue::UnnamedAddr>(Kind));
+  Global->setUnnamedAddr(static_cast<GlobalValue::UnnamedAddr>(Kind));
   return true;
 }
 

@@ -91,7 +91,7 @@ Expected<builder::Handle> Compiler::unboxValue(builder::Handle Value,
           "meta JIT cannot pass integers wider than 64 bits to an intrinsic");
     builder::Handle TypeHandle = Builder.integerType(Bits);
     builder::Handle Truncated =
-        Builder.cast(llvm::Instruction::Trunc, Current, Raw, TypeHandle);
+        Builder.cast(Instruction::Trunc, Current, Raw, TypeHandle);
     if (Truncated == builder::InvalidHandle)
       return createStringError(inconvertibleErrorCode(),
                                "cannot truncate intrinsic argument");
@@ -114,7 +114,7 @@ Expected<builder::Handle> Compiler::unboxValue(builder::Handle Value,
           inconvertibleErrorCode(),
           "meta JIT cannot pass extended-precision floats to an intrinsic");
     builder::Handle Converted =
-        Builder.cast(llvm::Instruction::FPTrunc, Current, Raw, TypeHandle);
+        Builder.cast(Instruction::FPTrunc, Current, Raw, TypeHandle);
     if (Converted == builder::InvalidHandle)
       return createStringError(inconvertibleErrorCode(),
                                "cannot convert intrinsic float argument");
@@ -155,8 +155,7 @@ Expected<builder::Handle> Compiler::boxRawValue(builder::Handle Value,
             inconvertibleErrorCode(),
             "meta JIT cannot return extended-precision floats from an "
             "intrinsic");
-      Converted =
-          Builder.cast(llvm::Instruction::FPExt, Current, Value, Double);
+      Converted = Builder.cast(Instruction::FPExt, Current, Value, Double);
       if (Converted == builder::InvalidHandle)
         return createStringError(inconvertibleErrorCode(),
                                  "cannot convert intrinsic float result");
@@ -1024,7 +1023,7 @@ Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         builder::Handle PointerArg = *Pointer;
         if (RawPointer)
           PointerArg =
-              Builder.cast(llvm::Instruction::PtrToInt, Current, *Pointer, I64);
+              Builder.cast(Instruction::PtrToInt, Current, *Pointer, I64);
         if (PointerArg == builder::InvalidHandle)
           return createStringError(inconvertibleErrorCode(),
                                    "cannot convert cmpxchg pointer");
@@ -1063,7 +1062,7 @@ Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         builder::Handle PointerArg = *Pointer;
         if (RawPointer)
           PointerArg =
-              Builder.cast(llvm::Instruction::PtrToInt, Current, *Pointer, I64);
+              Builder.cast(Instruction::PtrToInt, Current, *Pointer, I64);
         if (PointerArg == builder::InvalidHandle)
           return createStringError(inconvertibleErrorCode(),
                                    "cannot convert atomicrmw pointer");
@@ -1838,13 +1837,13 @@ Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
         if (TargetMeta.Kind == MetaType::Kind::Float)
           TargetFloat = static_cast<unsigned>(TargetMeta.FloatKind);
         unsigned Kind = static_cast<unsigned>(CastKind::Integer);
-        unsigned CastOpcode = llvm::Instruction::BitCast;
+        unsigned CastOpcode = Instruction::BitCast;
         if (Opcode == "trunc") {
-          CastOpcode = llvm::Instruction::Trunc;
+          CastOpcode = Instruction::Trunc;
         } else if (Opcode == "zext") {
-          CastOpcode = llvm::Instruction::ZExt;
+          CastOpcode = Instruction::ZExt;
         } else if (Opcode == "sext") {
-          CastOpcode = llvm::Instruction::SExt;
+          CastOpcode = Instruction::SExt;
         } else if (Opcode == "fptosi") {
           Kind = static_cast<unsigned>(CastKind::FloatToSignedInteger);
         } else if (Opcode == "fptoui") {
@@ -1878,28 +1877,28 @@ Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
             if (Integer == builder::InvalidHandle)
               return createStringError(inconvertibleErrorCode(),
                                        "cannot unbox integer for inttoptr");
-            Value = Builder.cast(llvm::Instruction::IntToPtr, Current, Integer,
+            Value = Builder.cast(Instruction::IntToPtr, Current, Integer,
                                  TargetTypeHandle);
             if (Value != builder::InvalidHandle)
               RawPointers.insert(Value);
           } else if (TargetIsPointer) {
             Value = Builder.cast(Opcode == "addrspacecast"
-                                     ? llvm::Instruction::AddrSpaceCast
-                                     : llvm::Instruction::BitCast,
+                                     ? Instruction::AddrSpaceCast
+                                     : Instruction::BitCast,
                                  Current, *Source, TargetTypeHandle);
             if (Value != builder::InvalidHandle)
               RawPointers.insert(Value);
           } else {
-            builder::Handle Integer = Builder.cast(llvm::Instruction::PtrToInt,
-                                                   Current, *Source, I64);
+            builder::Handle Integer =
+                Builder.cast(Instruction::PtrToInt, Current, *Source, I64);
             if (Integer == builder::InvalidHandle)
               return createStringError(inconvertibleErrorCode(),
                                        "cannot convert pointer to integer");
             if (Bits < 64)
-              Integer = Builder.cast(llvm::Instruction::Trunc, Current, Integer,
+              Integer = Builder.cast(Instruction::Trunc, Current, Integer,
                                      TargetTypeHandle);
             else if (Bits > 64)
-              Integer = Builder.cast(llvm::Instruction::ZExt, Current, Integer,
+              Integer = Builder.cast(Instruction::ZExt, Current, Integer,
                                      TargetTypeHandle);
             if (Integer == builder::InvalidHandle)
               return createStringError(inconvertibleErrorCode(),
@@ -1913,41 +1912,41 @@ Expected<bool> Compiler::compileBody(const FunctionDefinition &Definition,
       } else {
         unsigned InstructionOpcode = 0;
         if (Opcode == "add")
-          InstructionOpcode = llvm::Instruction::Add;
+          InstructionOpcode = Instruction::Add;
         else if (Opcode == "sub")
-          InstructionOpcode = llvm::Instruction::Sub;
+          InstructionOpcode = Instruction::Sub;
         else if (Opcode == "mul")
-          InstructionOpcode = llvm::Instruction::Mul;
+          InstructionOpcode = Instruction::Mul;
         else if (Opcode == "udiv")
-          InstructionOpcode = llvm::Instruction::UDiv;
+          InstructionOpcode = Instruction::UDiv;
         else if (Opcode == "sdiv")
-          InstructionOpcode = llvm::Instruction::SDiv;
+          InstructionOpcode = Instruction::SDiv;
         else if (Opcode == "urem")
-          InstructionOpcode = llvm::Instruction::URem;
+          InstructionOpcode = Instruction::URem;
         else if (Opcode == "srem")
-          InstructionOpcode = llvm::Instruction::SRem;
+          InstructionOpcode = Instruction::SRem;
         else if (Opcode == "and")
-          InstructionOpcode = llvm::Instruction::And;
+          InstructionOpcode = Instruction::And;
         else if (Opcode == "or")
-          InstructionOpcode = llvm::Instruction::Or;
+          InstructionOpcode = Instruction::Or;
         else if (Opcode == "xor")
-          InstructionOpcode = llvm::Instruction::Xor;
+          InstructionOpcode = Instruction::Xor;
         else if (Opcode == "shl")
-          InstructionOpcode = llvm::Instruction::Shl;
+          InstructionOpcode = Instruction::Shl;
         else if (Opcode == "lshr")
-          InstructionOpcode = llvm::Instruction::LShr;
+          InstructionOpcode = Instruction::LShr;
         else if (Opcode == "ashr")
-          InstructionOpcode = llvm::Instruction::AShr;
+          InstructionOpcode = Instruction::AShr;
         else if (Opcode == "fadd")
-          InstructionOpcode = llvm::Instruction::FAdd;
+          InstructionOpcode = Instruction::FAdd;
         else if (Opcode == "fsub")
-          InstructionOpcode = llvm::Instruction::FSub;
+          InstructionOpcode = Instruction::FSub;
         else if (Opcode == "fmul")
-          InstructionOpcode = llvm::Instruction::FMul;
+          InstructionOpcode = Instruction::FMul;
         else if (Opcode == "fdiv")
-          InstructionOpcode = llvm::Instruction::FDiv;
+          InstructionOpcode = Instruction::FDiv;
         else if (Opcode == "frem")
-          InstructionOpcode = llvm::Instruction::FRem;
+          InstructionOpcode = Instruction::FRem;
         else
           return createStringError(inconvertibleErrorCode(),
                                    "unsupported meta opcode '" + Opcode + "'");

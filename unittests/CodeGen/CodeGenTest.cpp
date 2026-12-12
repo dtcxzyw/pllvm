@@ -46,8 +46,8 @@ protected:
     auto Module = std::make_unique<llvm::Module>("codegen-test", Context);
     for (unsigned I = 0; I != Functions; ++I) {
       llvm::Function *Function = llvm::Function::Create(
-          llvm::FunctionType::get(llvm::Type::getInt32Ty(Context), false),
-          llvm::GlobalValue::ExternalLinkage,
+          FunctionType::get(llvm::Type::getInt32Ty(Context), false),
+          GlobalValue::ExternalLinkage,
           I == 0 ? "main" : ("part" + Twine(I)).str(), *Module);
       BasicBlock *Block = BasicBlock::Create(Context, "entry", Function);
       IRBuilder<> Builder(Block);

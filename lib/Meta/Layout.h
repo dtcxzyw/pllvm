@@ -68,9 +68,9 @@ inline llvm::Type *MetaLayout::toType(const MetaType &Type) {
   case MetaType::Kind::Void:
     return llvm::Type::getVoidTy(Context);
   case MetaType::Kind::Pointer:
-    return llvm::PointerType::get(Context, Type.AddressSpace);
+    return PointerType::get(Context, Type.AddressSpace);
   case MetaType::Kind::Integer:
-    return llvm::IntegerType::get(Context, Type.Bits ? Type.Bits : 1);
+    return IntegerType::get(Context, Type.Bits ? Type.Bits : 1);
   case MetaType::Kind::Float:
     switch (Type.FloatKind) {
     case semir::FloatKind::Half:
@@ -103,7 +103,7 @@ inline llvm::Type *MetaLayout::toType(const MetaType &Type) {
           return nullptr;
         return FixedVectorType::get(Element, Type.ArrayCount);
       }
-      return llvm::ArrayType::get(Element, Type.ArrayCount);
+      return ArrayType::get(Element, Type.ArrayCount);
     }
     {
       SmallVector<llvm::Type *, 4> Elements;
@@ -113,7 +113,7 @@ inline llvm::Type *MetaLayout::toType(const MetaType &Type) {
           return nullptr;
         Elements.push_back(ElementType);
       }
-      return llvm::StructType::get(Context, Elements, Type.Packed);
+      return StructType::get(Context, Elements, Type.Packed);
     }
   }
   llvm_unreachable("unknown meta type kind");

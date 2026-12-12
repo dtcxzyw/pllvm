@@ -133,7 +133,7 @@ llvm::Metadata *Lowering::getMetadata(semir::MetadataId Id) {
   }
   case semir::MetadataKind::Null:
     Result = ConstantAsMetadata::get(
-        ConstantPointerNull::get(llvm::PointerType::get(Context, 0)));
+        ConstantPointerNull::get(PointerType::get(Context, 0)));
     break;
   case semir::MetadataKind::Global:
     if (GlobalVariable *Global = Out->getNamedGlobal(Sem.Names.get(Node.Name)))

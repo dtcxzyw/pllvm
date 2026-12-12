@@ -104,11 +104,11 @@ static void applyInstructionFacts(llvm::Module &Module, llvm::Instruction *Inst,
     Call->setCallingConv(static_cast<llvm::CallingConv::ID>(Facts.CallingConv));
     if (auto *CallInst = dyn_cast<llvm::CallInst>(Inst))
       CallInst->setTailCallKind(
-          static_cast<llvm::CallInst::TailCallKind>(Facts.TailCallKind));
+          static_cast<CallInst::TailCallKind>(Facts.TailCallKind));
     if (Facts.AddressSpace != ~0u) {
       auto *Callee = Call->getCalledOperand();
       llvm::Type *Target =
-          llvm::PointerType::get(Module.getContext(), Facts.AddressSpace);
+          PointerType::get(Module.getContext(), Facts.AddressSpace);
       if (Callee->getType() != Target) {
         IRBuilder<> Builder(Call);
         Call->setCalledOperand(Builder.CreateAddrSpaceCast(Callee, Target));
@@ -754,8 +754,7 @@ Handle Builder::callWithFacts(Handle BlockHandle, Handle Callee,
     return InvalidHandle;
   }
   IRBuilder<> Builder(Block);
-  llvm::CallInst *Call =
-      Builder.CreateCall(FunctionType, CalleeValue, Values, Name);
+  CallInst *Call = Builder.CreateCall(FunctionType, CalleeValue, Values, Name);
   applyInstructionFacts(*Module, Call, Facts);
   P->LastInstruction = Call;
   return P->Store.addValue(Call);
