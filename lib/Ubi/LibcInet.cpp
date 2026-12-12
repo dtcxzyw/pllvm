@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -348,6 +350,9 @@ std::optional<AnyValue> Libc::callInet(Function &Callee, CallBase &CB,
 
   switch (Proto->Op) {
   case InetOp::Aton: {
+    if (!checkNonNullPointer(Args[0], "inet_aton", "string", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "inet_aton", "address", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Text = Exec.readCString(Args[0].asPointer());
     if (!Text)
       return AnyValue::poison();
@@ -359,6 +364,8 @@ std::optional<AnyValue> Libc::callInet(Function &Callee, CallBase &CB,
     return IntResult(1);
   }
   case InetOp::Addr: {
+    if (!checkNonNullPointer(Args[0], "inet_addr", "string", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Text = Exec.readCString(Args[0].asPointer());
     if (!Text)
       return AnyValue::poison();
@@ -402,12 +409,21 @@ std::optional<AnyValue> Libc::callInet(Function &Callee, CallBase &CB,
       return IntResult(-1);
     }
 
+    if (!checkNonNullPointer(Args[1], "inet_pton", "src", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "inet_pton", "dst", Exec, Ctx))
+      return AnyValue::poison();
+
+    uint64_t Size = *Family == AF_INET ? InetAddrSize : Inet6AddrSize;
+    if (!Exec.verifyMemAccess(Args[2].asPointer(), Size, Align(1),
+                              /*IsStore=*/true)
+             .first)
+      return AnyValue::poison();
+
     std::optional<std::string> Text = Exec.readCString(Args[1].asPointer());
     if (!Text)
       return AnyValue::poison();
 
     uint8_t Buffer[Inet6AddrSize] = {};
-    uint64_t Size = *Family == AF_INET ? InetAddrSize : Inet6AddrSize;
     errno = 0;
     int Result = hostInetPton(*Family, Text->c_str(), Buffer);
     if (Result < 0) {
@@ -427,6 +443,10 @@ std::optional<AnyValue> Libc::callInet(Function &Callee, CallBase &CB,
       setErrno(EAFNOSUPPORT);
       return nullPointer();
     }
+
+    if (!checkNonNullPointer(Args[1], "inet_ntop", "src", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "inet_ntop", "dst", Exec, Ctx))
+      return AnyValue::poison();
 
     uint64_t Size = *Family == AF_INET ? InetAddrSize : Inet6AddrSize;
     std::optional<std::vector<uint8_t>> Source = loadBytes(Args[1], Size, Exec);

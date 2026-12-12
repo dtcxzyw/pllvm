@@ -1,0 +1,92 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry pton_null_src %s -- 2>&1 | %FileCheck %s --check-prefix=PTONSRC
+; RUN: %not %pllvm --ubi --ubi-entry pton_null_dst %s -- 2>&1 | %FileCheck %s --check-prefix=PTONDST
+; RUN: %not %pllvm --ubi --ubi-entry ntop_null_src %s -- 2>&1 | %FileCheck %s --check-prefix=NTONSRC
+; RUN: %not %pllvm --ubi --ubi-entry ntop_null_dst %s -- 2>&1 | %FileCheck %s --check-prefix=NTONDST
+; RUN: %not %pllvm --ubi --ubi-entry aton_null_string %s -- 2>&1 | %FileCheck %s --check-prefix=ATONSTR
+; RUN: %not %pllvm --ubi --ubi-entry aton_null_address %s -- 2>&1 | %FileCheck %s --check-prefix=ATONADDR
+
+; CHECK: pton4=1 pton6=1 ptonfam=-1
+; CHECK-NEXT: ntop4=0 192.168.0.1
+; CHECK-NEXT: ntop6=0 2001:db8::1
+; PTONSRC: UB: inet_pton: null src pointer.
+; PTONDST: UB: inet_pton: null dst pointer.
+; NTONSRC: UB: inet_ntop: null src pointer.
+; NTONDST: UB: inet_ntop: null dst pointer.
+; ATONSTR: UB: inet_aton: null string pointer.
+; ATONADDR: UB: inet_aton: null address pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@ipv4 = private constant [12 x i8] c"192.168.0.1\00"
+@ipv6 = private constant [12 x i8] c"2001:db8::1\00"
+
+@in4 = global [4 x i8] zeroinitializer, align 1
+@in6 = global [16 x i8] zeroinitializer, align 1
+@buf4 = global [16 x i8] zeroinitializer, align 1
+@buf6 = global [46 x i8] zeroinitializer, align 1
+
+@fmt_pton = private constant [30 x i8] c"pton4=%d pton6=%d ptonfam=%d\0A\00"
+@fmt_ntop4 = private constant [13 x i8] c"ntop4=%d %s\0A\00"
+@fmt_ntop6 = private constant [13 x i8] c"ntop6=%d %s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @inet_pton(i32, ptr, ptr)
+declare ptr @inet_ntop(i32, ptr, ptr, i32)
+declare i32 @inet_aton(ptr, ptr)
+
+define i32 @main() {
+entry:
+  %pton4 = call i32 @inet_pton(i32 2, ptr @ipv4, ptr @in4)
+  %pton6 = call i32 @inet_pton(i32 10, ptr @ipv6, ptr @in6)
+  %ptonfam = call i32 @inet_pton(i32 99, ptr @ipv4, ptr @in4)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_pton, i32 %pton4, i32 %pton6, i32 %ptonfam)
+
+  %r4 = call ptr @inet_ntop(i32 2, ptr @in4, ptr @buf4, i32 16)
+  %r4null = icmp eq ptr %r4, null
+  %r4nulli = zext i1 %r4null to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_ntop4, i32 %r4nulli, ptr @buf4)
+
+  %r6 = call ptr @inet_ntop(i32 10, ptr @in6, ptr @buf6, i32 46)
+  %r6null = icmp eq ptr %r6, null
+  %r6nulli = zext i1 %r6null to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_ntop6, i32 %r6nulli, ptr @buf6)
+  ret i32 0
+}
+
+define i32 @pton_null_src() {
+entry:
+  %r = call i32 @inet_pton(i32 2, ptr null, ptr @in4)
+  ret i32 0
+}
+
+define i32 @pton_null_dst() {
+entry:
+  %r = call i32 @inet_pton(i32 2, ptr @ipv4, ptr null)
+  ret i32 0
+}
+
+define i32 @ntop_null_src() {
+entry:
+  %r = call ptr @inet_ntop(i32 2, ptr null, ptr @buf4, i32 16)
+  ret i32 0
+}
+
+define i32 @ntop_null_dst() {
+entry:
+  %r = call ptr @inet_ntop(i32 2, ptr @in4, ptr null, i32 16)
+  ret i32 0
+}
+
+define i32 @aton_null_string() {
+entry:
+  %r = call i32 @inet_aton(ptr null, ptr @in4)
+  ret i32 0
+}
+
+define i32 @aton_null_address() {
+entry:
+  %r = call i32 @inet_aton(ptr @ipv4, ptr null)
+  ret i32 0
+}

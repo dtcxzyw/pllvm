@@ -1,0 +1,73 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry bind_null_address %s -- 2>&1 | %FileCheck %s --check-prefix=BINDNULL
+; RUN: %not %pllvm --ubi --ubi-entry getsockopt_null_value %s -- 2>&1 | %FileCheck %s --check-prefix=GETSOCKOPTNULL
+; RUN: %not %pllvm --ubi --ubi-entry getsockopt_null_length %s -- 2>&1 | %FileCheck %s --check-prefix=GETSOCKOPTLEN
+
+; CHECK: pair=0
+; CHECK-NEXT: send=5 recv=5 data=1
+; BINDNULL: UB: bind: null address pointer.
+; GETSOCKOPTNULL: UB: getsockopt: null value pointer.
+; GETSOCKOPTLEN: UB: getsockopt: null length pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@fds = global [2 x i32] zeroinitializer
+@msg = private constant [6 x i8] c"hello\00"
+@buf = global [8 x i8] zeroinitializer
+@opt = global i32 0
+@optlen = global i32 4
+@fmt_pair = private constant [9 x i8] c"pair=%d\0A\00"
+@fmt_io = private constant [29 x i8] c"send=%lld recv=%lld data=%d\0A\00"
+
+declare i32 @socketpair(i32, i32, i32, ptr)
+declare i32 @socket(i32, i32, i32)
+declare i32 @bind(i32, ptr, i32)
+declare i32 @getsockopt(i32, i32, i32, ptr, ptr)
+declare i64 @send(i32, ptr, i64, i32)
+declare i64 @recv(i32, ptr, i64, i32)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %pair = call i32 @socketpair(i32 1, i32 1, i32 0, ptr @fds)
+  %fd0p = getelementptr i32, ptr @fds, i64 0
+  %fd0 = load i32, ptr %fd0p, align 4
+  %fd1p = getelementptr i32, ptr @fds, i64 1
+  %fd1 = load i32, ptr %fd1p, align 4
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_pair, i32 %pair)
+
+  %sent = call i64 @send(i32 %fd0, ptr @msg, i64 5, i32 0)
+  %received = call i64 @recv(i32 %fd1, ptr @buf, i64 5, i32 0)
+  %cmp = call i32 @strcmp(ptr @buf, ptr @msg)
+  %equal = icmp eq i32 %cmp, 0
+  %equali = zext i1 %equal to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_io, i64 %sent, i64 %received, i32 %equali)
+  ret i32 0
+}
+
+define i32 @bind_null_address() {
+entry:
+  %fd = call i32 @socket(i32 1, i32 1, i32 0)
+  %r = call i32 @bind(i32 %fd, ptr null, i32 16)
+  ret i32 0
+}
+
+define i32 @getsockopt_null_value() {
+entry:
+  %pair = call i32 @socketpair(i32 1, i32 1, i32 0, ptr @fds)
+  %fd0p = getelementptr i32, ptr @fds, i64 0
+  %fd0 = load i32, ptr %fd0p, align 4
+  %r = call i32 @getsockopt(i32 %fd0, i32 1, i32 3, ptr null, ptr @optlen)
+  ret i32 0
+}
+
+define i32 @getsockopt_null_length() {
+entry:
+  %pair = call i32 @socketpair(i32 1, i32 1, i32 0, ptr @fds)
+  %fd0p = getelementptr i32, ptr @fds, i64 0
+  %fd0 = load i32, ptr %fd0p, align 4
+  %r = call i32 @getsockopt(i32 %fd0, i32 1, i32 3, ptr @opt, ptr null)
+  ret i32 0
+}

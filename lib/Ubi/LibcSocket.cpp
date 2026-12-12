@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
@@ -1772,6 +1774,11 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     auto Value = LoadU32At(LengthPtr);
     if (!Value)
       return false;
+    auto [LengthObj, LengthOffset] = Exec.verifyMemAccess(
+        LengthPtr.asPointer(), 4, llvm::Align(1), /*IsStore=*/true);
+    (void)LengthOffset;
+    if (!LengthObj)
+      return false;
     Capacity = *Value;
     uint64_t Check = std::min<uint64_t>(Capacity, 128);
     if (Check != 0) {
@@ -1927,7 +1934,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     int Type = static_cast<int>(Args[1].asInteger().getSExtValue());
     int Protocol = static_cast<int>(Args[2].asInteger().getSExtValue());
 
-    if (IsNull(Args[3]))
+    if (!checkNonNullPointer(Args[3], "socketpair", "sv", Exec, Ctx))
       return AnyValue::poison();
     auto [Obj, Offset] =
         Exec.verifyMemAccess(Args[3].asPointer(), IntInfo->Size * 2,
@@ -1960,6 +1967,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     std::optional<int> HostFd = GetHostFdArg(Args[0]);
     if (!HostFd)
       return IntValue(-1);
+    if (!checkNonNullPointer(Args[1], Name, "address", Exec, Ctx))
+      return AnyValue::poison();
     sockaddr_storage Storage{};
     socklen_t Length = 0;
     auto Loaded =
@@ -2022,10 +2031,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     uint32_t Capacity = 0;
     bool WantAddress = !IsNull(Args[1]);
     if (WantAddress) {
-      if (IsNull(Args[2])) {
-        setErrno(EINVAL);
-        return IntValue(-1);
-      }
+      if (!checkNonNullPointer(Args[2], Name, "address length", Exec, Ctx))
+        return AnyValue::poison();
       if (!ValidateSockAddrOutput(Args[1], Args[2], Capacity))
         return AnyValue::poison();
       HostAddr = reinterpret_cast<sockaddr *>(&Storage);
@@ -2088,6 +2095,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     if (*Call == SocketCall::Send) {
       std::vector<uint8_t> Data;
       if (Count != 0) {
+        if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+          return AnyValue::poison();
         auto Bytes = loadBytes(Args[1], Count, Exec);
         if (!Bytes)
           return AnyValue::poison();
@@ -2105,6 +2114,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
 
     if (Count == 0)
       return SsizeValue(0);
+    if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
     auto [Obj, Offset] =
         Exec.verifyMemAccess(Args[1].asPointer(), Count, llvm::Align(1),
                              /*IsStore=*/true);
@@ -2142,6 +2153,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     if (*Call == SocketCall::SendTo) {
       std::vector<uint8_t> Data;
       if (Count != 0) {
+        if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+          return AnyValue::poison();
         auto Bytes = loadBytes(Args[1], Count, Exec);
         if (!Bytes)
           return AnyValue::poison();
@@ -2173,6 +2186,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     }
 
     if (Count != 0) {
+      if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
+        return AnyValue::poison();
       auto [Obj, Offset] =
           Exec.verifyMemAccess(Args[1].asPointer(), Count, llvm::Align(1),
                                /*IsStore=*/true);
@@ -2188,10 +2203,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     uint32_t Capacity = 0;
     bool WantAddress = !IsNull(Args[4]);
     if (WantAddress) {
-      if (IsNull(Args[5])) {
-        setErrno(EINVAL);
-        return SsizeValue(-1);
-      }
+      if (!checkNonNullPointer(Args[5], Name, "address length", Exec, Ctx))
+        return AnyValue::poison();
       if (!ValidateSockAddrOutput(Args[4], Args[5], Capacity))
         return AnyValue::poison();
       HostAddr = reinterpret_cast<sockaddr *>(&Storage);
@@ -2228,7 +2241,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     std::optional<int> HostFd = GetHostFdArg(Args[0]);
     if (!HostFd)
       return IntValue(-1);
-    if (IsNull(Args[1]) || IsNull(Args[2]))
+    if (!checkNonNullPointer(Args[1], Name, "address", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], Name, "address length", Exec, Ctx))
       return AnyValue::poison();
     uint32_t Capacity = 0;
     if (!ValidateSockAddrOutput(Args[1], Args[2], Capacity))
@@ -2268,7 +2282,10 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       setErrno(EINVAL);
       return IntValue(-1);
     }
-    if (IsNull(Args[3]) || IsNull(Args[4]))
+    if (!checkNonNullPointer(Args[3], Name, "value", Exec, Ctx) ||
+        !checkNonNullPointer(Args[4], Name, "length", Exec, Ctx))
+      return AnyValue::poison();
+    if (!ValidateWritable(Args[4], 4))
       return AnyValue::poison();
     auto Capacity = LoadU32At(Args[4]);
     if (!Capacity)
@@ -2311,9 +2328,9 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       setErrno(EINVAL);
       return IntValue(-1);
     }
-    if (IsNull(Args[3]))
-      return AnyValue::poison();
     uint64_t Length = Args[4].asInteger().getZExtValue();
+    if (Length != 0 && !checkNonNullPointer(Args[3], Name, "value", Exec, Ctx))
+      return AnyValue::poison();
     if (Length != 4) {
       setErrno(EINVAL);
       return IntValue(-1);
@@ -2382,7 +2399,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       HostHintsPtr = &HostHints;
     }
 
-    if (IsNull(Args[3]))
+    if (!checkNonNullPointer(Args[3], Name, "result", Exec, Ctx))
       return AnyValue::poison();
     auto [ResObj, ResOffset] = Exec.verifyMemAccess(
         Args[3].asPointer(), PtrSize, llvm::Align(PtrAlign),
@@ -2551,7 +2568,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
   }
   case SocketCall::GetHostByName:
   case SocketCall::GetHostByName2: {
-    if (IsNull(Args[0]))
+    if (!checkNonNullPointer(Args[0], Name, "name", Exec, Ctx))
       return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
@@ -2594,7 +2611,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
   }
   case SocketCall::GetHostByAddr: {
-    if (IsNull(Args[0]))
+    if (!checkNonNullPointer(Args[0], Name, "address", Exec, Ctx))
       return AnyValue::poison();
     uint64_t Length = Args[1].asInteger().getZExtValue();
     if (Length > 128) {
@@ -2636,13 +2653,14 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
   }
   case SocketCall::GetHostByNameR: {
-    if (IsNull(Args[1]) || IsNull(Args[4]))
+    if (!checkNonNullPointer(Args[0], Name, "name", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], Name, "hostent", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], Name, "buffer", Exec, Ctx) ||
+        !checkNonNullPointer(Args[4], Name, "result", Exec, Ctx))
       return AnyValue::poison();
     if (!ValidateWritable(Args[1], HostLayout.Size) ||
         !ValidateWritable(Args[4], PtrSize) ||
         (!IsNull(Args[5]) && !ValidateWritable(Args[5], 4)))
-      return AnyValue::poison();
-    if (IsNull(Args[0]))
       return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
@@ -2656,13 +2674,14 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
                        Args[5]);
   }
   case SocketCall::GetHostByAddrR: {
-    if (IsNull(Args[3]) || IsNull(Args[6]))
+    if (!checkNonNullPointer(Args[0], Name, "address", Exec, Ctx) ||
+        !checkNonNullPointer(Args[3], Name, "hostent", Exec, Ctx) ||
+        !checkNonNullPointer(Args[4], Name, "buffer", Exec, Ctx) ||
+        !checkNonNullPointer(Args[6], Name, "result", Exec, Ctx))
       return AnyValue::poison();
     if (!ValidateWritable(Args[3], HostLayout.Size) ||
         !ValidateWritable(Args[6], PtrSize) ||
         (!IsNull(Args[7]) && !ValidateWritable(Args[7], 4)))
-      return AnyValue::poison();
-    if (IsNull(Args[0]))
       return AnyValue::poison();
     uint64_t Length = Args[1].asInteger().getZExtValue();
     if (Length > 128) {
@@ -2691,7 +2710,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
                        Args[7]);
   }
   case SocketCall::GetServByName: {
-    if (IsNull(Args[0]))
+    if (!checkNonNullPointer(Args[0], Name, "name", Exec, Ctx))
       return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
@@ -2794,7 +2813,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     return AnyValue();
   }
   case SocketCall::GetProtoByName: {
-    if (IsNull(Args[0]))
+    if (!checkNonNullPointer(Args[0], Name, "name", Exec, Ctx))
       return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
@@ -2876,7 +2895,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     return AnyValue();
   }
   case SocketCall::IfNameToIndex: {
-    if (IsNull(Args[0]))
+    if (!checkNonNullPointer(Args[0], Name, "name", Exec, Ctx))
       return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
@@ -2891,7 +2910,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     return IntValue(Index);
   }
   case SocketCall::IfIndexToName: {
-    if (IsNull(Args[1]))
+    if (!checkNonNullPointer(Args[1], Name, "name", Exec, Ctx))
       return AnyValue::poison();
     unsigned int Index =
         static_cast<unsigned int>(Args[0].asInteger().getZExtValue());
@@ -2933,7 +2952,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     return AnyValue();
   }
   case SocketCall::GetIfAddrs: {
-    if (IsNull(Args[0]))
+    if (!checkNonNullPointer(Args[0], Name, "result", Exec, Ctx))
       return AnyValue::poison();
     auto [ResultObj, ResultOffset] =
         Exec.verifyMemAccess(Args[0].asPointer(), PtrSize, llvm::Align(1),
