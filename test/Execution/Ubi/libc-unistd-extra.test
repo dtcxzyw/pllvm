@@ -1,0 +1,168 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: hostname=1
+; CHECK-NEXT: ttyname=1
+; CHECK-NEXT: nice=1
+; CHECK-NEXT: confstr=1
+; CHECK-NEXT: pipe2=0 read=1 cmp=1
+; CHECK-NEXT: dup3=10 read=1 cmp=1
+; CHECK-NEXT: pwrite=5 pread=5 cmp=0 pos=1
+; CHECK-NEXT: fdatasync=0
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@hostname_buf = global [256 x i8] zeroinitializer
+@ttyname_buf = global [256 x i8] zeroinitializer
+@conf_buf = global [256 x i8] zeroinitializer
+@pipefds = global [2 x i32] zeroinitializer
+@data_a = private constant [2 x i8] c"a\00"
+@data_b = private constant [2 x i8] c"b\00"
+@buf = global [2 x i8] zeroinitializer
+@filedata = private constant [6 x i8] c"hello\00"
+@filebuf = global [6 x i8] zeroinitializer
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+
+@fmt_hostname = private constant [13 x i8] c"hostname=%d\0A\00"
+@fmt_ttyname = private constant [12 x i8] c"ttyname=%d\0A\00"
+@fmt_nice = private constant [9 x i8] c"nice=%d\0A\00"
+@fmt_confstr = private constant [12 x i8] c"confstr=%d\0A\00"
+@fmt_pipe2 = private constant [27 x i8] c"pipe2=%d read=%lld cmp=%d\0A\00"
+@fmt_dup3 = private constant [26 x i8] c"dup3=%d read=%lld cmp=%d\0A\00"
+@fmt_pwrite = private constant [40 x i8] c"pwrite=%lld pread=%lld cmp=%d pos=%lld\0A\00"
+@fmt_fdatasync = private constant [14 x i8] c"fdatasync=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @gethostname(ptr, i64)
+declare ptr @ttyname(i32)
+declare i32 @ttyname_r(i32, ptr, i64)
+declare i32 @nice(i32)
+declare i32 @getpriority(i32, i32)
+declare i32 @setpriority(i32, i32, i32)
+declare i64 @confstr(i32, ptr, i64)
+declare i32 @pipe2(ptr, i32)
+declare i32 @dup3(i32, i32, i32)
+declare i64 @pread(i32, ptr, i64, i64)
+declare i64 @pwrite(i32, ptr, i64, i64)
+declare i32 @fdatasync(i32)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @lseek(i32, i64, i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i32 @strcmp(ptr, ptr)
+declare i64 @strlen(ptr)
+declare i32 @unlink(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  ; gethostname fills a large guest buffer with a NUL-terminated name.
+  %h = call i32 @gethostname(ptr @hostname_buf, i64 256)
+  %hlen = call i64 @strlen(ptr @hostname_buf)
+  %hok1 = icmp eq i32 %h, 0
+  %hok2 = icmp ugt i64 %hlen, 0
+  %hok = and i1 %hok1, %hok2
+  %hoki = zext i1 %hok to i32
+  %ph = call i32 (ptr, ...) @printf(ptr @fmt_hostname, i32 %hoki)
+
+  ; /dev/null is not a terminal. ttyname returns NULL and ttyname_r reports
+  ; an error number without writing a name.
+  %dn = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 0)
+  %tn = call ptr @ttyname(i32 %dn)
+  %tnull = icmp eq ptr %tn, null
+  %tr = call i32 @ttyname_r(i32 %dn, ptr @ttyname_buf, i64 256)
+  %trerr = icmp ne i32 %tr, 0
+  %tok = and i1 %tnull, %trerr
+  %toki = zext i1 %tok to i32
+  %pt = call i32 (ptr, ...) @printf(ptr @fmt_ttyname, i32 %toki)
+  %dc = call i32 @close(i32 %dn)
+
+  ; nice(0) reports the current priority and getpriority agrees. Restoring
+  ; the same priority with setpriority succeeds.
+  %n = call i32 @nice(i32 0)
+  %gp = call i32 @getpriority(i32 0, i32 0)
+  %nok = icmp eq i32 %n, %gp
+  %sp = call i32 @setpriority(i32 0, i32 0, i32 %n)
+  %spok = icmp eq i32 %sp, 0
+  %nok1 = and i1 %nok, %spok
+  %noki = zext i1 %nok1 to i32
+  %pn = call i32 (ptr, ...) @printf(ptr @fmt_nice, i32 %noki)
+
+  ; confstr returns the required size for both the query and the copy, and
+  ; _CS_PATH is a slash-prefixed NUL-terminated string.
+  %cs = call i64 @confstr(i32 0, ptr null, i64 0)
+  %c2 = call i64 @confstr(i32 0, ptr @conf_buf, i64 256)
+  %csize = icmp eq i64 %cs, %c2
+  %cpos = icmp ugt i64 %cs, 0
+  %cfirst = load i8, ptr @conf_buf, align 1
+  %cslash = icmp eq i8 %cfirst, 47
+  %clastidx = sub i64 %cs, 1
+  %clastp = getelementptr [256 x i8], ptr @conf_buf, i64 0, i64 %clastidx
+  %clast = load i8, ptr %clastp, align 1
+  %cnul = icmp eq i8 %clast, 0
+  %cok1 = and i1 %csize, %cpos
+  %cok2 = and i1 %cslash, %cnul
+  %cok = and i1 %cok1, %cok2
+  %coki = zext i1 %cok to i32
+  %pc = call i32 (ptr, ...) @printf(ptr @fmt_confstr, i32 %coki)
+
+  ; pipe2(O_CLOEXEC) registers both ends as guest descriptors.
+  %p = call i32 @pipe2(ptr @pipefds, i32 524288)
+  %prfdp = getelementptr [2 x i32], ptr @pipefds, i64 0, i64 0
+  %pwfdp = getelementptr [2 x i32], ptr @pipefds, i64 0, i64 1
+  %prfd = load i32, ptr %prfdp, align 4
+  %pwfd = load i32, ptr %pwfdp, align 4
+  %pw = call i64 @write(i32 %pwfd, ptr @data_a, i64 1)
+  %pr = call i64 @read(i32 %prfd, ptr @buf, i64 1)
+  %pb = load i8, ptr @buf, align 1
+  %pcmp = icmp eq i8 %pb, 97
+  %prdok = icmp eq i64 %pr, 1
+  %pcmp1 = and i1 %pcmp, %prdok
+  %pcmpi = zext i1 %pcmp1 to i32
+  %pp = call i32 (ptr, ...) @printf(ptr @fmt_pipe2, i32 %p, i64 %pr,
+                                    i32 %pcmpi)
+  %pcr = call i32 @close(i32 %prfd)
+  %pcw = call i32 @close(i32 %pwfd)
+
+  ; dup3 can duplicate a guest fd onto an explicit guest fd.
+  %p2 = call i32 @pipe2(ptr @pipefds, i32 0)
+  %prfdp2 = getelementptr [2 x i32], ptr @pipefds, i64 0, i64 0
+  %pwfdp2 = getelementptr [2 x i32], ptr @pipefds, i64 0, i64 1
+  %prfd2 = load i32, ptr %prfdp2, align 4
+  %pwfd2 = load i32, ptr %pwfdp2, align 4
+  %dw = call i64 @write(i32 %pwfd2, ptr @data_b, i64 1)
+  %d3 = call i32 @dup3(i32 %prfd2, i32 10, i32 524288)
+  %drc = call i32 @close(i32 %prfd2)
+  %dr = call i64 @read(i32 10, ptr @buf, i64 1)
+  %db = load i8, ptr @buf, align 1
+  %dcmp = icmp eq i8 %db, 98
+  %drdok = icmp eq i64 %dr, 1
+  %dcmp1 = and i1 %dcmp, %drdok
+  %dcmpi = zext i1 %dcmp1 to i32
+  %pd = call i32 (ptr, ...) @printf(ptr @fmt_dup3, i32 %d3, i64 %dr,
+                                    i32 %dcmpi)
+  %dc10 = call i32 @close(i32 10)
+  %dcw = call i32 @close(i32 %pwfd2)
+
+  ; pwrite and pread use the explicit file offset and leave the file
+  ; position untouched.
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 384)
+  %wr = call i64 @pwrite(i32 %fd, ptr @filedata, i64 5, i64 0)
+  %pos1 = call i64 @lseek(i32 %fd, i64 0, i32 1)
+  %rd = call i64 @pread(i32 %fd, ptr @filebuf, i64 5, i64 0)
+  %pos2 = call i64 @lseek(i32 %fd, i64 0, i32 1)
+  %cmp = call i32 @strcmp(ptr @filebuf, ptr @filedata)
+  %posok1 = icmp eq i64 %pos1, 0
+  %posok2 = icmp eq i64 %pos2, 0
+  %posok = and i1 %posok1, %posok2
+  %posi = zext i1 %posok to i64
+  %pw2 = call i32 (ptr, ...) @printf(ptr @fmt_pwrite, i64 %wr, i64 %rd,
+                                     i32 %cmp, i64 %posi)
+  %ds = call i32 @fdatasync(i32 %fd)
+  %pds = call i32 (ptr, ...) @printf(ptr @fmt_fdatasync, i32 %ds)
+  %fc = call i32 @close(i32 %fd)
+  %u = call i32 @unlink(ptr %path)
+  ret i32 0
+}
