@@ -2,6 +2,7 @@
 #include "Libc.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Type.h"
 #include "llvm/Support/Alignment.h"
@@ -19,6 +20,33 @@ using llvm::ArrayRef;
 using llvm::Type;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
+
+/// Returns the fields of the target's struct timespec, including the explicit
+/// padding used when time_t is wider than long. Kept in sync with the layout
+/// used by clock_gettime.
+static std::optional<llvm::SmallVector<CType, 3>>
+timespecFields(const TargetABI &ABI, CType TimeT) {
+  std::optional<CTypeInfo> TimeInfo = ABI.getCType(TimeT);
+  std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
+  if (!TimeInfo || !LongInfo)
+    return std::nullopt;
+  if (TimeInfo->Size == LongInfo->Size)
+    return llvm::SmallVector<CType, 3>{TimeT, CType::Long};
+  if (TimeInfo->Size != 8 || LongInfo->Size != 4)
+    return std::nullopt;
+  std::optional<CTypeInfo> PadInfo = ABI.getCType(CType::Int);
+  if (!PadInfo || PadInfo->Size != 4)
+    return std::nullopt;
+  if (ABI.isLittleEndian())
+    return llvm::SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
+  return llvm::SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
+}
+
+/// Returns the index of tv_nsec in the field list returned by timespecFields.
+static unsigned timespecNsecIndex(ArrayRef<CType> Fields,
+                                  const TargetABI &ABI) {
+  return Fields.size() == 3 && !ABI.isLittleEndian() ? 2 : 1;
+}
 
 std::optional<AnyValue> Libc::clock(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
@@ -130,30 +158,125 @@ std::optional<AnyValue> Libc::gettimeofday(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::nanosleep(ArrayRef<AnyValue> Args,
                                         ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<CTypeInfo> LongInfo = ABI->getCType(CType::Long);
+  if (!TimeInfo || !LongInfo)
+    return std::nullopt;
+
+  std::optional<llvm::SmallVector<CType, 3>> Fields =
+      timespecFields(*ABI, CType::TimeT);
+  if (!Fields) {
+    Exec.reportError() << "nanosleep: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<CStructLayout> Layout = ABI->layout(*Fields);
+  if (!Layout) {
+    Exec.reportError() << "nanosleep: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  const auto &ReqPtr = Args[0].asPointer();
+  auto [Obj, Offset] = Exec.verifyMemAccess(ReqPtr, Layout->Size,
+                                            llvm::Align(Layout->Align), false);
+  if (!Obj)
+    return AnyValue::poison();
+
+  unsigned TimeBits = static_cast<unsigned>(TimeInfo->Size * 8);
+  unsigned LongBits = static_cast<unsigned>(LongInfo->Size * 8);
+  unsigned NsecIndex = timespecNsecIndex(*Fields, *ABI);
+
+  bool SecUndef = false;
+  AnyValue SecValue =
+      Ctx.load(*Obj, Offset + Layout->Fields[0].Offset,
+               Type::getIntNTy(Ctx.getContext(), TimeBits), &SecUndef);
+  bool NsecUndef = false;
+  AnyValue NsecValue =
+      Ctx.load(*Obj, Offset + Layout->Fields[NsecIndex].Offset,
+               Type::getIntNTy(Ctx.getContext(), LongBits), &NsecUndef);
+  if (SecUndef || NsecUndef) {
+    Exec.reportImmediateUB() << "nanosleep: uninitialized timespec.";
+    return AnyValue::poison();
+  }
+  if (!SecValue.isInteger() || !NsecValue.isInteger())
+    return AnyValue::poison();
+
+  int64_t Sec = SecValue.asInteger().getSExtValue();
+  int64_t Nsec = NsecValue.asInteger().getSExtValue();
+  if (Sec < 0 || Nsec < 0 || Nsec >= 1'000'000'000) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+
+  const auto &RemPtr = Args[1].asPointer();
+  if (!RemPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    auto RemAccess = Exec.verifyMemAccess(RemPtr, Layout->Size,
+                                          llvm::Align(Layout->Align), true);
+    if (!RemAccess.first)
+      return AnyValue::poison();
+  }
+
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 std::optional<AnyValue> Libc::sleep(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
   (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 std::optional<AnyValue> Libc::usleep(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 std::optional<AnyValue> Libc::clockGetRes(ArrayRef<AnyValue> Args,
                                           ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<CTypeInfo> LongInfo = ABI->getCType(CType::Long);
+  if (!TimeInfo || !LongInfo)
+    return std::nullopt;
+
+  std::optional<llvm::SmallVector<CType, 3>> Fields =
+      timespecFields(*ABI, CType::TimeT);
+  if (!Fields) {
+    Exec.reportError() << "clock_getres: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::optional<CStructLayout> Layout = ABI->layout(*Fields);
+  if (!Layout) {
+    Exec.reportError() << "clock_getres: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  const auto &ResPtr = Args[1].asPointer();
+  if (!ResPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    auto [Obj, Offset] = Exec.verifyMemAccess(ResPtr, Layout->Size,
+                                              llvm::Align(Layout->Align), true);
+    if (!Obj)
+      return AnyValue::poison();
+
+    unsigned TimeBits = static_cast<unsigned>(TimeInfo->Size * 8);
+    unsigned LongBits = static_cast<unsigned>(LongInfo->Size * 8);
+    unsigned NsecIndex = timespecNsecIndex(*Fields, *ABI);
+
+    Ctx.store(*Obj, Offset + Layout->Fields[0].Offset,
+              AnyValue(APInt(TimeBits, 0)),
+              Type::getIntNTy(Ctx.getContext(), TimeBits));
+    Ctx.store(*Obj, Offset + Layout->Fields[NsecIndex].Offset,
+              AnyValue(APInt(LongBits, 1)),
+              Type::getIntNTy(Ctx.getContext(), LongBits));
+  }
+
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 } // namespace pllvm::ubi

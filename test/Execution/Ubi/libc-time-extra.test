@@ -1,0 +1,54 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: res=0 sec=0 nsec=1 pad=170
+; CHECK-NEXT: sleep=0
+; CHECK-NEXT: usleep=0
+; CHECK-NEXT: nanosleep=0 rem=170
+
+; Exercise the padded struct timespec layout used by 32-bit musl: time_t is
+; 64 bits and long is 32 bits, so on big-endian targets tv_nsec is at offset
+; 12 with the padding field at offset 8.
+target datalayout = "E-m:e-p:32:32-Fn32-i64:64-n32"
+target triple = "powerpc-unknown-linux-musl"
+
+%struct.timespec = type { i64, i32, i32 }
+
+@res = global [20 x i8] c"\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA", align 8
+@req = global %struct.timespec { i64 0, i32 2000000000, i32 1000 }, align 8
+@rem = global [16 x i8] c"\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA\AA", align 8
+
+@fmt_res = private constant [32 x i8] c"res=%d sec=%lld nsec=%d pad=%d\0A\00"
+@fmt_sleep = private constant [10 x i8] c"sleep=%d\0A\00"
+@fmt_usleep = private constant [11 x i8] c"usleep=%d\0A\00"
+@fmt_nanosleep = private constant [21 x i8] c"nanosleep=%d rem=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @clock_getres(i32, ptr)
+declare i32 @nanosleep(ptr, ptr)
+declare i32 @sleep(i32)
+declare i32 @usleep(i32)
+
+define i32 @main() {
+entry:
+  %r = call i32 @clock_getres(i32 0, ptr @res)
+  %secp = getelementptr i8, ptr @res, i32 0
+  %sec = load i64, ptr %secp, align 8
+  %nsecp = getelementptr i8, ptr @res, i32 12
+  %nsec = load i32, ptr %nsecp, align 4
+  %padp = getelementptr i8, ptr @res, i32 8
+  %pad8 = load i8, ptr %padp, align 1
+  %pad = zext i8 %pad8 to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_res, i32 %r, i64 %sec, i32 %nsec, i32 %pad)
+
+  %s = call i32 @sleep(i32 1)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_sleep, i32 %s)
+
+  %u = call i32 @usleep(i32 1000)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_usleep, i32 %u)
+
+  %n = call i32 @nanosleep(ptr @req, ptr @rem)
+  %remp = getelementptr i8, ptr @rem, i32 0
+  %remv = load i8, ptr %remp, align 1
+  %remi = zext i8 %remv to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_nanosleep, i32 %n, i32 %remi)
+  ret i32 0
+}
