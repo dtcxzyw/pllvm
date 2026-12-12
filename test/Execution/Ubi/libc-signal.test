@@ -1,0 +1,89 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+
+; CHECK: signal-dfl=1
+; CHECK-NEXT: member-empty=0
+; CHECK-NEXT: member-fill=1
+; CHECK-NEXT: member-clear=0
+; CHECK-NEXT: member-add=1
+; CHECK-NEXT: member-del=0
+; CHECK-NEXT: member-bad=-1
+; CHECK-NEXT: sigaction=0
+; CHECK-NEXT: sigaltstack=0
+; CHECK-NEXT: sigprocmask=0
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@set = global [128 x i8] zeroinitializer, align 8
+@action = global [152 x i8] zeroinitializer, align 8
+@old_action = global [152 x i8] zeroinitializer, align 8
+@stack = global [24 x i8] zeroinitializer, align 8
+@old_stack = global [24 x i8] zeroinitializer, align 8
+
+@fmt_signal_dfl = private constant [15 x i8] c"signal-dfl=%d\0A\00"
+@fmt_member_empty = private constant [17 x i8] c"member-empty=%d\0A\00"
+@fmt_member_fill = private constant [16 x i8] c"member-fill=%d\0A\00"
+@fmt_member_clear = private constant [17 x i8] c"member-clear=%d\0A\00"
+@fmt_member_add = private constant [15 x i8] c"member-add=%d\0A\00"
+@fmt_member_del = private constant [15 x i8] c"member-del=%d\0A\00"
+@fmt_member_bad = private constant [15 x i8] c"member-bad=%d\0A\00"
+@fmt_sigaction = private constant [14 x i8] c"sigaction=%d\0A\00"
+@fmt_sigaltstack = private constant [16 x i8] c"sigaltstack=%d\0A\00"
+@fmt_sigprocmask = private constant [16 x i8] c"sigprocmask=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @signal(i32, ptr)
+declare i32 @sigaction(i32, ptr, ptr)
+declare i32 @sigaltstack(ptr, ptr)
+declare i32 @sigemptyset(ptr)
+declare i32 @sigfillset(ptr)
+declare i32 @sigaddset(ptr, i32)
+declare i32 @sigdelset(ptr, i32)
+declare i32 @sigismember(ptr, i32)
+declare i32 @sigprocmask(i32, ptr, ptr)
+
+define void @handler(i32 %sig) {
+entry:
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %old = call ptr @signal(i32 2, ptr @handler)
+  %old_is_dfl = icmp eq ptr %old, null
+  %dfl = zext i1 %old_is_dfl to i32
+  %r0 = call i32 (ptr, ...) @printf(ptr @fmt_signal_dfl, i32 %dfl)
+
+  %r1 = call i32 @sigemptyset(ptr @set)
+  %m0 = call i32 @sigismember(ptr @set, i32 2)
+  %r2 = call i32 (ptr, ...) @printf(ptr @fmt_member_empty, i32 %m0)
+
+  %r3 = call i32 @sigfillset(ptr @set)
+  %m1 = call i32 @sigismember(ptr @set, i32 64)
+  %r4 = call i32 (ptr, ...) @printf(ptr @fmt_member_fill, i32 %m1)
+
+  %r5 = call i32 @sigemptyset(ptr @set)
+  %m2 = call i32 @sigismember(ptr @set, i32 2)
+  %r6 = call i32 (ptr, ...) @printf(ptr @fmt_member_clear, i32 %m2)
+
+  %r7 = call i32 @sigaddset(ptr @set, i32 2)
+  %m3 = call i32 @sigismember(ptr @set, i32 2)
+  %r8 = call i32 (ptr, ...) @printf(ptr @fmt_member_add, i32 %m3)
+
+  %r9 = call i32 @sigdelset(ptr @set, i32 2)
+  %m4 = call i32 @sigismember(ptr @set, i32 2)
+  %r10 = call i32 (ptr, ...) @printf(ptr @fmt_member_del, i32 %m4)
+
+  %m5 = call i32 @sigismember(ptr @set, i32 65)
+  %r11 = call i32 (ptr, ...) @printf(ptr @fmt_member_bad, i32 %m5)
+
+  %r12 = call i32 @sigaction(i32 2, ptr @action, ptr @old_action)
+  %r13 = call i32 (ptr, ...) @printf(ptr @fmt_sigaction, i32 %r12)
+
+  %r14 = call i32 @sigaltstack(ptr @stack, ptr @old_stack)
+  %r15 = call i32 (ptr, ...) @printf(ptr @fmt_sigaltstack, i32 %r14)
+
+  %r16 = call i32 @sigprocmask(i32 0, ptr @set, ptr null)
+  %r17 = call i32 (ptr, ...) @printf(ptr @fmt_sigprocmask, i32 %r16)
+  ret i32 0
+}

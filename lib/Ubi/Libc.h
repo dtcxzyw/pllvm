@@ -108,6 +108,9 @@ private:
   std::optional<AnyValue> callMemory(Function &Callee, CallBase &CB,
                                      ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec);
+  std::optional<AnyValue> callSignal(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;

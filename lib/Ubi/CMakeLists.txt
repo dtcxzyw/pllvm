@@ -48,6 +48,7 @@ add_library(pllvmUbi STATIC
   LibcRegex.cpp
   LibcResource.cpp
   LibcScanf.cpp
+  LibcSignal.cpp
   LibcSocket.cpp
   LibcStat.cpp
   LibcStdioVa.cpp
