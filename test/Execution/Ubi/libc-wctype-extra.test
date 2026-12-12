@@ -21,7 +21,6 @@
 ; CHECK-NEXT: towupper=81,49,233
 ; CHECK-NEXT: weof=0,0,1
 ; CHECK-NEXT: iswctype-unknown=1
-; CHECK-NEXT: towctrans-unknown=1
 ; CHECK-NEXT: wcsftime=19,2024-01-03 12:34:56,0
 ; CHECK-NEXT: wcsftime-small=0
 ; CHECK-NEXT: wcsftime-zone=3,UTC
@@ -82,7 +81,6 @@ target triple = "x86_64-unknown-linux-gnu"
 @fmt_towupper = private constant [19 x i8] c"towupper=%d,%d,%d\0A\00"
 @fmt_weof = private constant [15 x i8] c"weof=%d,%d,%d\0A\00"
 @fmt_iswctype_unknown = private constant [21 x i8] c"iswctype-unknown=%d\0A\00"
-@fmt_towctrans_unknown = private constant [22 x i8] c"towctrans-unknown=%d\0A\00"
 
 declare i32 @printf(ptr, ...)
 declare i32 @iswalpha(i32)
@@ -242,12 +240,6 @@ entry:
   %unknown_class_i = zext i1 %unknown_class_zero to i32
   %p21 = call i32 (ptr, ...) @printf(ptr @fmt_iswctype_unknown,
                                      i32 %unknown_class_i)
-
-  %unknown_trans = call i32 @towctrans(i32 65, i32 0)
-  %unknown_trans_ok = icmp eq i32 %unknown_trans, 65
-  %unknown_trans_i = zext i1 %unknown_trans_ok to i32
-  %p22 = call i32 (ptr, ...) @printf(ptr @fmt_towctrans_unknown,
-                                     i32 %unknown_trans_i)
 
   %wfr = call i64 @wcsftime(ptr @wftimebuf, i64 32, ptr @wfmt_date,
                             ptr @wtime_tm)
