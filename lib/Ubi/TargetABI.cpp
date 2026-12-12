@@ -107,6 +107,10 @@ std::optional<CTypeInfo> TargetABI::getCType(CType T) const {
   case CType::SSizeT:
   case CType::OffT:
     return getCType(CType::Long);
+  case CType::Float:
+    return fromBits(TI->getFloatWidth(), TI->getFloatAlign());
+  case CType::Double:
+    return fromBits(TI->getDoubleWidth(), TI->getDoubleAlign());
   case CType::Ptr:
     return fromBits(TI->getPointerWidth(LangAS::Default),
                     TI->getPointerAlign(LangAS::Default));
@@ -124,6 +128,10 @@ bool TargetABI::matches(CType T, llvm::Type *Ty) const {
     return TimeT && matches(*TimeT, Ty);
   case CType::ClockIdT:
     return matches(CType::Int, Ty);
+  case CType::Float:
+    return Ty->isFloatTy();
+  case CType::Double:
+    return Ty->isDoubleTy();
   default: {
     std::optional<CTypeInfo> Info = getCType(T);
     return Info && Ty->isIntegerTy(static_cast<unsigned>(Info->Size * 8));

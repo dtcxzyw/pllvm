@@ -17,6 +17,8 @@ def ClockIdT : CType;
 def SizeT : CType;
 def SSizeT : CType;
 def OffT : CType;
+def Float : CType;
+def Double : CType;
 def Ptr : CType;
 
 class LibcFunc {
@@ -610,4 +612,181 @@ def Toascii : LibcFunc {
   let Name = "toascii";
   let Return = Int;
   let Params = [Int];
+}
+
+// int mkdir(const char *path, mode_t mode);
+def Mkdir : LibcFunc {
+  let Name = "mkdir";
+  let Return = Int;
+  let Params = [Ptr, Int];
+}
+
+// int rmdir(const char *path);
+def Rmdir : LibcFunc {
+  let Name = "rmdir";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int chmod(const char *path, mode_t mode);
+def Chmod : LibcFunc {
+  let Name = "chmod";
+  let Return = Int;
+  let Params = [Ptr, Int];
+}
+
+// int fchmod(int fd, mode_t mode);
+def Fchmod : LibcFunc {
+  let Name = "fchmod";
+  let Return = Int;
+  let Params = [Int, Int];
+}
+
+// mode_t umask(mode_t mask);
+def Umask : LibcFunc {
+  let Name = "umask";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// uid_t getuid(void);
+def Getuid : LibcFunc {
+  let Name = "getuid";
+  let Return = Int;
+}
+
+// uid_t geteuid(void);
+def Geteuid : LibcFunc {
+  let Name = "geteuid";
+  let Return = Int;
+}
+
+// gid_t getgid(void);
+def Getgid : LibcFunc {
+  let Name = "getgid";
+  let Return = Int;
+}
+
+// gid_t getegid(void);
+def Getegid : LibcFunc {
+  let Name = "getegid";
+  let Return = Int;
+}
+
+// pid_t getppid(void);
+def Getppid : LibcFunc {
+  let Name = "getppid";
+  let Return = Int;
+}
+
+// int dup2(int oldfd, int newfd);
+def Dup2 : LibcFunc {
+  let Name = "dup2";
+  let Return = Int;
+  let Params = [Int, Int];
+}
+
+// int pipe(int pipefd[2]);
+def Pipe : LibcFunc {
+  let Name = "pipe";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int fsync(int fd);
+def Fsync : LibcFunc {
+  let Name = "fsync";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int ftruncate(int fd, off_t length);
+def Ftruncate : LibcFunc {
+  let Name = "ftruncate";
+  let Return = Int;
+  let Params = [Int, OffT];
+}
+
+// int truncate(const char *path, off_t length);
+def Truncate : LibcFunc {
+  let Name = "truncate";
+  let Return = Int;
+  let Params = [Ptr, OffT];
+}
+
+// ssize_t readlink(const char *path, char *buf, size_t bufsiz);
+def Readlink : LibcFunc {
+  let Name = "readlink";
+  let Return = SSizeT;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// int symlink(const char *target, const char *linkpath);
+def Symlink : LibcFunc {
+  let Name = "symlink";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int link(const char *oldpath, const char *newpath);
+def Link : LibcFunc {
+  let Name = "link";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int remove(const char *path);
+def Remove : LibcFunc {
+  let Name = "remove";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// double strtod(const char *nptr, char **endptr);
+def Strtod : LibcFunc {
+  let Name = "strtod";
+  let Return = Double;
+  let Params = [Ptr, Ptr];
+}
+
+// float strtof(const char *nptr, char **endptr);
+def Strtof : LibcFunc {
+  let Name = "strtof";
+  let Return = Float;
+  let Params = [Ptr, Ptr];
+}
+
+// size_t strspn(const char *s, const char *accept);
+def Strspn : LibcFunc {
+  let Name = "strspn";
+  let Return = SizeT;
+  let Params = [Ptr, Ptr];
+}
+
+// size_t strcspn(const char *s, const char *reject);
+def Strcspn : LibcFunc {
+  let Name = "strcspn";
+  let Return = SizeT;
+  let Params = [Ptr, Ptr];
+}
+
+// char *strpbrk(const char *s, const char *accept);
+def Strpbrk : LibcFunc {
+  let Name = "strpbrk";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *strndup(const char *s, size_t n);
+def Strndup : LibcFunc {
+  let Name = "strndup";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT];
+}
+
+// int strcoll(const char *s1, const char *s2);
+def Strcoll : LibcFunc {
+  let Name = "strcoll";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
 }

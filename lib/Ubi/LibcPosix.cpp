@@ -2,6 +2,7 @@
 #include "Libc.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/IR/Type.h"
 
 #include <cerrno>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace pllvm::ubi {
 
 using llvm::APInt;
 using llvm::ArrayRef;
+using llvm::Type;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
 
@@ -245,6 +247,262 @@ std::optional<AnyValue> Libc::dup(ArrayRef<AnyValue> Args, ExecutorBase &Exec) {
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
   }
   return AnyValue(APInt(Exec.getIntSize(), registerFd(Result)));
+}
+
+std::optional<AnyValue> Libc::dup2(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  int OldGuest = static_cast<int>(Args[0].asInteger().getSExtValue());
+  int NewGuest = static_cast<int>(Args[1].asInteger().getSExtValue());
+  if (OldGuest == NewGuest)
+    return AnyValue(APInt(Exec.getIntSize(), NewGuest));
+
+  std::optional<int> OldHost = getHostFd(OldGuest, Exec);
+  if (!OldHost)
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+
+  errno = 0;
+  int NewHost = ::dup(*OldHost);
+  if (NewHost < 0) {
+    setErrno(errno);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  auto It = Fds.find(NewGuest);
+  if (It != Fds.end()) {
+    ::close(It->second);
+    Fds.erase(It);
+  }
+  Fds[NewGuest] = NewHost;
+  return AnyValue(APInt(Exec.getIntSize(), NewGuest));
+}
+
+std::optional<AnyValue> Libc::pipe(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  std::optional<CTypeInfo> IntInfo = ABI->getCType(CType::Int);
+  if (!IntInfo) {
+    Exec.reportError() << "pipe: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[0].asPointer(), IntInfo->Size * 2,
+                           llvm::Align(IntInfo->Align), true);
+  if (!Obj)
+    return AnyValue::poison();
+
+  int HostPipe[2];
+  errno = 0;
+  if (::pipe(HostPipe) < 0) {
+    setErrno(errno);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+
+  int ReadFd = registerFd(HostPipe[0]);
+  int WriteFd = registerFd(HostPipe[1]);
+  unsigned Bits = static_cast<unsigned>(IntInfo->Size * 8);
+  Type *IntTy = Type::getIntNTy(Ctx.getContext(), Bits);
+  Ctx.store(*Obj, Offset, AnyValue(APInt(Bits, ReadFd)), IntTy);
+  Ctx.store(*Obj, Offset + IntInfo->Size, AnyValue(APInt(Bits, WriteFd)),
+            IntTy);
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::fsync(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  int GuestFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  std::optional<int> HostFd = getHostFd(GuestFd, Exec);
+  if (!HostFd)
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  errno = 0;
+  int Result = ::fsync(*HostFd);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::ftruncate(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec) {
+  int GuestFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  std::optional<int> HostFd = getHostFd(GuestFd, Exec);
+  if (!HostFd)
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  off_t Length = static_cast<off_t>(Args[1].asInteger().getSExtValue());
+  errno = 0;
+  int Result = ::ftruncate(*HostFd, Length);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::truncate(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  off_t Length = static_cast<off_t>(Args[1].asInteger().getSExtValue());
+  errno = 0;
+  int Result = ::truncate(Path->c_str(), Length);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::readlink(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  uint64_t Size = Args[2].asInteger().getZExtValue();
+  if (Size == 0)
+    return AnyValue(APInt(getSSizeTBits(), 0));
+
+  std::vector<char> Buffer(Size);
+  errno = 0;
+  ssize_t Result =
+      ::readlink(Path->c_str(), Buffer.data(), static_cast<size_t>(Size));
+  if (Result < 0) {
+    setErrno(errno);
+    return AnyValue(APInt::getAllOnes(getSSizeTBits()));
+  }
+  std::vector<uint8_t> Bytes(Buffer.begin(), Buffer.begin() + Result);
+  if (!Bytes.empty() && !storeBytes(Args[1], Bytes, Exec))
+    return AnyValue::poison();
+  return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::symlink(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  auto Target = Exec.readCString(Args[0].asPointer());
+  auto LinkPath = Exec.readCString(Args[1].asPointer());
+  if (!Target || !LinkPath)
+    return AnyValue::poison();
+  errno = 0;
+  int Result = ::symlink(Target->c_str(), LinkPath->c_str());
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::link(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  auto OldPath = Exec.readCString(Args[0].asPointer());
+  auto NewPath = Exec.readCString(Args[1].asPointer());
+  if (!OldPath || !NewPath)
+    return AnyValue::poison();
+  errno = 0;
+  int Result = ::link(OldPath->c_str(), NewPath->c_str());
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::remove(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  errno = 0;
+  int Result = ::remove(Path->c_str());
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::mkdir(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
+  errno = 0;
+  int Result = ::mkdir(Path->c_str(), Mode);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::rmdir(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  errno = 0;
+  int Result = ::rmdir(Path->c_str());
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::chmod(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
+  errno = 0;
+  int Result = ::chmod(Path->c_str(), Mode);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::fchmod(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  int GuestFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  std::optional<int> HostFd = getHostFd(GuestFd, Exec);
+  if (!HostFd)
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
+  errno = 0;
+  int Result = ::fchmod(*HostFd, Mode);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::umask(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  mode_t Mask = static_cast<mode_t>(Args[0].asInteger().getZExtValue());
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(::umask(Mask))));
+}
+
+std::optional<AnyValue> Libc::getuid(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(::getuid())));
+}
+
+std::optional<AnyValue> Libc::geteuid(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(::geteuid())));
+}
+
+std::optional<AnyValue> Libc::getgid(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(::getgid())));
+}
+
+std::optional<AnyValue> Libc::getegid(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(::getegid())));
+}
+
+std::optional<AnyValue> Libc::getppid(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(::getppid())));
 }
 
 } // namespace pllvm::ubi

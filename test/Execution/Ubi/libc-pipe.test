@@ -1,0 +1,32 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: pipe=0 dup2=10 read=1 c=x
+
+@fds = global [2 x i32] zeroinitializer
+@data = private constant [2 x i8] c"x\00"
+@buf = global [2 x i8] zeroinitializer
+@fmt = private constant [32 x i8] c"pipe=%d dup2=%d read=%lld c=%c\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @pipe(ptr)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i32 @dup2(i32, i32)
+declare i32 @close(i32)
+
+define i32 @main() {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %rfd = load i32, ptr @fds, align 4
+  %wfd = getelementptr i32, ptr @fds, i64 1
+  %wfdv = load i32, ptr %wfd, align 4
+  %w = call i64 @write(i32 %wfdv, ptr @data, i64 1)
+  %d = call i32 @dup2(i32 %rfd, i32 10)
+  %r = call i64 @read(i32 10, ptr @buf, i64 1)
+  %c = load i8, ptr @buf, align 1
+  %ci = zext i8 %c to i32
+  %out = call i32 (ptr, ...) @printf(ptr @fmt, i32 %p, i32 %d, i64 %r, i32 %ci)
+  %c1 = call i32 @close(i32 %rfd)
+  %c2 = call i32 @close(i32 %wfdv)
+  %c3 = call i32 @close(i32 10)
+  ret i32 0
+}

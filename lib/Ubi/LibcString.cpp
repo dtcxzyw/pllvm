@@ -238,4 +238,66 @@ std::optional<AnyValue> Libc::strdup(ArrayRef<AnyValue> Args,
   return AnyValue(Ctx.deriveFromMemoryObject(*Obj));
 }
 
+std::optional<AnyValue> Libc::strspn(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  auto S = Exec.readCString(Args[0].asPointer());
+  auto Accept = Exec.readCString(Args[1].asPointer());
+  if (!S || !Accept)
+    return AnyValue::poison();
+
+  size_t Count = 0;
+  while (Count < S->size() && Accept->find((*S)[Count]) != std::string::npos)
+    ++Count;
+  return AnyValue(APInt(getSizeTBits(), Count));
+}
+
+std::optional<AnyValue> Libc::strcspn(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  auto S = Exec.readCString(Args[0].asPointer());
+  auto Reject = Exec.readCString(Args[1].asPointer());
+  if (!S || !Reject)
+    return AnyValue::poison();
+
+  size_t Count = 0;
+  while (Count < S->size() && Reject->find((*S)[Count]) == std::string::npos)
+    ++Count;
+  return AnyValue(APInt(getSizeTBits(), Count));
+}
+
+std::optional<AnyValue> Libc::strpbrk(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  auto S = Exec.readCString(Args[0].asPointer());
+  auto Accept = Exec.readCString(Args[1].asPointer());
+  if (!S || !Accept)
+    return AnyValue::poison();
+
+  for (size_t I = 0; I < S->size(); ++I)
+    if (Accept->find((*S)[I]) != std::string::npos)
+      return addToPointer(Args[0].asPointer(), I);
+  return nullPointer();
+}
+
+std::optional<AnyValue> Libc::strndup(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  uint64_t Max = Args[1].asInteger().getZExtValue();
+  bool Terminated = false;
+  auto Bytes = readStringUpTo(Args[0], Max, Terminated, Exec);
+  if (!Bytes)
+    return AnyValue::poison();
+
+  std::string Value(Bytes->begin(), Bytes->end());
+  auto Obj = allocateString("strndup", Value);
+  if (!Obj) {
+    llvm::consumeError(Obj.takeError());
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(*Obj));
+}
+
+std::optional<AnyValue> Libc::strcoll(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  return strcmp(Args, Exec);
+}
+
 } // namespace pllvm::ubi

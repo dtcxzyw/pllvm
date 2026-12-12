@@ -1,0 +1,17 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: d=1.50 rest=xyz
+
+@num = private constant [7 x i8] c"1.5xyz\00"
+@endptr = global ptr null
+@fmt = private constant [16 x i8] c"d=%.2f rest=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare double @strtod(ptr, ptr)
+
+define i32 @main() {
+entry:
+  %d = call double @strtod(ptr @num, ptr @endptr)
+  %end = load ptr, ptr @endptr, align 8
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, double %d, ptr %end)
+  ret i32 0
+}

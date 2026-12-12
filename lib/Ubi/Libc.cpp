@@ -819,6 +819,16 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return memchr(Args, Exec);
   case LibcFunc::Strdup:
     return strdup(Args, Exec);
+  case LibcFunc::Strspn:
+    return strspn(Args, Exec);
+  case LibcFunc::Strcspn:
+    return strcspn(Args, Exec);
+  case LibcFunc::Strpbrk:
+    return strpbrk(Args, Exec);
+  case LibcFunc::Strndup:
+    return strndup(Args, Exec);
+  case LibcFunc::Strcoll:
+    return strcoll(Args, Exec);
   case LibcFunc::Realloc:
     return realloc(Args, Exec);
   case LibcFunc::Clock:
@@ -835,6 +845,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return strtoll(Args, Exec);
   case LibcFunc::Strtoull:
     return strtoull(Args, Exec);
+  case LibcFunc::Strtod:
+    return strtod(Args, Exec);
+  case LibcFunc::Strtof:
+    return strtof(Args, Exec);
   case LibcFunc::Atoi:
     return atoi(Args, Exec);
   case LibcFunc::Atol:
@@ -871,6 +885,44 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return isatty(Args, Exec);
   case LibcFunc::Dup:
     return dup(Args, Exec);
+  case LibcFunc::Dup2:
+    return dup2(Args, Exec);
+  case LibcFunc::Pipe:
+    return pipe(Args, Exec);
+  case LibcFunc::Fsync:
+    return fsync(Args, Exec);
+  case LibcFunc::Ftruncate:
+    return ftruncate(Args, Exec);
+  case LibcFunc::Truncate:
+    return truncate(Args, Exec);
+  case LibcFunc::Readlink:
+    return readlink(Args, Exec);
+  case LibcFunc::Symlink:
+    return symlink(Args, Exec);
+  case LibcFunc::Link:
+    return link(Args, Exec);
+  case LibcFunc::Remove:
+    return remove(Args, Exec);
+  case LibcFunc::Mkdir:
+    return mkdir(Args, Exec);
+  case LibcFunc::Rmdir:
+    return rmdir(Args, Exec);
+  case LibcFunc::Chmod:
+    return chmod(Args, Exec);
+  case LibcFunc::Fchmod:
+    return fchmod(Args, Exec);
+  case LibcFunc::Umask:
+    return umask(Args, Exec);
+  case LibcFunc::Getuid:
+    return getuid(Args, Exec);
+  case LibcFunc::Geteuid:
+    return geteuid(Args, Exec);
+  case LibcFunc::Getgid:
+    return getgid(Args, Exec);
+  case LibcFunc::Getegid:
+    return getegid(Args, Exec);
+  case LibcFunc::Getppid:
+    return getppid(Args, Exec);
   case LibcFunc::CtypeBLoc:
     return ctypeBLoc(Args, Exec);
   case LibcFunc::CtypeTolowerLoc:

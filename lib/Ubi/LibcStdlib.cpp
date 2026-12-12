@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -19,6 +20,7 @@
 
 namespace pllvm::ubi {
 
+using llvm::APFloat;
 using llvm::APInt;
 using llvm::ArrayRef;
 using llvm::IntrusiveRefCntPtr;
@@ -223,6 +225,58 @@ std::optional<AnyValue> Libc::strtoll(ArrayRef<AnyValue> Args,
 std::optional<AnyValue> Libc::strtoull(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
   return strto(Args, Exec, /*Signed=*/false, /*LongLong=*/true);
+}
+
+std::optional<AnyValue> Libc::strtod(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  auto Text = Exec.readCString(Args[0].asPointer());
+  if (!Text)
+    return AnyValue::poison();
+
+  const char *Begin = Text->c_str();
+  char *End = nullptr;
+  errno = 0;
+  double Value = std::strtod(Begin, &End);
+  bool Overflow = errno == ERANGE;
+
+  const auto &EndPtr = Args[1].asPointer();
+  if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
+    AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset);
+    Exec.store(Args[1],
+               llvm::Align(Ctx.getDataLayout().getPointerABIAlignment(0)), Ptr,
+               llvm::PointerType::get(Ctx.getContext(), 0));
+  }
+
+  if (Overflow)
+    setErrno(ErrnoRange);
+  return AnyValue(APFloat(Value));
+}
+
+std::optional<AnyValue> Libc::strtof(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  auto Text = Exec.readCString(Args[0].asPointer());
+  if (!Text)
+    return AnyValue::poison();
+
+  const char *Begin = Text->c_str();
+  char *End = nullptr;
+  errno = 0;
+  float Value = std::strtof(Begin, &End);
+  bool Overflow = errno == ERANGE;
+
+  const auto &EndPtr = Args[1].asPointer();
+  if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
+    AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset);
+    Exec.store(Args[1],
+               llvm::Align(Ctx.getDataLayout().getPointerABIAlignment(0)), Ptr,
+               llvm::PointerType::get(Ctx.getContext(), 0));
+  }
+
+  if (Overflow)
+    setErrno(ErrnoRange);
+  return AnyValue(APFloat(Value));
 }
 
 std::optional<AnyValue> Libc::atoi(ArrayRef<AnyValue> Args,

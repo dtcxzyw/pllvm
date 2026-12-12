@@ -137,6 +137,21 @@ private:
   strdup(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
          llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
+  strspn(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strcspn(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strpbrk(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strndup(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strcoll(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
   realloc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
           llvm::ubi::ExecutorBase &Exec);
 
@@ -161,6 +176,12 @@ private:
   std::optional<llvm::ubi::AnyValue>
   strtoull(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strtod(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strtof(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
   atoi(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
@@ -272,6 +293,60 @@ private:
   std::optional<llvm::ubi::AnyValue>
   toascii(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
           llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  mkdir(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  rmdir(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  chmod(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  fchmod(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  umask(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  getuid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  geteuid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  getgid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  getegid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  getppid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  dup2(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  pipe(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  fsync(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ftruncate(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  truncate(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  readlink(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  symlink(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  link(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  remove(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
 
   /// Formats Args[FormatArg..] into \p Output. Returns the number of bytes
   /// written, or std::nullopt after reporting malformed input.
