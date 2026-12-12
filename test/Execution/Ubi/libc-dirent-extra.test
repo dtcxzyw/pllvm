@@ -1,0 +1,111 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: open=1
+; CHECK-NEXT: name=1
+; CHECK-NEXT: tellok=1
+; CHECK-NEXT: rewind=1
+; CHECK-NEXT: seek=1
+; CHECK-NEXT: close=0
+; CHECK-NEXT: rr=0 res=1 name=1
+; CHECK-NEXT: close2=0
+; CHECK-NEXT: fddir=1
+; CHECK-NEXT: close3=0
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%dirent = type { i64, i64, i16, i8, [256 x i8] }
+
+@dev = private constant [5 x i8] c"/dev\00"
+@fmt_open = private constant [9 x i8] c"open=%d\0A\00"
+@fmt_name = private constant [9 x i8] c"name=%d\0A\00"
+@fmt_tell = private constant [11 x i8] c"tellok=%d\0A\00"
+@fmt_rewind = private constant [11 x i8] c"rewind=%d\0A\00"
+@fmt_seek = private constant [9 x i8] c"seek=%d\0A\00"
+@fmt_close = private constant [10 x i8] c"close=%d\0A\00"
+@fmt_rr = private constant [22 x i8] c"rr=%d res=%d name=%d\0A\00"
+@fmt_close2 = private constant [11 x i8] c"close2=%d\0A\00"
+@fmt_fddir = private constant [10 x i8] c"fddir=%d\0A\00"
+@fmt_close3 = private constant [11 x i8] c"close3=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @opendir(ptr)
+declare ptr @fdopendir(i32)
+declare ptr @readdir(ptr)
+declare i32 @readdir_r(ptr, ptr, ptr)
+declare i32 @closedir(ptr)
+declare void @rewinddir(ptr)
+declare i64 @telldir(ptr)
+declare void @seekdir(ptr, i64)
+declare i32 @open(ptr, i32, ...)
+
+define i32 @main() {
+entry:
+  %dir = call ptr @opendir(ptr @dev)
+  %dir.ok = icmp ne ptr %dir, null
+  %dir.oki = zext i1 %dir.ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_open, i32 %dir.oki)
+
+  %ent = call ptr @readdir(ptr %dir)
+  %ent.ok = icmp ne ptr %ent, null
+  %namep = getelementptr %dirent, ptr %ent, i64 0, i32 4, i64 0
+  %first = load i8, ptr %namep, align 1
+  %name.ok = icmp ne i8 %first, 0
+  %name.both = and i1 %ent.ok, %name.ok
+  %name.oki = zext i1 %name.both to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_name, i32 %name.oki)
+
+  %tell = call i64 @telldir(ptr %dir)
+  %tell.ok = icmp sge i64 %tell, 0
+  %tell.oki = zext i1 %tell.ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_tell, i32 %tell.oki)
+
+  call void @rewinddir(ptr %dir)
+  %ent2 = call ptr @readdir(ptr %dir)
+  %ent2.ok = icmp ne ptr %ent2, null
+  %namep2 = getelementptr %dirent, ptr %ent2, i64 0, i32 4, i64 0
+  %first2 = load i8, ptr %namep2, align 1
+  %name2.ok = icmp ne i8 %first2, 0
+  %rewind.both = and i1 %ent2.ok, %name2.ok
+  %rewind.oki = zext i1 %rewind.both to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_rewind, i32 %rewind.oki)
+
+  call void @seekdir(ptr %dir, i64 0)
+  %ent3 = call ptr @readdir(ptr %dir)
+  %ent3.ok = icmp ne ptr %ent3, null
+  %namep3 = getelementptr %dirent, ptr %ent3, i64 0, i32 4, i64 0
+  %first3 = load i8, ptr %namep3, align 1
+  %name3.ok = icmp ne i8 %first3, 0
+  %seek.both = and i1 %ent3.ok, %name3.ok
+  %seek.oki = zext i1 %seek.both to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_seek, i32 %seek.oki)
+
+  %close = call i32 @closedir(ptr %dir)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_close, i32 %close)
+
+  %dir2 = call ptr @opendir(ptr @dev)
+  %buf = alloca %dirent, align 8
+  %res = alloca ptr, align 8
+  store ptr null, ptr %res, align 8
+  %rr = call i32 @readdir_r(ptr %dir2, ptr %buf, ptr %res)
+  %resv = load ptr, ptr %res, align 8
+  %res.ok = icmp eq ptr %resv, %buf
+  %rnamep = getelementptr %dirent, ptr %buf, i64 0, i32 4, i64 0
+  %rfirst = load i8, ptr %rnamep, align 1
+  %rname.ok = icmp ne i8 %rfirst, 0
+  %res.oki = zext i1 %res.ok to i32
+  %rname.oki = zext i1 %rname.ok to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_rr, i32 %rr, i32 %res.oki, i32 %rname.oki)
+
+  %close2 = call i32 @closedir(ptr %dir2)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_close2, i32 %close2)
+
+  %fd = call i32 (ptr, i32, ...) @open(ptr @dev, i32 0)
+  %dir3 = call ptr @fdopendir(i32 %fd)
+  %dir3.ok = icmp ne ptr %dir3, null
+  %dir3.oki = zext i1 %dir3.ok to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_fddir, i32 %dir3.oki)
+
+  %close3 = call i32 @closedir(ptr %dir3)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_close3, i32 %close3)
+  ret i32 0
+}
