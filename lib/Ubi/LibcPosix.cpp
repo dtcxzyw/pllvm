@@ -52,6 +52,11 @@ std::optional<AnyValue> Libc::open(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
 
   int Flags = static_cast<int>(Args[1].asInteger().getSExtValue());
+  // Linux O_CREAT requires the variadic mode argument.
+  if ((Flags & 64) != 0 && Args.size() < 3) {
+    Exec.reportImmediateUB() << "open: missing mode argument for O_CREAT.";
+    return AnyValue::poison();
+  }
   mode_t Mode = 0;
   if (Args.size() > 2)
     Mode = static_cast<mode_t>(Args[2].asInteger().getZExtValue());

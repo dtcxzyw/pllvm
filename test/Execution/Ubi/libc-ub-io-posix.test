@@ -1,5 +1,6 @@
 ; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
 ; RUN: %not %pllvm --ubi --ubi-entry null_open_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-OPEN
+; RUN: %not %pllvm --ubi --ubi-entry open_missing_mode %s -- 2>&1 | %FileCheck %s --check-prefix=OPEN-MODE
 ; RUN: %not %pllvm --ubi --ubi-entry null_read_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-READ
 ; RUN: %not %pllvm --ubi --ubi-entry null_write_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-WRITE
 ; RUN: %not %pllvm --ubi --ubi-entry null_pipe %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-PIPE
@@ -26,6 +27,7 @@
 ; OK-NEXT: pipe=0 read=1 cmp=1
 ; OK-NEXT: readlink0=0
 ; NULL-OPEN: UB: open: null path pointer.
+; OPEN-MODE: UB: open: missing mode argument for O_CREAT.
 ; NULL-READ: UB: read: null buffer pointer.
 ; NULL-WRITE: UB: write: null buffer pointer.
 ; NULL-PIPE: UB: pipe: null pipefd pointer.
@@ -136,6 +138,12 @@ entry:
 define i32 @null_open_path() {
 entry:
   %fd = call i32 (ptr, i32, ...) @open(ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @open_missing_mode() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 64)
   ret i32 0
 }
 
