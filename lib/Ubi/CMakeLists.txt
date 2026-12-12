@@ -31,11 +31,13 @@ add_library(pllvmUbi STATIC
   Libc.cpp
   LibcCtype.cpp
   LibcDirent.cpp
+  LibcEvent.cpp
   LibcFile.cpp
   LibcGetopt.cpp
   LibcLocale.cpp
   LibcMath.cpp
   LibcMisc.cpp
+  LibcUser.cpp
   LibcPoll.cpp
   LibcPosix.cpp
   LibcRegex.cpp
@@ -44,9 +46,11 @@ add_library(pllvmUbi STATIC
   LibcStat.cpp
   LibcSystem.cpp
   LibcString.cpp
+  LibcSyslog.cpp
   LibcTermios.cpp
   LibcStdlib.cpp
   LibcTime.cpp
+  LibcUio.cpp
   TargetABI.cpp
   Ubi.cpp)
 target_include_directories(pllvmUbi PUBLIC "${PROJECT_SOURCE_DIR}/include")

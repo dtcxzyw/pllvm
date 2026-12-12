@@ -1144,6 +1144,14 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return Result;
   if (std::optional<AnyValue> Result = callMisc(Callee, CB, Args, Exec))
     return Result;
+  if (std::optional<AnyValue> Result = callUser(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callSyslog(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callEvent(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callUio(Callee, CB, Args, Exec))
+    return Result;
   return std::nullopt;
 }
 

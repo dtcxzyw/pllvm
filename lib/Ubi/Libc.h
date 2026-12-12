@@ -81,6 +81,22 @@ private:
   callMisc(llvm::Function &Callee, llvm::CallBase &CB,
            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callUser(llvm::Function &Callee, llvm::CallBase &CB,
+           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callSyslog(llvm::Function &Callee, llvm::CallBase &CB,
+             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+             llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callEvent(llvm::Function &Callee, llvm::CallBase &CB,
+            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callUio(llvm::Function &Callee, llvm::CallBase &CB,
+          llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
