@@ -169,4 +169,53 @@ std::optional<AnyValue> Libc::ungetc(ArrayRef<AnyValue> Args,
       APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
 }
 
+std::optional<AnyValue> Libc::fseek(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::ftell(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::rewind(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::setvbuf(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::freopen(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::getline(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::getdelim(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
 } // namespace pllvm::ubi

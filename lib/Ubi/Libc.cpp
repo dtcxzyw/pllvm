@@ -923,6 +923,62 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return getegid(Args, Exec);
   case LibcFunc::Getppid:
     return getppid(Args, Exec);
+  case LibcFunc::Nanosleep:
+    return nanosleep(Args, Exec);
+  case LibcFunc::Sleep:
+    return sleep(Args, Exec);
+  case LibcFunc::Usleep:
+    return usleep(Args, Exec);
+  case LibcFunc::ClockGetRes:
+    return clockGetRes(Args, Exec);
+  case LibcFunc::Fseek:
+    return fseek(Args, Exec);
+  case LibcFunc::Ftell:
+    return ftell(Args, Exec);
+  case LibcFunc::Rewind:
+    return rewind(Args, Exec);
+  case LibcFunc::Setvbuf:
+    return setvbuf(Args, Exec);
+  case LibcFunc::Freopen:
+    return freopen(Args, Exec);
+  case LibcFunc::Getline:
+    return getline(Args, Exec);
+  case LibcFunc::Getdelim:
+    return getdelim(Args, Exec);
+  case LibcFunc::Strtok:
+    return strtok(Args, Exec);
+  case LibcFunc::StrtokR:
+    return strtokR(Args, Exec);
+  case LibcFunc::Strcasecmp:
+    return strcasecmp(Args, Exec);
+  case LibcFunc::Strncasecmp:
+    return strncasecmp(Args, Exec);
+  case LibcFunc::Memmem:
+    return memmem(Args, Exec);
+  case LibcFunc::Memrchr:
+    return memrchr(Args, Exec);
+  case LibcFunc::Strsep:
+    return strsep(Args, Exec);
+  case LibcFunc::Rand:
+    return rand(Args, Exec);
+  case LibcFunc::Srand:
+    return srand(Args, Exec);
+  case LibcFunc::Random:
+    return random(Args, Exec);
+  case LibcFunc::Srandom:
+    return srandom(Args, Exec);
+  case LibcFunc::Abs:
+    return abs(Args, Exec);
+  case LibcFunc::Labs:
+    return labs(Args, Exec);
+  case LibcFunc::Llabs:
+    return llabs(Args, Exec);
+  case LibcFunc::AlignedAlloc:
+    return alignedAlloc(Args, Exec);
+  case LibcFunc::PosixMemalign:
+    return posixMemalign(Args, Exec);
+  case LibcFunc::Reallocarray:
+    return reallocarray(Args, Exec);
   case LibcFunc::CtypeBLoc:
     return ctypeBLoc(Args, Exec);
   case LibcFunc::CtypeTolowerLoc:

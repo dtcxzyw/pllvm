@@ -416,4 +416,73 @@ std::optional<AnyValue> Libc::unsetenv(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
+std::optional<AnyValue> Libc::rand(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::srand(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::random(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::srandom(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::abs(ArrayRef<AnyValue> Args, ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::labs(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::llabs(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,
+                                           ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::posixMemalign(ArrayRef<AnyValue> Args,
+                                            ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::reallocarray(ArrayRef<AnyValue> Args,
+                                           ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
 } // namespace pllvm::ubi

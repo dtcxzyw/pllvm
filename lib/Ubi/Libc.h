@@ -152,6 +152,27 @@ private:
   strcoll(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
           llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
+  strtok(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strtokR(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strcasecmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+             llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strncasecmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+              llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  memmem(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  memrchr(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  strsep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
   realloc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
           llvm::ubi::ExecutorBase &Exec);
 
@@ -163,6 +184,18 @@ private:
   std::optional<llvm::ubi::AnyValue>
   gettimeofday(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
                llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  nanosleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+            llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  sleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  usleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  clockGetRes(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+              llvm::ubi::ExecutorBase &Exec);
 
   std::optional<llvm::ubi::AnyValue>
   strtol(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
@@ -186,6 +219,33 @@ private:
   atoi(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
   atol(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  rand(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  srand(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  random(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  srandom(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  abs(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  labs(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  llabs(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  alignedAlloc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+               llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  posixMemalign(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+                llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  reallocarray(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+               llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
   snprintf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
            llvm::ubi::ExecutorBase &Exec);
@@ -221,6 +281,27 @@ private:
   std::optional<llvm::ubi::AnyValue>
   ungetc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  fseek(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  ftell(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+        llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  rewind(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+         llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  setvbuf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  freopen(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  getline(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+          llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  getdelim(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
   std::optional<llvm::ubi::AnyValue>
   getenv(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
          llvm::ubi::ExecutorBase &Exec);
@@ -416,6 +497,8 @@ private:
       EnvironmentObjects;
   llvm::DenseMap<int, int> Fds;
   int NextFd = 3;
+  std::optional<llvm::ubi::Pointer> StrtokNext;
+  uint32_t RandState = 1;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeBTable;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeLowerTable;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeUpperTable;

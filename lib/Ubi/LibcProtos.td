@@ -614,6 +614,201 @@ def Toascii : LibcFunc {
   let Params = [Int];
 }
 
+// int nanosleep(const struct timespec *req, struct timespec *rem);
+def Nanosleep : LibcFunc {
+  let Name = "nanosleep";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// unsigned int sleep(unsigned int seconds);
+def Sleep : LibcFunc {
+  let Name = "sleep";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int usleep(useconds_t usec);
+def Usleep : LibcFunc {
+  let Name = "usleep";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int clock_getres(clockid_t clockid, struct timespec *res);
+def ClockGetRes : LibcFunc {
+  let Name = "clock_getres";
+  let Return = Int;
+  let Params = [ClockIdT, Ptr];
+}
+
+// int fseek(FILE *stream, long offset, int whence);
+def Fseek : LibcFunc {
+  let Name = "fseek";
+  let Return = Int;
+  let Params = [Ptr, Long, Int];
+}
+
+// long ftell(FILE *stream);
+def Ftell : LibcFunc {
+  let Name = "ftell";
+  let Return = Long;
+  let Params = [Ptr];
+}
+
+// void rewind(FILE *stream);
+def Rewind : LibcFunc {
+  let Name = "rewind";
+  let Return = Void;
+  let Params = [Ptr];
+}
+
+// int setvbuf(FILE *stream, char *buf, int mode, size_t size);
+def Setvbuf : LibcFunc {
+  let Name = "setvbuf";
+  let Return = Int;
+  let Params = [Ptr, Ptr, Int, SizeT];
+}
+
+// FILE *freopen(const char *path, const char *mode, FILE *stream);
+def Freopen : LibcFunc {
+  let Name = "freopen";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr, Ptr];
+}
+
+// ssize_t getline(char **lineptr, size_t *n, FILE *stream);
+def Getline : LibcFunc {
+  let Name = "getline";
+  let Return = SSizeT;
+  let Params = [Ptr, Ptr, Ptr];
+}
+
+// ssize_t getdelim(char **lineptr, size_t *n, int delim, FILE *stream);
+def Getdelim : LibcFunc {
+  let Name = "getdelim";
+  let Return = SSizeT;
+  let Params = [Ptr, Ptr, Int, Ptr];
+}
+
+// char *strtok(char *str, const char *delim);
+def Strtok : LibcFunc {
+  let Name = "strtok";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *strtok_r(char *str, const char *delim, char **saveptr);
+def StrtokR : LibcFunc {
+  let Name = "strtok_r";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr, Ptr];
+}
+
+// int strcasecmp(const char *s1, const char *s2);
+def Strcasecmp : LibcFunc {
+  let Name = "strcasecmp";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int strncasecmp(const char *s1, const char *s2, size_t n);
+def Strncasecmp : LibcFunc {
+  let Name = "strncasecmp";
+  let Return = Int;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// void *memmem(const void *haystack, size_t haystacklen,
+//              const void *needle, size_t needlelen);
+def Memmem : LibcFunc {
+  let Name = "memmem";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT, Ptr, SizeT];
+}
+
+// void *memrchr(const void *s, int c, size_t n);
+def Memrchr : LibcFunc {
+  let Name = "memrchr";
+  let Return = Ptr;
+  let Params = [Ptr, Int, SizeT];
+}
+
+// char *strsep(char **stringp, const char *delim);
+def Strsep : LibcFunc {
+  let Name = "strsep";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// int rand(void);
+def Rand : LibcFunc {
+  let Name = "rand";
+  let Return = Int;
+}
+
+// void srand(unsigned int seed);
+def Srand : LibcFunc {
+  let Name = "srand";
+  let Return = Void;
+  let Params = [Int];
+}
+
+// long random(void);
+def Random : LibcFunc {
+  let Name = "random";
+  let Return = Long;
+}
+
+// void srandom(unsigned int seed);
+def Srandom : LibcFunc {
+  let Name = "srandom";
+  let Return = Void;
+  let Params = [Int];
+}
+
+// int abs(int j);
+def Abs : LibcFunc {
+  let Name = "abs";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// long labs(long j);
+def Labs : LibcFunc {
+  let Name = "labs";
+  let Return = Long;
+  let Params = [Long];
+}
+
+// long long llabs(long long j);
+def Llabs : LibcFunc {
+  let Name = "llabs";
+  let Return = LongLong;
+  let Params = [LongLong];
+}
+
+// void *aligned_alloc(size_t alignment, size_t size);
+def AlignedAlloc : LibcFunc {
+  let Name = "aligned_alloc";
+  let Return = Ptr;
+  let Params = [SizeT, SizeT];
+}
+
+// int posix_memalign(void **memptr, size_t alignment, size_t size);
+def PosixMemalign : LibcFunc {
+  let Name = "posix_memalign";
+  let Return = Int;
+  let Params = [Ptr, SizeT, SizeT];
+}
+
+// void *reallocarray(void *ptr, size_t nmemb, size_t size);
+def Reallocarray : LibcFunc {
+  let Name = "reallocarray";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT, SizeT];
+}
+
 // int mkdir(const char *path, mode_t mode);
 def Mkdir : LibcFunc {
   let Name = "mkdir";

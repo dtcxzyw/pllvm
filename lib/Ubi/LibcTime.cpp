@@ -128,4 +128,32 @@ std::optional<AnyValue> Libc::gettimeofday(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
+std::optional<AnyValue> Libc::nanosleep(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::sleep(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::usleep(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::clockGetRes(ArrayRef<AnyValue> Args,
+                                          ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
 } // namespace pllvm::ubi

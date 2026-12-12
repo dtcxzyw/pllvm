@@ -300,4 +300,53 @@ std::optional<AnyValue> Libc::strcoll(ArrayRef<AnyValue> Args,
   return strcmp(Args, Exec);
 }
 
+std::optional<AnyValue> Libc::strtok(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::strtokR(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::strcasecmp(ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::strncasecmp(ArrayRef<AnyValue> Args,
+                                          ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::memmem(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::memrchr(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
+std::optional<AnyValue> Libc::strsep(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  return std::nullopt;
+}
+
 } // namespace pllvm::ubi
