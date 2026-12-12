@@ -1,0 +1,71 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: regcomp=0
+; CHECK-NEXT: regexec=0 so=2 eo=7 gso=3 geo=6
+; CHECK-NEXT: errlen={{[1-9][0-9]*}} errnul=1 err={{.+}}
+; CHECK-NEXT: reuse=0
+; CHECK-NEXT: fnmatch=1 miss=1
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@re = global [64 x i8] zeroinitializer, align 8
+@pattern = private constant [7 x i8] c"a(b+)c\00"
+@pattern2 = private constant [6 x i8] c"x(y)z\00"
+@subject = private constant [10 x i8] c"xxabbbcyy\00"
+@globpat = private constant [7 x i8] c"*.[ch]\00"
+@file = private constant [7 x i8] c"file.c\00"
+@other = private constant [9 x i8] c"file.txt\00"
+@errbuf = global [64 x i8] zeroinitializer, align 8
+@matches = global [4 x i64] zeroinitializer, align 8
+
+@fmt_comp = private constant [12 x i8] c"regcomp=%d\0A\00"
+@fmt_exec = private constant [46 x i8] c"regexec=%d so=%lld eo=%lld gso=%lld geo=%lld\0A\00"
+@fmt_err = private constant [30 x i8] c"errlen=%lld errnul=%d err=%s\0A\00"
+@fmt_reuse = private constant [10 x i8] c"reuse=%d\0A\00"
+@fmt_fn = private constant [20 x i8] c"fnmatch=%d miss=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @regcomp(ptr, ptr, i32)
+declare i32 @regexec(ptr, ptr, i64, ptr, i32)
+declare i64 @regerror(i32, ptr, ptr, i64)
+declare void @regfree(ptr)
+declare i32 @fnmatch(ptr, ptr, i32)
+
+define i32 @main() {
+entry:
+  %comp = call i32 @regcomp(ptr @re, ptr @pattern, i32 1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_comp, i32 %comp)
+
+  %exec = call i32 @regexec(ptr @re, ptr @subject, i64 2, ptr @matches, i32 0)
+  %so.p = getelementptr i64, ptr @matches, i64 0
+  %so = load i64, ptr %so.p, align 8
+  %eo.p = getelementptr i64, ptr @matches, i64 1
+  %eo = load i64, ptr %eo.p, align 8
+  %gso.p = getelementptr i64, ptr @matches, i64 2
+  %gso = load i64, ptr %gso.p, align 8
+  %geo.p = getelementptr i64, ptr @matches, i64 3
+  %geo = load i64, ptr %geo.p, align 8
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_exec, i32 %exec, i64 %so, i64 %eo, i64 %gso, i64 %geo)
+
+  %errlen = call i64 @regerror(i32 0, ptr @re, ptr @errbuf, i64 64)
+  %erridx = sub i64 %errlen, 1
+  %errlastp = getelementptr i8, ptr @errbuf, i64 %erridx
+  %errlast = load i8, ptr %errlastp, align 1
+  %errnul = icmp eq i8 %errlast, 0
+  %errnuli = zext i1 %errnul to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_err, i64 %errlen, i32 %errnuli, ptr @errbuf)
+
+  call void @regfree(ptr @re)
+  %recomp = call i32 @regcomp(ptr @re, ptr @pattern2, i32 0)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_reuse, i32 %recomp)
+  call void @regfree(ptr @re)
+
+  %fm = call i32 @fnmatch(ptr @globpat, ptr @file, i32 0)
+  %fmok = icmp eq i32 %fm, 0
+  %fmoki = zext i1 %fmok to i32
+  %fmm = call i32 @fnmatch(ptr @globpat, ptr @other, i32 0)
+  %fmmne = icmp ne i32 %fmm, 0
+  %fmmnei = zext i1 %fmmne to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_fn, i32 %fmoki, i32 %fmmnei)
+  ret i32 0
+}
