@@ -1,0 +1,131 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: pipe=0
+; CHECK-NEXT: write=1
+; CHECK-NEXT: poll=1 readable=1
+; CHECK-NEXT: select=1 readable=1
+; CHECK-NEXT: ppoll=1 readable=1
+; CHECK-NEXT: pselect=1 readable=1
+; CHECK-NEXT: read=1
+; CHECK-NEXT: poll-empty=0
+; CHECK-NEXT: ppoll-empty=0
+; CHECK-NEXT: pselect-empty=0
+; CHECK-NEXT: poll-badfd=1 revents=32
+; CHECK-NEXT: ppoll-sigmask=-1 errno=22
+; CHECK-NEXT: pselect-sigmask=-1 errno=22
+
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.pollfd = type { i32, i16, i16 }
+%struct.timeval = type { i64, i64 }
+%struct.timespec = type { i64, i64 }
+
+@fds = global [2 x i32] zeroinitializer
+@data = private constant [2 x i8] c"x\00"
+@buf = global [2 x i8] zeroinitializer
+@pfd = global %struct.pollfd { i32 -1, i16 1, i16 0 }
+@readfds = global [16 x i64] zeroinitializer, align 8
+@tv = global %struct.timeval { i64 0, i64 0 }, align 8
+@ts = global %struct.timespec { i64 0, i64 0 }, align 8
+@sigset = global [16 x i8] zeroinitializer, align 8
+
+@fmt_pipe = private constant [9 x i8] c"pipe=%d\0A\00"
+@fmt_write = private constant [12 x i8] c"write=%lld\0A\00"
+@fmt_poll = private constant [21 x i8] c"poll=%d readable=%d\0A\00"
+@fmt_select = private constant [23 x i8] c"select=%d readable=%d\0A\00"
+@fmt_ppoll = private constant [22 x i8] c"ppoll=%d readable=%d\0A\00"
+@fmt_pselect = private constant [24 x i8] c"pselect=%d readable=%d\0A\00"
+@fmt_read = private constant [11 x i8] c"read=%lld\0A\00"
+@fmt_poll_empty = private constant [15 x i8] c"poll-empty=%d\0A\00"
+@fmt_ppoll_empty = private constant [16 x i8] c"ppoll-empty=%d\0A\00"
+@fmt_pselect_empty = private constant [18 x i8] c"pselect-empty=%d\0A\00"
+@fmt_poll_badfd = private constant [26 x i8] c"poll-badfd=%d revents=%d\0A\00"
+@fmt_ppoll_sigmask = private constant [27 x i8] c"ppoll-sigmask=%d errno=%d\0A\00"
+@fmt_pselect_sigmask = private constant [29 x i8] c"pselect-sigmask=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @pipe(ptr)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i32 @poll(ptr, i64, i32)
+declare i32 @ppoll(ptr, i64, ptr, ptr)
+declare i32 @select(i32, ptr, ptr, ptr, ptr)
+declare i32 @pselect(i32, ptr, ptr, ptr, ptr, ptr)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %rfd = load i32, ptr @fds, align 4
+  %wfdptr = getelementptr i32, ptr @fds, i64 1
+  %wfd = load i32, ptr %wfdptr, align 4
+  store i32 %rfd, ptr @pfd, align 4
+  %w = call i64 @write(i32 %wfd, ptr @data, i64 1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_pipe, i32 %p)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_write, i64 %w)
+
+  %pr = call i32 @poll(ptr @pfd, i64 1, i32 1000)
+  %revp = getelementptr %struct.pollfd, ptr @pfd, i64 0, i32 2
+  %rev = load i16, ptr %revp, align 2
+  %revand = and i16 %rev, 1
+  %revi = zext i16 %revand to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_poll, i32 %pr, i32 %revi)
+
+  ; Set the read descriptor bit in the guest fd_set.
+  %wordidx = lshr i32 %rfd, 6
+  %wordidx64 = zext i32 %wordidx to i64
+  %wordp = getelementptr [16 x i64], ptr @readfds, i64 0, i64 %wordidx64
+  %wordv = load i64, ptr %wordp, align 8
+  %bit = and i32 %rfd, 63
+  %bit64 = zext i32 %bit to i64
+  %mask = shl i64 1, %bit64
+  %wordnew = or i64 %wordv, %mask
+  store i64 %wordnew, ptr %wordp, align 8
+  %nfds = add i32 %rfd, 1
+  %sr = call i32 @select(i32 %nfds, ptr @readfds, ptr null, ptr null, ptr @tv)
+  %selword = load i64, ptr %wordp, align 8
+  %selshift = lshr i64 %selword, %bit64
+  %selbit = and i64 %selshift, 1
+  %selbiti = trunc i64 %selbit to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_select, i32 %sr, i32 %selbiti)
+
+  %ppr = call i32 @ppoll(ptr @pfd, i64 1, ptr @ts, ptr null)
+  %prev = load i16, ptr %revp, align 2
+  %prevand = and i16 %prev, 1
+  %previ = zext i16 %prevand to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_ppoll, i32 %ppr, i32 %previ)
+
+  %psr = call i32 @pselect(i32 %nfds, ptr @readfds, ptr null, ptr null, ptr @ts, ptr null)
+  %pselword = load i64, ptr %wordp, align 8
+  %pselshift = lshr i64 %pselword, %bit64
+  %pselbit = and i64 %pselshift, 1
+  %pselbiti = trunc i64 %pselbit to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_pselect, i32 %psr, i32 %pselbiti)
+
+  %r = call i64 @read(i32 %rfd, ptr @buf, i64 1)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_read, i64 %r)
+
+  %epr = call i32 @poll(ptr @pfd, i64 1, i32 0)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_poll_empty, i32 %epr)
+  %eppr = call i32 @ppoll(ptr @pfd, i64 1, ptr @ts, ptr null)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_ppoll_empty, i32 %eppr)
+  %epsr = call i32 @pselect(i32 0, ptr null, ptr null, ptr null, ptr @ts, ptr null)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_pselect_empty, i32 %epsr)
+
+  store i32 9999, ptr @pfd, align 4
+  %bpr = call i32 @poll(ptr @pfd, i64 1, i32 0)
+  %brev = load i16, ptr %revp, align 2
+  %brevi = zext i16 %brev to i32
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_poll_badfd, i32 %bpr, i32 %brevi)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %ppsig = call i32 @ppoll(ptr @pfd, i64 1, ptr @ts, ptr @sigset)
+  %epsig = load i32, ptr %ep, align 4
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_ppoll_sigmask, i32 %ppsig, i32 %epsig)
+
+  store i32 0, ptr %ep, align 4
+  %pssig = call i32 @pselect(i32 0, ptr null, ptr null, ptr null, ptr @ts, ptr @sigset)
+  %epssig = load i32, ptr %ep, align 4
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_pselect_sigmask, i32 %pssig, i32 %epssig)
+  ret i32 0
+}
