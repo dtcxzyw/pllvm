@@ -1,0 +1,187 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: sem_init=0
+; CHECK-NEXT: sem_trywait=-1 eagain=1
+; CHECK-NEXT: sem_post=0 value=1
+; CHECK-NEXT: sem_wait=0 value=0
+; CHECK-NEXT: sem_timedwait=0
+; CHECK-NEXT: sem_destroy=0
+; CHECK-NEXT: sem_named=1 trywait=1 post=0 wait=0 close=0 unlink=0
+; CHECK-NEXT: mq_open=1 getattr=0 maxmsg=4 msgsize=64 cur=0
+; CHECK-NEXT: mq_setattr=0 oldflags=0 getattr=0 flags=2048
+; CHECK-NEXT: mq_send=0 cur=1
+; CHECK-NEXT: mq_receive=6 prio=7 match=1 cur=0
+; CHECK-NEXT: mq_timedsend=0 mq_timedreceive=6 prio=9 match=1
+; CHECK-NEXT: mq_close=0 unlink=0
+
+%struct.timespec = type { i64, i64 }
+%struct.mq_attr = type { i64, i64, i64, i64, i64, i64, i64, i64 }
+
+@sem = global [64 x i8] zeroinitializer, align 8
+@sem_value = global i32 0, align 4
+@sem_name = global [64 x i8] zeroinitializer, align 8
+@mq_name = global [64 x i8] zeroinitializer, align 8
+@mq_attr = global %struct.mq_attr zeroinitializer, align 8
+@mq_old = global %struct.mq_attr zeroinitializer, align 8
+@mq_new = global %struct.mq_attr zeroinitializer, align 8
+@timeout = global %struct.timespec zeroinitializer, align 8
+@recv_buf = global [64 x i8] zeroinitializer, align 8
+@prio = global i32 0, align 4
+@hello = private constant [6 x i8] c"hello\00"
+@world = private constant [6 x i8] c"world\00"
+
+@fmt_sem_name = private constant [16 x i8] c"/pllvm-ipc-%d-s\00"
+@fmt_mq_name = private constant [16 x i8] c"/pllvm-ipc-%d-q\00"
+@fmt_sem_init = private constant [13 x i8] c"sem_init=%d\0A\00"
+@fmt_sem_trywait = private constant [26 x i8] c"sem_trywait=%d eagain=%d\0A\00"
+@fmt_sem_post = private constant [22 x i8] c"sem_post=%d value=%d\0A\00"
+@fmt_sem_wait = private constant [22 x i8] c"sem_wait=%d value=%d\0A\00"
+@fmt_sem_timedwait = private constant [18 x i8] c"sem_timedwait=%d\0A\00"
+@fmt_sem_destroy = private constant [16 x i8] c"sem_destroy=%d\0A\00"
+@fmt_sem_named = private constant [60 x i8] c"sem_named=%d trywait=%d post=%d wait=%d close=%d unlink=%d\0A\00"
+@fmt_mq_open = private constant [57 x i8] c"mq_open=%d getattr=%d maxmsg=%lld msgsize=%lld cur=%lld\0A\00"
+@fmt_mq_setattr = private constant [51 x i8] c"mq_setattr=%d oldflags=%lld getattr=%d flags=%lld\0A\00"
+@fmt_mq_send = private constant [21 x i8] c"mq_send=%d cur=%lld\0A\00"
+@fmt_mq_receive = private constant [43 x i8] c"mq_receive=%lld prio=%d match=%d cur=%lld\0A\00"
+@fmt_mq_timed = private constant [55 x i8] c"mq_timedsend=%d mq_timedreceive=%lld prio=%d match=%d\0A\00"
+@fmt_mq_close = private constant [23 x i8] c"mq_close=%d unlink=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @sprintf(ptr, ptr, ...)
+declare i32 @getpid()
+declare i32 @strcmp(ptr, ptr)
+declare ptr @__errno_location()
+
+declare i32 @sem_init(ptr, i32, i32)
+declare i32 @sem_destroy(ptr)
+declare i32 @sem_wait(ptr)
+declare i32 @sem_trywait(ptr)
+declare i32 @sem_timedwait(ptr, ptr)
+declare i32 @sem_post(ptr)
+declare i32 @sem_getvalue(ptr, ptr)
+declare ptr @sem_open(ptr, i32, ...)
+declare i32 @sem_close(ptr)
+declare i32 @sem_unlink(ptr)
+
+declare i32 @mq_open(ptr, i32, ...)
+declare i32 @mq_close(i32)
+declare i32 @mq_unlink(ptr)
+declare i32 @mq_send(i32, ptr, i64, i32)
+declare i64 @mq_receive(i32, ptr, i64, ptr)
+declare i32 @mq_timedsend(i32, ptr, i64, i32, ptr)
+declare i64 @mq_timedreceive(i32, ptr, i64, ptr, ptr)
+declare i32 @mq_getattr(i32, ptr)
+declare i32 @mq_setattr(i32, ptr, ptr)
+
+define i32 @main() {
+entry:
+  %pid = call i32 @getpid()
+  %np1 = call i32 (ptr, ptr, ...) @sprintf(ptr @sem_name, ptr @fmt_sem_name, i32 %pid)
+  %np2 = call i32 (ptr, ptr, ...) @sprintf(ptr @mq_name, ptr @fmt_mq_name, i32 %pid)
+
+  ; Anonymous semaphore: start at zero, observe EAGAIN, then post/wait.
+  %si = call i32 @sem_init(ptr @sem, i32 0, i32 0)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_sem_init, i32 %si)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %stw = call i32 @sem_trywait(ptr @sem)
+  %eagain = load i32, ptr %ep, align 4
+  %eagain_ok = icmp eq i32 %eagain, 11
+  %eagain_i = zext i1 %eagain_ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_sem_trywait, i32 %stw, i32 %eagain_i)
+
+  %sp = call i32 @sem_post(ptr @sem)
+  %gv1 = call i32 @sem_getvalue(ptr @sem, ptr @sem_value)
+  %v1 = load i32, ptr @sem_value, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_sem_post, i32 %sp, i32 %v1)
+
+  %sw = call i32 @sem_wait(ptr @sem)
+  %gv2 = call i32 @sem_getvalue(ptr @sem, ptr @sem_value)
+  %v2 = load i32, ptr @sem_value, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_sem_wait, i32 %sw, i32 %v2)
+
+  ; A far-future absolute timeout exercises target timespec translation.
+  store i64 2147483647, ptr @timeout, align 8
+  %nsecp = getelementptr %struct.timespec, ptr @timeout, i64 0, i32 1
+  store i64 0, ptr %nsecp, align 8
+  %sp2 = call i32 @sem_post(ptr @sem)
+  %stw2 = call i32 @sem_timedwait(ptr @sem, ptr @timeout)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_sem_timedwait, i32 %stw2)
+  %sd = call i32 @sem_destroy(ptr @sem)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_sem_destroy, i32 %sd)
+
+  ; Named semaphore round trip.
+  %sun0 = call i32 @sem_unlink(ptr @sem_name)
+  %sn = call ptr (ptr, i32, ...) @sem_open(ptr @sem_name, i32 64, i32 384, i32 0)
+  %sn_ok = icmp ne ptr %sn, null
+  %sn_i = zext i1 %sn_ok to i32
+
+  store i32 0, ptr %ep, align 4
+  %sn_tw = call i32 @sem_trywait(ptr %sn)
+  %sn_eagain = load i32, ptr %ep, align 4
+  %sn_eagain_ok = icmp eq i32 %sn_eagain, 11
+  %sn_eagain_i = zext i1 %sn_eagain_ok to i32
+  %sn_post = call i32 @sem_post(ptr %sn)
+  %sn_wait = call i32 @sem_wait(ptr %sn)
+  %sn_close = call i32 @sem_close(ptr %sn)
+  %sn_unlink = call i32 @sem_unlink(ptr @sem_name)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_sem_named, i32 %sn_i, i32 %sn_eagain_i, i32 %sn_post, i32 %sn_wait, i32 %sn_close, i32 %sn_unlink)
+
+  ; Message queue round trip with attributes.
+  %maxp = getelementptr %struct.mq_attr, ptr @mq_attr, i64 0, i32 1
+  store i64 4, ptr %maxp, align 8
+  %sizep = getelementptr %struct.mq_attr, ptr @mq_attr, i64 0, i32 2
+  store i64 64, ptr %sizep, align 8
+
+  %mun0 = call i32 @mq_unlink(ptr @mq_name)
+  %mq = call i32 (ptr, i32, ...) @mq_open(ptr @mq_name, i32 66, i32 384, ptr @mq_attr)
+  %mq_ok = icmp sge i32 %mq, 0
+  %mq_i = zext i1 %mq_ok to i32
+  %ga = call i32 @mq_getattr(i32 %mq, ptr @mq_old)
+  %oldmaxp = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 1
+  %oldmax = load i64, ptr %oldmaxp, align 8
+  %oldsizep = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 2
+  %oldsize = load i64, ptr %oldsizep, align 8
+  %oldcurp = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 3
+  %oldcur = load i64, ptr %oldcurp, align 8
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_mq_open, i32 %mq_i, i32 %ga, i64 %oldmax, i64 %oldsize, i64 %oldcur)
+
+  %newflagsp = getelementptr %struct.mq_attr, ptr @mq_new, i64 0, i32 0
+  store i64 2048, ptr %newflagsp, align 8
+  %sa = call i32 @mq_setattr(i32 %mq, ptr @mq_new, ptr @mq_old)
+  %oldflagsp = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 0
+  %oldflags = load i64, ptr %oldflagsp, align 8
+  %ga2 = call i32 @mq_getattr(i32 %mq, ptr @mq_old)
+  %flagsp = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 0
+  %flags = load i64, ptr %flagsp, align 8
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_mq_setattr, i32 %sa, i64 %oldflags, i32 %ga2, i64 %flags)
+
+  %snd = call i32 @mq_send(i32 %mq, ptr @hello, i64 6, i32 7)
+  %ga3 = call i32 @mq_getattr(i32 %mq, ptr @mq_old)
+  %cur1p = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 3
+  %cur1 = load i64, ptr %cur1p, align 8
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_mq_send, i32 %snd, i64 %cur1)
+
+  %rcv = call i64 @mq_receive(i32 %mq, ptr @recv_buf, i64 64, ptr @prio)
+  %prio1 = load i32, ptr @prio, align 4
+  %match1 = call i32 @strcmp(ptr @recv_buf, ptr @hello)
+  %match1_ok = icmp eq i32 %match1, 0
+  %match1_i = zext i1 %match1_ok to i32
+  %ga4 = call i32 @mq_getattr(i32 %mq, ptr @mq_old)
+  %cur2p = getelementptr %struct.mq_attr, ptr @mq_old, i64 0, i32 3
+  %cur2 = load i64, ptr %cur2p, align 8
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_mq_receive, i64 %rcv, i32 %prio1, i32 %match1_i, i64 %cur2)
+
+  %tsnd = call i32 @mq_timedsend(i32 %mq, ptr @world, i64 6, i32 9, ptr @timeout)
+  %trcv = call i64 @mq_timedreceive(i32 %mq, ptr @recv_buf, i64 64, ptr @prio, ptr @timeout)
+  %prio2 = load i32, ptr @prio, align 4
+  %match2 = call i32 @strcmp(ptr @recv_buf, ptr @world)
+  %match2_ok = icmp eq i32 %match2, 0
+  %match2_i = zext i1 %match2_ok to i32
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_mq_timed, i32 %tsnd, i64 %trcv, i32 %prio2, i32 %match2_i)
+
+  %mc = call i32 @mq_close(i32 %mq)
+  %mun = call i32 @mq_unlink(ptr @mq_name)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_mq_close, i32 %mc, i32 %mun)
+  ret i32 0
+}
