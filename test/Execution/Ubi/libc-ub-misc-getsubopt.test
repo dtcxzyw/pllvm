@@ -1,0 +1,96 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_option_slot %s -- 2>&1 | %FileCheck %s --check-prefix=NULLOPTION
+; RUN: %not %pllvm --ubi --ubi-entry null_token_array %s -- 2>&1 | %FileCheck %s --check-prefix=NULLTOKENS
+; RUN: %not %pllvm --ubi --ubi-entry null_value_slot %s -- 2>&1 | %FileCheck %s --check-prefix=NULLVALUE
+; RUN: %not %pllvm --ubi --ubi-entry null_option_string %s -- 2>&1 | %FileCheck %s --check-prefix=NULLSTRING
+
+; CHECK: getsubopt=1
+; CHECK-NEXT: getsubopt2=1
+; CHECK-NEXT: getsubopt-bad=1
+; NULLOPTION: UB: getsubopt: null option pointer.
+; NULLTOKENS: UB: getsubopt: null token array pointer.
+; NULLVALUE: UB: getsubopt: null value pointer.
+; NULLSTRING: UB: getsubopt: null option pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@optstr = global [12 x i8] c"foo=bar,baz\00"
+@opt_bad = global [6 x i8] c"qux=1\00"
+@tok_foo = private constant [4 x i8] c"foo\00"
+@tok_baz = private constant [4 x i8] c"baz\00"
+@expect_bar = private constant [4 x i8] c"bar\00"
+@tokens = global [3 x ptr] [ptr @tok_foo, ptr @tok_baz, ptr null]
+@opt_cursor = global ptr null
+@opt_value = global ptr null
+
+@fmt_getsubopt = private constant [14 x i8] c"getsubopt=%d\0A\00"
+@fmt_getsubopt2 = private constant [15 x i8] c"getsubopt2=%d\0A\00"
+@fmt_getsubopt_bad = private constant [18 x i8] c"getsubopt-bad=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @getsubopt(ptr, ptr, ptr)
+
+define i32 @main() {
+entry:
+  store ptr @optstr, ptr @opt_cursor, align 8
+  %g0 = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  %v0 = load ptr, ptr @opt_value, align 8
+  %v0_cmp = call i32 @strcmp(ptr %v0, ptr @expect_bar)
+  %v0_ok = icmp eq i32 %v0_cmp, 0
+  %c0 = load ptr, ptr @opt_cursor, align 8
+  %c0_cmp = call i32 @strcmp(ptr %c0, ptr @tok_baz)
+  %c0_ok = icmp eq i32 %c0_cmp, 0
+  %g0_ok = icmp eq i32 %g0, 0
+  %first_a = and i1 %g0_ok, %v0_ok
+  %first = and i1 %first_a, %c0_ok
+  %first_i = zext i1 %first to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_getsubopt, i32 %first_i)
+
+  %g1 = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  %v1 = load ptr, ptr @opt_value, align 8
+  %v1_null = icmp eq ptr %v1, null
+  %c1 = load ptr, ptr @opt_cursor, align 8
+  %c1_exp = getelementptr [12 x i8], ptr @optstr, i64 0, i64 11
+  %c1_eq = icmp eq ptr %c1, %c1_exp
+  %g1_ok = icmp eq i32 %g1, 1
+  %second_a = and i1 %g1_ok, %v1_null
+  %second = and i1 %second_a, %c1_eq
+  %second_i = zext i1 %second to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_getsubopt2, i32 %second_i)
+
+  store ptr @opt_bad, ptr @opt_cursor, align 8
+  %gb = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  %gb_ok = icmp eq i32 %gb, -1
+  %vb = load ptr, ptr @opt_value, align 8
+  %vb_eq = icmp eq ptr %vb, @opt_bad
+  %bad = and i1 %gb_ok, %vb_eq
+  %bad_i = zext i1 %bad to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_getsubopt_bad, i32 %bad_i)
+  ret i32 0
+}
+
+define i32 @null_option_slot() {
+entry:
+  %r = call i32 @getsubopt(ptr null, ptr @tokens, ptr @opt_value)
+  ret i32 0
+}
+
+define i32 @null_token_array() {
+entry:
+  %r = call i32 @getsubopt(ptr @opt_cursor, ptr null, ptr @opt_value)
+  ret i32 0
+}
+
+define i32 @null_value_slot() {
+entry:
+  %r = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr null)
+  ret i32 0
+}
+
+define i32 @null_option_string() {
+entry:
+  store ptr null, ptr @opt_cursor, align 8
+  %r = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  ret i32 0
+}

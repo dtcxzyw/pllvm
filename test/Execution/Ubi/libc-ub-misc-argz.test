@@ -1,0 +1,193 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_argv %s -- 2>&1 | %FileCheck %s --check-prefix=NULLARGV
+; RUN: %not %pllvm --ubi --ubi-entry null_argz_out %s -- 2>&1 | %FileCheck %s --check-prefix=NULLARGZ
+; RUN: %not %pllvm --ubi --ubi-entry null_len_out %s -- 2>&1 | %FileCheck %s --check-prefix=NULLLEN
+; RUN: %not %pllvm --ubi --ubi-entry null_count %s -- 2>&1 | %FileCheck %s --check-prefix=NULLCOUNT
+; RUN: %not %pllvm --ubi --ubi-entry null_append_buf %s -- 2>&1 | %FileCheck %s --check-prefix=NULLBUF
+; RUN: %not %pllvm --ubi --ubi-entry null_insert_entry %s -- 2>&1 | %FileCheck %s --check-prefix=NULLINSERT
+; RUN: %not %pllvm --ubi --ubi-entry null_replace_with %s -- 2>&1 | %FileCheck %s --check-prefix=NULLREPLACE
+; RUN: %not %pllvm --ubi --ubi-entry null_add_name %s -- 2>&1 | %FileCheck %s --check-prefix=NULLNAME
+; RUN: %not %pllvm --ubi --ubi-entry null_merge_other %s -- 2>&1 | %FileCheck %s --check-prefix=NULLMERGE
+; RUN: %not %pllvm --ubi --ubi-entry null_strip %s -- 2>&1 | %FileCheck %s --check-prefix=NULLSTRIP
+
+; CHECK: argz-count=2
+; CHECK-NEXT: argz-last=gamma
+; CHECK-NEXT: argz-empty=1
+; CHECK-NEXT: envz=1,1,1,1
+; NULLARGV: UB: argz_create: null argv pointer.
+; NULLARGZ: UB: argz_create: null argz pointer.
+; NULLLEN: UB: argz_create: null argz length pointer.
+; NULLCOUNT: UB: argz_count: null argz pointer.
+; NULLBUF: UB: argz_append: null buffer pointer.
+; NULLINSERT: UB: argz_insert: null entry pointer.
+; NULLREPLACE: UB: argz_replace: null replacement pointer.
+; NULLNAME: UB: envz_add: null name pointer.
+; NULLMERGE: UB: envz_merge: null other envz pointer.
+; NULLSTRIP: UB: envz_strip: null envz pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@s_alpha = private constant [6 x i8] c"alpha\00"
+@s_beta = private constant [5 x i8] c"beta\00"
+@s_gamma = private constant [6 x i8] c"gamma\00"
+@s_foo = private constant [4 x i8] c"foo\00"
+@argv = global [3 x ptr] [ptr @s_alpha, ptr @s_beta, ptr null]
+@argz = global ptr null
+@argz_len = global i64 0
+
+@name_path = private constant [5 x i8] c"PATH\00"
+@name_home = private constant [5 x i8] c"HOME\00"
+@val_bin = private constant [5 x i8] c"/bin\00"
+@val_x = private constant [2 x i8] c"x\00"
+@envz = global ptr null
+@envz_len = global i64 0
+
+@argz_slot = global ptr null
+@len_slot = global i64 0
+@envz_slot = global ptr null
+@envz_len_slot = global i64 0
+
+@fmt_argz_count = private constant [15 x i8] c"argz-count=%d\0A\00"
+@fmt_argz_last = private constant [14 x i8] c"argz-last=%s\0A\00"
+@fmt_argz_empty = private constant [15 x i8] c"argz-empty=%d\0A\00"
+@fmt_envz = private constant [18 x i8] c"envz=%d,%d,%d,%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @strcmp(ptr, ptr)
+declare void @free(ptr)
+declare i32 @argz_create(ptr, ptr, ptr)
+declare i32 @argz_add(ptr, ptr, ptr)
+declare i64 @argz_count(ptr, i64)
+declare ptr @argz_next(ptr, i64, ptr)
+declare i32 @argz_append(ptr, ptr, ptr, i64)
+declare i32 @argz_insert(ptr, ptr, ptr, ptr)
+declare i32 @argz_replace(ptr, ptr, ptr, ptr, ptr)
+declare i32 @envz_add(ptr, ptr, ptr, ptr)
+declare ptr @envz_get(ptr, i64, ptr)
+declare ptr @envz_entry(ptr, i64, ptr)
+declare void @envz_strip(ptr, ptr)
+declare void @envz_remove(ptr, ptr, ptr)
+declare i32 @envz_merge(ptr, ptr, ptr, i64, i32)
+
+define i32 @main() {
+entry:
+  %r1 = call i32 @argz_create(ptr @argv, ptr @argz, ptr @argz_len)
+  %a1 = load ptr, ptr @argz, align 8
+  %l1 = load i64, ptr @argz_len, align 8
+  %c1 = call i64 @argz_count(ptr %a1, i64 %l1)
+  %c1_i = trunc i64 %c1 to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_argz_count, i32 %c1_i)
+
+  %r2 = call i32 @argz_add(ptr @argz, ptr @argz_len, ptr @s_gamma)
+  %a2 = load ptr, ptr @argz, align 8
+  %l2 = load i64, ptr @argz_len, align 8
+  %first = call ptr @argz_next(ptr %a2, i64 %l2, ptr null)
+  %second = call ptr @argz_next(ptr %a2, i64 %l2, ptr %first)
+  %third = call ptr @argz_next(ptr %a2, i64 %l2, ptr %second)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_argz_last, ptr %third)
+  call void @free(ptr %a2)
+
+  %empty_count = call i64 @argz_count(ptr null, i64 0)
+  %empty_next = call ptr @argz_next(ptr null, i64 0, ptr null)
+  %empty_count_ok = icmp eq i64 %empty_count, 0
+  %empty_next_ok = icmp eq ptr %empty_next, null
+  %empty_ok = and i1 %empty_count_ok, %empty_next_ok
+  %empty_ok_i = zext i1 %empty_ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_argz_empty, i32 %empty_ok_i)
+
+  %q1 = call i32 @envz_add(ptr @envz, ptr @envz_len, ptr @name_path,
+                           ptr @val_bin)
+  %q2 = call i32 @envz_add(ptr @envz, ptr @envz_len, ptr @name_home, ptr null)
+  %ez = load ptr, ptr @envz, align 8
+  %ezl = load i64, ptr @envz_len, align 8
+  %pathval = call ptr @envz_get(ptr %ez, i64 %ezl, ptr @name_path)
+  %path_cmp = call i32 @strcmp(ptr %pathval, ptr @val_bin)
+  %path_ok = icmp eq i32 %path_cmp, 0
+  %homeent = call ptr @envz_entry(ptr %ez, i64 %ezl, ptr @name_home)
+  %home_ok = icmp ne ptr %homeent, null
+
+  call void @envz_strip(ptr @envz, ptr @envz_len)
+  %ez2 = load ptr, ptr @envz, align 8
+  %ezl2 = load i64, ptr @envz_len, align 8
+  %home_after = call ptr @envz_entry(ptr %ez2, i64 %ezl2, ptr @name_home)
+  %home_stripped = icmp eq ptr %home_after, null
+
+  call void @envz_remove(ptr @envz, ptr @envz_len, ptr @name_path)
+  %ez3 = load ptr, ptr @envz, align 8
+  %ezl3 = load i64, ptr @envz_len, align 8
+  %path_after = call ptr @envz_entry(ptr %ez3, i64 %ezl3, ptr @name_path)
+  %path_removed = icmp eq ptr %path_after, null
+
+  %path_ok_i = zext i1 %path_ok to i32
+  %home_ok_i = zext i1 %home_ok to i32
+  %home_stripped_i = zext i1 %home_stripped to i32
+  %path_removed_i = zext i1 %path_removed to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_envz, i32 %path_ok_i,
+                                    i32 %home_ok_i, i32 %home_stripped_i,
+                                    i32 %path_removed_i)
+  call void @free(ptr %ez3)
+  ret i32 0
+}
+
+define i32 @null_argv() {
+entry:
+  %r = call i32 @argz_create(ptr null, ptr @argz_slot, ptr @len_slot)
+  ret i32 0
+}
+
+define i32 @null_argz_out() {
+entry:
+  %r = call i32 @argz_create(ptr @argv, ptr null, ptr @len_slot)
+  ret i32 0
+}
+
+define i32 @null_len_out() {
+entry:
+  %r = call i32 @argz_create(ptr @argv, ptr @argz_slot, ptr null)
+  ret i32 0
+}
+
+define i32 @null_count() {
+entry:
+  %r = call i64 @argz_count(ptr null, i64 8)
+  ret i32 0
+}
+
+define i32 @null_append_buf() {
+entry:
+  %r = call i32 @argz_append(ptr @argz_slot, ptr @len_slot, ptr null, i64 4)
+  ret i32 0
+}
+
+define i32 @null_insert_entry() {
+entry:
+  %r = call i32 @argz_insert(ptr @argz_slot, ptr @len_slot, ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @null_replace_with() {
+entry:
+  %r = call i32 @argz_replace(ptr @argz_slot, ptr @len_slot, ptr @s_foo,
+                              ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @null_add_name() {
+entry:
+  %r = call i32 @envz_add(ptr @envz_slot, ptr @envz_len_slot, ptr null,
+                          ptr @val_x)
+  ret i32 0
+}
+
+define i32 @null_merge_other() {
+entry:
+  %r = call i32 @envz_merge(ptr @envz_slot, ptr @envz_len_slot, ptr null,
+                            i64 8, i32 0)
+  ret i32 0
+}
+
+define i32 @null_strip() {
+entry:
+  call void @envz_strip(ptr null, ptr @envz_len_slot)
+  ret i32 0
+}

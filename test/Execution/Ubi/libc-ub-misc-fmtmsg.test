@@ -1,0 +1,133 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %pllvm --ubi --ubi-deterministic --ubi-entry fmtmsg_output %s 2>&1 | %FileCheck %s --check-prefix=FMT
+; RUN: %not %pllvm --ubi --ubi-entry bad_classification %s -- 2>&1 | %FileCheck %s --check-prefix=BADCLASS
+; RUN: %not %pllvm --ubi --ubi-entry bad_severity %s -- 2>&1 | %FileCheck %s --check-prefix=BADSEV
+; RUN: %not %pllvm --ubi --ubi-entry null_catopen %s -- 2>&1 | %FileCheck %s --check-prefix=NULLCATOPEN
+
+; CHECK: m=1,1
+; CHECK-NEXT: cat=1,1,1,1
+; CHECK-NEXT: bad=1,1,1,1
+; FMT: TEST:app: ERROR: disk full
+; FMT-NEXT: TO FIX: replace disk  unit1
+; FMT-NEXT: m1=0
+; FMT-NEXT: WARNING: disk full
+; FMT-NEXT: m2=0
+; BADCLASS: UB: fmtmsg: invalid classification.
+; BADSEV: UB: fmtmsg: invalid severity.
+; NULLCATOPEN: UB: catopen: null name pointer.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@catname = private constant [9 x i8] c"test.cat\00"
+@default_msg = private constant [16 x i8] c"default message\00"
+@label = private constant [9 x i8] c"TEST:app\00"
+@text = private constant [10 x i8] c"disk full\00"
+@action = private constant [13 x i8] c"replace disk\00"
+@tag = private constant [6 x i8] c"unit1\00"
+
+@fmt_m = private constant [9 x i8] c"m=%d,%d\0A\00"
+@fmt_cat = private constant [17 x i8] c"cat=%d,%d,%d,%d\0A\00"
+@fmt_bad = private constant [17 x i8] c"bad=%d,%d,%d,%d\0A\00"
+@fmt_m1 = private constant [7 x i8] c"m1=%d\0A\00"
+@fmt_m2 = private constant [7 x i8] c"m2=%d\0A\00"
+
+@stderr = external global ptr
+
+declare i32 @printf(ptr, ...)
+declare i32 @fprintf(ptr, ptr, ...)
+declare ptr @catopen(ptr, i32)
+declare i32 @catclose(ptr)
+declare ptr @catgets(ptr, i32, i32, ptr)
+declare ptr @__errno_location()
+declare i32 @fmtmsg(i64, ptr, i32, ptr, ptr, ptr)
+
+define i32 @main() {
+entry:
+  %r0 = call i32 @fmtmsg(i64 0, ptr null, i32 0, ptr null, ptr null, ptr null)
+  %r1 = call i32 @fmtmsg(i64 0, ptr null, i32 4, ptr null, ptr null, ptr null)
+  %r0_ok = icmp eq i32 %r0, 0
+  %r1_ok = icmp eq i32 %r1, 0
+  %r0_i = zext i1 %r0_ok to i32
+  %r1_i = zext i1 %r1_ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_m, i32 %r0_i, i32 %r1_i)
+
+  %cat = call ptr @catopen(ptr @catname, i32 1)
+  %cat_ok = icmp ne ptr %cat, null
+  %got = call ptr @catgets(ptr %cat, i32 1, i32 1, ptr @default_msg)
+  %got_eq = icmp eq ptr %got, @default_msg
+  %gotnull = call ptr @catgets(ptr %cat, i32 1, i32 1, ptr null)
+  %gotnull_null = icmp eq ptr %gotnull, null
+  %closed = call i32 @catclose(ptr %cat)
+  %closed_ok = icmp eq i32 %closed, 0
+  %cat_ok_i = zext i1 %cat_ok to i32
+  %got_eq_i = zext i1 %got_eq to i32
+  %gotnull_null_i = zext i1 %gotnull_null to i32
+  %closed_ok_i = zext i1 %closed_ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_cat, i32 %cat_ok_i, i32 %got_eq_i,
+                                    i32 %gotnull_null_i, i32 %closed_ok_i)
+
+  %ep = call ptr @__errno_location()
+  %sent = inttoptr i64 -1 to ptr
+  %sg = call ptr @catgets(ptr %sent, i32 1, i32 1, ptr @default_msg)
+  %sg_eq = icmp eq ptr %sg, @default_msg
+  store i32 0, ptr %ep, align 4
+  %sc = call i32 @catclose(ptr %sent)
+  %sc_ok = icmp eq i32 %sc, -1
+  %se = load i32, ptr %ep, align 4
+  %se_ok = icmp eq i32 %se, 9
+  %sentclose_ok = and i1 %sc_ok, %se_ok
+
+  %bogus = inttoptr i64 4096 to ptr
+  store i32 0, ptr %ep, align 4
+  %bg = call ptr @catgets(ptr %bogus, i32 1, i32 1, ptr @default_msg)
+  %bg_eq = icmp eq ptr %bg, @default_msg
+  %be = load i32, ptr %ep, align 4
+  %be_ok = icmp eq i32 %be, 9
+  %bogusgets_ok = and i1 %bg_eq, %be_ok
+  store i32 0, ptr %ep, align 4
+  %bc = call i32 @catclose(ptr %bogus)
+  %bc_ok = icmp eq i32 %bc, -1
+  %bce = load i32, ptr %ep, align 4
+  %bce_ok = icmp eq i32 %bce, 9
+  %bogusclose_ok = and i1 %bc_ok, %bce_ok
+
+  %sg_eq_i = zext i1 %sg_eq to i32
+  %sentclose_ok_i = zext i1 %sentclose_ok to i32
+  %bogusgets_ok_i = zext i1 %bogusgets_ok to i32
+  %bogusclose_ok_i = zext i1 %bogusclose_ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %sg_eq_i,
+                                    i32 %sentclose_ok_i, i32 %bogusgets_ok_i,
+                                    i32 %bogusclose_ok_i)
+  ret i32 0
+}
+
+define i32 @fmtmsg_output() {
+entry:
+  %err = load ptr, ptr @stderr, align 8
+  %r1 = call i32 @fmtmsg(i64 258, ptr @label, i32 2, ptr @text, ptr @action,
+                        ptr @tag)
+  %p1 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m1, i32 %r1)
+  %r2 = call i32 @fmtmsg(i64 256, ptr null, i32 3, ptr @text, ptr null,
+                        ptr null)
+  %p2 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @fmt_m2, i32 %r2)
+  ret i32 0
+}
+
+define i32 @bad_classification() {
+entry:
+  %r = call i32 @fmtmsg(i64 1024, ptr null, i32 0, ptr null, ptr null,
+                        ptr null)
+  ret i32 0
+}
+
+define i32 @bad_severity() {
+entry:
+  %r = call i32 @fmtmsg(i64 0, ptr null, i32 99, ptr null, ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @null_catopen() {
+entry:
+  %r = call ptr @catopen(ptr null, i32 0)
+  ret i32 0
+}

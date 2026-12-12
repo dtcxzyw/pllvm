@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
+#include "LibcUB.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -432,6 +433,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
 
   switch (Proto->Op) {
   case MiscOp::Realpath: {
+    if (!checkNonNullPointer(Args[0], "realpath", "path", Exec, Ctx))
+      return AnyValue::poison();
     auto Path = Exec.readCString(Args[0].asPointer());
     if (!Path)
       return AnyValue::poison();
@@ -462,9 +465,16 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   }
   case MiscOp::Mkstemp:
   case MiscOp::Mkdtemp: {
+    if (!checkNonNullPointer(Args[0], Proto->Name, "template", Exec, Ctx))
+      return AnyValue::poison();
     auto Template = Exec.readCString(Args[0].asPointer());
     if (!Template)
       return AnyValue::poison();
+    if (!StringRef(*Template).ends_with("XXXXXX")) {
+      Exec.reportImmediateUB()
+          << Proto->Name << ": template does not end in XXXXXX.";
+      return AnyValue::poison();
+    }
 
     std::vector<char> Buffer(Template->begin(), Template->end());
     Buffer.push_back('\0');
@@ -494,10 +504,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   }
   case MiscOp::Basename:
   case MiscOp::Dirname: {
-    // POSIX defines a null pathname as the empty path here; unlike most
-    // pathname arguments it is not an invalid pointer.
-    if (Args[0].asPointer().isNullPtr(0, DL))
-      return MakeString(Proto->Name, ".");
+    if (!checkNonNullPointer(Args[0], Proto->Name, "path", Exec, Ctx))
+      return AnyValue::poison();
     auto Path = Exec.readCString(Args[0].asPointer());
     if (!Path)
       return AnyValue::poison();
@@ -520,6 +528,10 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     bool Gnu = Proto->Op == MiscOp::StrerrorRGnu;
     int Errnum = static_cast<int>(Args[0].asInteger().getSExtValue());
     uint64_t Size = Args[2].asInteger().getZExtValue();
+
+    if (Size != 0 &&
+        !checkNonNullPointer(Args[1], "strerror_r", "buffer", Exec, Ctx))
+      return AnyValue::poison();
 
     const char *HostMessage = std::strerror(Errnum);
     std::string Message =
@@ -571,6 +583,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     return AnyValue(APInt(Exec.getIntSize(), 0));
   }
   case MiscOp::Getsubopt: {
+    if (!checkNonNullPointer(Args[0], "getsubopt", "option", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "getsubopt", "token array", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "getsubopt", "value", Exec, Ctx))
+      return AnyValue::poison();
+
     auto [OptObj, OptOffset] =
         Exec.verifyMemAccess(Args[0].asPointer(), PtrSize, PtrAlign,
                              /*IsStore=*/true);
@@ -585,10 +602,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     AnyValue Current = Exec.load(Args[0], PtrAlign, PtrTy, /*NoUndef=*/true);
     if (!Current.isPointer())
       return AnyValue::poison();
-    if (Current.asPointer().isNullPtr(0, DL)) {
-      Exec.reportImmediateUB() << "getsubopt: null option pointer.";
+    if (!checkNonNullPointer(Current, "getsubopt", "option", Exec, Ctx))
       return AnyValue::poison();
-    }
 
     auto Option = Exec.readCString(Current.asPointer());
     if (!Option)
@@ -681,6 +696,10 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::ArgzCreate: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_create", "argv", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_create", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "argz_create", "argz length", Exec, Ctx))
+      return AnyValue::poison();
 
     std::vector<uint8_t> Bytes;
     for (uint64_t I = 0;; ++I) {
@@ -717,6 +736,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::ArgzCreateSep: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_create_sep", "string", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "argz_create_sep", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[3], "argz_create_sep", "argz length", Exec,
+                             Ctx))
+      return AnyValue::poison();
     auto String = Exec.readCString(Args[0].asPointer());
     if (!String)
       return AnyValue::poison();
@@ -740,6 +764,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::ArgzAppend: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_append", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_append", "argz length", Exec, Ctx))
+      return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
     if (!OldPtr || !OldLen)
@@ -749,6 +776,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
       return AnyValue::poison();
 
     uint64_t BufLen = Args[3].asInteger().getZExtValue();
+    if (BufLen != 0 &&
+        !checkNonNullPointer(Args[2], "argz_append", "buffer", Exec, Ctx))
+      return AnyValue::poison();
     auto Buf = LoadGuestBytes(Args[2], BufLen);
     if (!Buf)
       return AnyValue::poison();
@@ -763,6 +793,10 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   }
   case MiscOp::ArgzAdd: {
     if (!RequireSizeType())
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_add", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_add", "argz length", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "argz_add", "string", Exec, Ctx))
       return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
@@ -784,6 +818,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   }
   case MiscOp::ArgzAddSep: {
     if (!RequireSizeType())
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_add_sep", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_add_sep", "argz length", Exec,
+                             Ctx) ||
+        !checkNonNullPointer(Args[2], "argz_add_sep", "string", Exec, Ctx))
       return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
@@ -809,6 +848,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     if (!RequireSizeType())
       return AnyValue::poison();
     uint64_t Len = Args[1].asInteger().getZExtValue();
+    if (Len != 0 &&
+        !checkNonNullPointer(Args[0], "argz_count", "argz", Exec, Ctx))
+      return AnyValue::poison();
     auto Bytes = LoadGuestBytes(Args[0], Len);
     if (!Bytes)
       return AnyValue::poison();
@@ -818,6 +860,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     if (!RequireSizeType())
       return AnyValue::poison();
     uint64_t Len = Args[1].asInteger().getZExtValue();
+    if (Len != 0 &&
+        !checkNonNullPointer(Args[0], "argz_extract", "argz", Exec, Ctx))
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[2], "argz_extract", "argv", Exec, Ctx))
+      return AnyValue::poison();
     auto Bytes = LoadGuestBytes(Args[0], Len);
     if (!Bytes)
       return AnyValue::poison();
@@ -845,6 +892,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     uint64_t Len = Args[1].asInteger().getZExtValue();
     if (Len == 0)
       return AnyValue();
+    if (!checkNonNullPointer(Args[0], "argz_stringify", "argz", Exec, Ctx))
+      return AnyValue::poison();
     auto Bytes = LoadGuestBytes(Args[0], Len);
     if (!Bytes)
       return AnyValue::poison();
@@ -862,6 +911,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   }
   case MiscOp::ArgzDelete: {
     if (!RequireSizeType())
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_delete", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_delete", "argz length", Exec, Ctx))
       return AnyValue::poison();
     if (Args[2].asPointer().isNullPtr(0, DL))
       return AnyValue();
@@ -909,6 +961,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::ArgzInsert: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_insert", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_insert", "argz length", Exec,
+                             Ctx) ||
+        !checkNonNullPointer(Args[3], "argz_insert", "entry", Exec, Ctx))
+      return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
     if (!OldPtr || !OldLen)
@@ -948,6 +1005,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::ArgzReplace: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "argz_replace", "argz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "argz_replace", "argz length", Exec, Ctx))
+      return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
     if (!OldPtr || !OldLen)
@@ -963,6 +1023,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     if (Str->empty())
       return AnyValue(APInt(Exec.getIntSize(), 0));
+    if (!checkNonNullPointer(Args[3], "argz_replace", "replacement", Exec, Ctx))
+      return AnyValue::poison();
     auto With = Exec.readCString(Args[3].asPointer());
     if (!With)
       return AnyValue::poison();
@@ -1032,6 +1094,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     uint64_t Len = Args[1].asInteger().getZExtValue();
     if (Len == 0)
       return nullPointer();
+    if (!checkNonNullPointer(Args[0], "argz_next", "argz", Exec, Ctx))
+      return AnyValue::poison();
     auto Bytes = LoadGuestBytes(Args[0], Len);
     if (!Bytes)
       return AnyValue::poison();
@@ -1061,6 +1125,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     if (!RequireSizeType())
       return AnyValue::poison();
     uint64_t Len = Args[1].asInteger().getZExtValue();
+    if (Len != 0 &&
+        !checkNonNullPointer(Args[0], Proto->Name, "envz", Exec, Ctx))
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[2], Proto->Name, "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Bytes = LoadGuestBytes(Args[0], Len);
     if (!Bytes)
       return AnyValue::poison();
@@ -1084,6 +1153,10 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   }
   case MiscOp::EnvzAdd: {
     if (!RequireSizeType())
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "envz_add", "envz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "envz_add", "envz length", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "envz_add", "name", Exec, Ctx))
       return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
@@ -1130,6 +1203,11 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::EnvzRemove: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "envz_remove", "envz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "envz_remove", "envz length", Exec,
+                             Ctx) ||
+        !checkNonNullPointer(Args[2], "envz_remove", "name", Exec, Ctx))
+      return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
     if (!OldPtr || !OldLen)
@@ -1165,6 +1243,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::EnvzMerge: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "envz_merge", "envz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "envz_merge", "envz length", Exec, Ctx))
+      return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
     if (!OldPtr || !OldLen)
@@ -1173,6 +1254,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     if (!Bytes)
       return AnyValue::poison();
     uint64_t OtherLen = Args[3].asInteger().getZExtValue();
+    if (OtherLen != 0 &&
+        !checkNonNullPointer(Args[2], "envz_merge", "other envz", Exec, Ctx))
+      return AnyValue::poison();
     auto Other = LoadGuestBytes(Args[2], OtherLen);
     if (!Other)
       return AnyValue::poison();
@@ -1221,6 +1305,9 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   case MiscOp::EnvzStrip: {
     if (!RequireSizeType())
       return AnyValue::poison();
+    if (!checkNonNullPointer(Args[0], "envz_strip", "envz", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "envz_strip", "envz length", Exec, Ctx))
+      return AnyValue::poison();
     auto OldPtr = LoadPointerSlot(Args[0]);
     auto OldLen = LoadSizeSlot(Args[1]);
     if (!OldPtr || !OldLen)
@@ -1268,17 +1355,23 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
         !ReadField(Args[4], Action) || !ReadField(Args[5], Tag))
       return AnyValue::poison();
 
+    constexpr unsigned long MMClassificationMask = 0x3ff;
+    if ((static_cast<unsigned long>(Classification) & ~MMClassificationMask) !=
+        0) {
+      Exec.reportImmediateUB() << "fmtmsg: invalid classification.";
+      return AnyValue::poison();
+    }
+    constexpr int MMNoMsg = 1;
+    constexpr long MMPrint = 0x100;
+    if (Severity < 0 || Severity > 4) {
+      Exec.reportImmediateUB() << "fmtmsg: invalid severity.";
+      return AnyValue::poison();
+    }
     if (Label) {
       size_t Colon = Label->find(':');
       if (Colon > 10 || Label->size() - Colon - 1 > 14)
         return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
     }
-    constexpr int MMNotOk = -1;
-    constexpr int MMNoMsg = 1;
-    constexpr long MMPrint = 0x100;
-    if (Severity < 0 || Severity > 4)
-      return AnyValue(
-          APInt(Exec.getIntSize(), static_cast<uint64_t>(MMNotOk), true));
     if ((Classification & MMPrint) == 0)
       return AnyValue(APInt(Exec.getIntSize(), 0));
 
@@ -1318,6 +1411,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     return AnyValue(APInt(Exec.getIntSize(), 0));
   }
   case MiscOp::Catopen: {
+    if (!checkNonNullPointer(Args[0], "catopen", "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -1342,8 +1437,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     if (!Obj || Ptr.address() != Obj->getAddress() ||
         Obj->getName() != "catopen" || !Obj->isHeapAllocated() ||
         Obj->getState() == MemoryObjectState::Freed) {
-      Exec.reportImmediateUB() << "catclose: invalid catalog handle.";
-      return AnyValue::poison();
+      setErrno(ErrnoBadFd);
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
     }
     if (!Ctx.free(*Obj)) {
       Exec.reportImmediateUB() << "catclose: failed to release catalog.";
@@ -1358,8 +1453,8 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
       if (!Obj || Ptr.address() != Obj->getAddress() ||
           Obj->getName() != "catopen" || !Obj->isHeapAllocated() ||
           Obj->getState() == MemoryObjectState::Freed) {
-        Exec.reportImmediateUB() << "catgets: invalid catalog handle.";
-        return AnyValue::poison();
+        setErrno(ErrnoBadFd);
+        return Args[3];
       }
     }
     if (!Args[3].asPointer().isNullPtr(0, DL)) {
