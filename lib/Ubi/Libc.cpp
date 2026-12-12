@@ -1130,6 +1130,14 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return Result;
   if (std::optional<AnyValue> Result = callMath(Callee, CB, Args, Exec))
     return Result;
+  if (std::optional<AnyValue> Result = callPoll(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callSocket(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callTermios(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callLocale(Callee, CB, Args, Exec))
+    return Result;
   return std::nullopt;
 }
 

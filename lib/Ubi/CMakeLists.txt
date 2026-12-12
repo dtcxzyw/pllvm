@@ -33,11 +33,15 @@ add_library(pllvmUbi STATIC
   LibcDirent.cpp
   LibcFile.cpp
   LibcGetopt.cpp
+  LibcLocale.cpp
   LibcMath.cpp
+  LibcPoll.cpp
   LibcPosix.cpp
+  LibcSocket.cpp
   LibcStat.cpp
   LibcSystem.cpp
   LibcString.cpp
+  LibcTermios.cpp
   LibcStdlib.cpp
   LibcTime.cpp
   TargetABI.cpp
