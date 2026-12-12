@@ -16,6 +16,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <sys/times.h>
 #include <vector>
 
 namespace pllvm::ubi {
@@ -849,6 +850,83 @@ std::optional<AnyValue> Libc::clockNanosleep(ArrayRef<AnyValue> Args,
   }
 
   return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::times(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> LongInfo = ABI->getCType(CType::Long);
+  std::optional<CStructLayout> Layout =
+      ABI->layout({CType::Long, CType::Long, CType::Long, CType::Long});
+  if (!LongInfo || !Layout) {
+    Exec.reportError() << "times: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  const auto &BufPtr = Args[0].asPointer();
+  MemoryObject *Obj = nullptr;
+  uint64_t Offset = 0;
+  if (!BufPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    auto Access =
+        Exec.verifyMemAccess(BufPtr, Layout->Size, llvm::Align(Layout->Align),
+                             /*IsStore=*/true);
+    if (!Access.first)
+      return AnyValue::poison();
+    Obj = Access.first;
+    Offset = Access.second;
+  }
+
+  struct tms HostTms{};
+  std::clock_t HostResult = ::times(&HostTms);
+  unsigned LongBits = static_cast<unsigned>(LongInfo->Size * 8);
+  if (Obj) {
+    Type *LongTy = Type::getIntNTy(Ctx.getContext(), LongBits);
+    const std::clock_t Fields[4] = {HostTms.tms_utime, HostTms.tms_stime,
+                                    HostTms.tms_cutime, HostTms.tms_cstime};
+    for (unsigned I = 0; I != 4; ++I)
+      Ctx.store(*Obj, Offset + Layout->Fields[I].Offset,
+                AnyValue(APInt(LongBits, static_cast<uint64_t>(Fields[I]),
+                               /*isSigned=*/false, /*implicitTrunc=*/true)),
+                LongTy);
+  }
+
+  return AnyValue(APInt(LongBits, static_cast<uint64_t>(HostResult),
+                        /*isSigned=*/false, /*implicitTrunc=*/true));
+}
+
+std::optional<AnyValue> Libc::clockGetCpuClockId(ArrayRef<AnyValue> Args,
+                                                 ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> IntInfo = ABI->getCType(CType::Int);
+  if (!IntInfo) {
+    Exec.reportError() << "clock_getcpuclockid: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[1].asPointer(), IntInfo->Size,
+                           llvm::Align(IntInfo->Align), /*IsStore=*/true);
+  if (!Obj)
+    return AnyValue::poison();
+
+  pid_t Pid = static_cast<pid_t>(Args[0].asInteger().getSExtValue());
+  clockid_t HostClockId = 0;
+  int HostResult = ::clock_getcpuclockid(Pid, &HostClockId);
+
+  unsigned IntBits = static_cast<unsigned>(IntInfo->Size * 8);
+  if (HostResult == 0) {
+    int ClockId = static_cast<int>(HostClockId);
+    Ctx.store(*Obj, Offset,
+              AnyValue(APInt(IntBits, static_cast<uint64_t>(ClockId),
+                             /*isSigned=*/false, /*implicitTrunc=*/true)),
+              Type::getIntNTy(Ctx.getContext(), IntBits));
+  }
+  return AnyValue(APInt(IntBits, static_cast<uint64_t>(HostResult),
+                        /*isSigned=*/false, /*implicitTrunc=*/true));
 }
 
 } // namespace pllvm::ubi

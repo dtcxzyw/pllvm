@@ -1,0 +1,73 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s | %FileCheck %s
+; CHECK: times_ok=1
+; CHECK-NEXT: tms_ok=1
+; CHECK-NEXT: times_null_ok=1
+; CHECK-NEXT: cpuclock_ret=0
+; CHECK-NEXT: cpuclock_written=1
+; CHECK-NEXT: cpuclock_bad_nonzero=1
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.tms = type { i64, i64, i64, i64 }
+
+@tms = global %struct.tms zeroinitializer, align 8
+@clockid = global i32 -1, align 4
+@badclockid = global i32 -1, align 4
+
+@fmt_times = private constant [13 x i8] c"times_ok=%d\0A\00"
+@fmt_tms = private constant [11 x i8] c"tms_ok=%d\0A\00"
+@fmt_times_null = private constant [18 x i8] c"times_null_ok=%d\0A\00"
+@fmt_cpuclock = private constant [17 x i8] c"cpuclock_ret=%d\0A\00"
+@fmt_written = private constant [21 x i8] c"cpuclock_written=%d\0A\00"
+@fmt_bad = private constant [25 x i8] c"cpuclock_bad_nonzero=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i64 @times(ptr)
+declare i32 @clock_getcpuclockid(i32, ptr)
+
+define i32 @main() {
+entry:
+  %r = call i64 @times(ptr @tms)
+  %rfailed = icmp eq i64 %r, -1
+  %rok = xor i1 %rfailed, true
+  %roki = zext i1 %rok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_times, i32 %roki)
+
+  %utimep = getelementptr %struct.tms, ptr @tms, i64 0, i32 0
+  %utime = load i64, ptr %utimep, align 8
+  %stimep = getelementptr %struct.tms, ptr @tms, i64 0, i32 1
+  %stime = load i64, ptr %stimep, align 8
+  %cutimep = getelementptr %struct.tms, ptr @tms, i64 0, i32 2
+  %cutime = load i64, ptr %cutimep, align 8
+  %cstimep = getelementptr %struct.tms, ptr @tms, i64 0, i32 3
+  %cstime = load i64, ptr %cstimep, align 8
+  %uok = icmp sge i64 %utime, 0
+  %sok = icmp sge i64 %stime, 0
+  %cuok = icmp sge i64 %cutime, 0
+  %csok = icmp sge i64 %cstime, 0
+  %ok01 = and i1 %uok, %sok
+  %ok23 = and i1 %cuok, %csok
+  %allok = and i1 %ok01, %ok23
+  %alloki = zext i1 %allok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_tms, i32 %alloki)
+
+  %rn = call i64 @times(ptr null)
+  %rnfailed = icmp eq i64 %rn, -1
+  %rnok = xor i1 %rnfailed, true
+  %rnoki = zext i1 %rnok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_times_null, i32 %rnoki)
+
+  %cr = call i32 @clock_getcpuclockid(i32 0, ptr @clockid)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_cpuclock, i32 %cr)
+  %cid = load i32, ptr @clockid, align 4
+  %cw = icmp ne i32 %cid, -1
+  %cwi = zext i1 %cw to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_written, i32 %cwi)
+
+  %br = call i32 @clock_getcpuclockid(i32 -2, ptr @badclockid)
+  %bnonzero = icmp ne i32 %br, 0
+  %bni = zext i1 %bnonzero to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %bni)
+  ret i32 0
+}
