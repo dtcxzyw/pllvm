@@ -1,0 +1,101 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: sysinfo=0 uptime=1 memunit=1 totalram=1
+; CHECK-NEXT: statfs=0 bsize=1 blocks=1 namelen=1
+; CHECK-NEXT: fstatfs=0 bsize=1
+; CHECK-NEXT: fstatfs-bad=-1 errno=9
+; CHECK-NEXT: getrandom=8 nonzero=1
+; CHECK-NEXT: setlogmask-eq=1
+; CHECK-NEXT: log-ok=1
+
+target triple = "x86_64-unknown-linux-gnu"
+
+; Linux x86_64 struct sysinfo: uptime at 0, totalram at 32, mem_unit at 104.
+@sysinfo_buf = global [112 x i8] zeroinitializer, align 8
+; Linux x86_64 struct statfs: f_bsize at 8, f_blocks at 16, f_namelen at 64.
+@statfs_buf = global [120 x i8] zeroinitializer, align 8
+@random_buf = global [8 x i8] zeroinitializer, align 8
+@root = private constant [2 x i8] c"/\00"
+@ident = private constant [6 x i8] c"pllvm\00"
+@log_fmt = private constant [13 x i8] c"log %d %s %p\00"
+@fmt_sysinfo = private constant [45 x i8] c"sysinfo=%d uptime=%d memunit=%d totalram=%d\0A\00"
+@fmt_statfs = private constant [41 x i8] c"statfs=%d bsize=%d blocks=%d namelen=%d\0A\00"
+@fmt_fstatfs = private constant [21 x i8] c"fstatfs=%d bsize=%d\0A\00"
+@fmt_bad = private constant [25 x i8] c"fstatfs-bad=%d errno=%d\0A\00"
+@fmt_getrandom = private constant [27 x i8] c"getrandom=%lld nonzero=%d\0A\00"
+@fmt_mask = private constant [18 x i8] c"setlogmask-eq=%d\0A\00"
+@fmt_log_ok = private constant [10 x i8] c"log-ok=1\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @sysinfo(ptr)
+declare i32 @statfs(ptr, ptr)
+declare i32 @fstatfs(i32, ptr)
+declare i64 @getrandom(ptr, i64, i32)
+declare void @openlog(ptr, i32, i32)
+declare void @syslog(i32, ptr, ...)
+declare void @closelog()
+declare i32 @setlogmask(i32)
+
+define i32 @main() {
+entry:
+  %si = call i32 @sysinfo(ptr @sysinfo_buf)
+  %uptime = load i64, ptr @sysinfo_buf, align 8
+  %uptime_ok = icmp sgt i64 %uptime, 0
+  %uptime_i = zext i1 %uptime_ok to i32
+  %memunitp = getelementptr [112 x i8], ptr @sysinfo_buf, i64 0, i64 104
+  %memunit = load i32, ptr %memunitp, align 4
+  %memunit_ok = icmp ugt i32 %memunit, 0
+  %memunit_i = zext i1 %memunit_ok to i32
+  %totalramp = getelementptr [112 x i8], ptr @sysinfo_buf, i64 0, i64 32
+  %totalram = load i64, ptr %totalramp, align 8
+  %totalram_ok = icmp ugt i64 %totalram, 0
+  %totalram_i = zext i1 %totalram_ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_sysinfo, i32 %si, i32 %uptime_i,
+                                    i32 %memunit_i, i32 %totalram_i)
+
+  %sf = call i32 @statfs(ptr @root, ptr @statfs_buf)
+  %bsizep = getelementptr [120 x i8], ptr @statfs_buf, i64 0, i64 8
+  %bsize = load i64, ptr %bsizep, align 8
+  %bsize_ok = icmp sgt i64 %bsize, 0
+  %bsize_i = zext i1 %bsize_ok to i32
+  %blocksp = getelementptr [120 x i8], ptr @statfs_buf, i64 0, i64 16
+  %blocks = load i64, ptr %blocksp, align 8
+  %blocks_ok = icmp ugt i64 %blocks, 0
+  %blocks_i = zext i1 %blocks_ok to i32
+  %namelenp = getelementptr [120 x i8], ptr @statfs_buf, i64 0, i64 64
+  %namelen = load i64, ptr %namelenp, align 8
+  %namelen_ok = icmp sgt i64 %namelen, 0
+  %namelen_i = zext i1 %namelen_ok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_statfs, i32 %sf, i32 %bsize_i,
+                                    i32 %blocks_i, i32 %namelen_i)
+
+  %fsf = call i32 @fstatfs(i32 1, ptr @statfs_buf)
+  %fbsize = load i64, ptr %bsizep, align 8
+  %fbsize_ok = icmp sgt i64 %fbsize, 0
+  %fbsize_i = zext i1 %fbsize_ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_fstatfs, i32 %fsf, i32 %fbsize_i)
+
+  %errp = call ptr @__errno_location()
+  store i32 0, ptr %errp, align 4
+  %bad = call i32 @fstatfs(i32 -1, ptr @statfs_buf)
+  %e = load i32, ptr %errp, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %bad, i32 %e)
+
+  %gr = call i64 @getrandom(ptr @random_buf, i64 8, i32 0)
+  %rand = load i64, ptr @random_buf, align 8
+  %rand_ok = icmp ne i64 %rand, 0
+  %rand_i = zext i1 %rand_ok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_getrandom, i64 %gr, i32 %rand_i)
+
+  %old = call i32 @setlogmask(i32 0)
+  %restore = call i32 @setlogmask(i32 %old)
+  %mask_ok = icmp eq i32 %old, %restore
+  %mask_i = zext i1 %mask_ok to i32
+  call void @openlog(ptr @ident, i32 1, i32 8)
+  call void (i32, ptr, ...) @syslog(i32 14, ptr @log_fmt, i32 7, ptr @ident,
+                                    ptr @ident)
+  call void @closelog()
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_mask, i32 %mask_i)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_log_ok)
+  ret i32 0
+}
