@@ -6,6 +6,9 @@
 ; RUN: %not %pllvm --ubi --ubi-entry bad_setvbuf %s -- 2>&1 | %FileCheck %s --check-prefix=BADSETVBUF
 ; RUN: %not %pllvm --ubi --ubi-entry null_fread %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFREAD
 ; RUN: %not %pllvm --ubi --ubi-entry null_getdelim %s -- 2>&1 | %FileCheck %s --check-prefix=NULLGETDELIM
+; RUN: %not %pllvm --ubi --ubi-entry null_puts %s -- 2>&1 | %FileCheck %s --check-prefix=NULLPUTS
+; RUN: %not %pllvm --ubi --ubi-entry null_fputs %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFPUTS
+; RUN: %not %pllvm --ubi --ubi-entry null_fwrite %s -- 2>&1 | %FileCheck %s --check-prefix=NULLFWRITE
 
 ; CHECK: fread0=0
 ; CHECK-NEXT: seek=0
@@ -17,6 +20,9 @@
 ; BADSETVBUF: UB: setvbuf: invalid mode.
 ; NULLFREAD: UB: fread: null buffer pointer.
 ; NULLGETDELIM: UB: getdelim: null line pointer.
+; NULLPUTS: UB: puts: null string pointer.
+; NULLFPUTS: UB: fputs: null string pointer.
+; NULLFWRITE: UB: fwrite: null buffer pointer.
 
 @devnull = private constant [10 x i8] c"/dev/null\00"
 @mode_r = private constant [2 x i8] c"r\00"
@@ -38,6 +44,11 @@ declare ptr @fgets(ptr, i32, ptr)
 declare i32 @fseek(ptr, i64, i32)
 declare i32 @setvbuf(ptr, ptr, i32, i64)
 declare i64 @getdelim(ptr, ptr, i32, ptr)
+declare i32 @puts(ptr)
+declare i32 @fputs(ptr, ptr)
+declare i64 @fwrite(ptr, i64, i64, ptr)
+
+@stdout = external global ptr
 
 define i32 @main() {
 entry:
@@ -103,5 +114,23 @@ define i32 @null_getdelim() {
 entry:
   %f = call ptr @fopen(ptr @devnull, ptr @mode_r)
   %r = call i64 @getdelim(ptr null, ptr @cap, i32 10, ptr %f)
+  ret i32 0
+}
+
+define i32 @null_puts() {
+entry:
+  %r = call i32 @puts(ptr null)
+  ret i32 0
+}
+
+define i32 @null_fputs() {
+entry:
+  %r = call i32 @fputs(ptr null, ptr @stdout)
+  ret i32 0
+}
+
+define i32 @null_fwrite() {
+entry:
+  %r = call i64 @fwrite(ptr null, i64 0, i64 0, ptr null)
   ret i32 0
 }

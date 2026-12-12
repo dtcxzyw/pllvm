@@ -992,6 +992,8 @@ std::optional<AnyValue> Libc::sprintf(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::puts(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "puts", "string", Exec, Ctx))
+    return AnyValue::poison();
   auto Str = Exec.readCString(Args[0].asPointer());
   if (!Str)
     return AnyValue::poison();
@@ -1015,6 +1017,8 @@ std::optional<AnyValue> Libc::fputc(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::fputs(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "fputs", "string", Exec, Ctx))
+    return AnyValue::poison();
   std::FILE *File = getFile(Args[1], Exec);
   if (!File)
     return AnyValue::poison();
@@ -1029,6 +1033,8 @@ std::optional<AnyValue> Libc::fputs(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::fwrite(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "fwrite", "buffer", Exec, Ctx))
+    return AnyValue::poison();
   std::FILE *File = getFile(Args[3], Exec);
   if (!File)
     return AnyValue::poison();
