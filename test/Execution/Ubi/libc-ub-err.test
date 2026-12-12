@@ -1,6 +1,7 @@
 ; RUN: %not %pllvm --ubi --ubi-entry err_format_null %s -- 2>&1 | %FileCheck %s --check-prefix=ERR
 ; RUN: %not %pllvm --ubi --ubi-entry warn_format_null %s -- 2>&1 | %FileCheck %s --check-prefix=WARN
 ; RUN: %not %pllvm --ubi --ubi-entry strptime_input_null %s -- 2>&1 | %FileCheck %s --check-prefix=STRPTIME
+; RUN: %not %pllvm --ubi --ubi-entry strptime_bad_format %s -- 2>&1 | %FileCheck %s --check-prefix=STRPTIME-BAD
 ; RUN: %not %pllvm --ubi --ubi-entry assert_fail_null %s -- 2>&1 | %FileCheck %s --check-prefix=ASSERT
 ; RUN: %not %pllvm --ubi --ubi-entry uname_null %s -- 2>&1 | %FileCheck %s --check-prefix=UNAME
 ; RUN: %not %pllvm --ubi --ubi-entry fcntl_missing_arg %s -- 2>&1 | %FileCheck %s --check-prefix=FCNTL
@@ -8,6 +9,7 @@
 ; ERR: UB: err: null format pointer.
 ; WARN: UB: warn: null format pointer.
 ; STRPTIME: UB: strptime: null input pointer.
+; STRPTIME-BAD: UB: strptime: invalid conversion specifier '%Q'.
 ; ASSERT: UB: __assert_fail: null assertion pointer.
 ; UNAME: UB: uname: null buffer pointer.
 ; FCNTL: UB: fcntl: missing argument for command 2.
@@ -16,6 +18,7 @@
 
 @tm = global %struct.tm zeroinitializer, align 8
 @datefmt = private constant [3 x i8] c"%Y\00"
+@badfmt = private constant [3 x i8] c"%Q\00"
 @file = private constant [2 x i8] c"f\00"
 @func = private constant [2 x i8] c"g\00"
 
@@ -41,6 +44,12 @@ entry:
 define i32 @strptime_input_null() {
 entry:
   %r = call ptr @strptime(ptr null, ptr @datefmt, ptr @tm)
+  ret i32 0
+}
+
+define i32 @strptime_bad_format() {
+entry:
+  %r = call ptr @strptime(ptr @datefmt, ptr @badfmt, ptr @tm)
   ret i32 0
 }
 

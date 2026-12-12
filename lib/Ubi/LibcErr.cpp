@@ -243,6 +243,57 @@ static bool isSpace(char C) {
 
 static bool isDigit(char C) { return C >= '0' && C <= '9'; }
 
+/// Reports immediate UB for a strptime conversion that POSIX does not define.
+static bool checkStrptimeFormat(StringRef Format, ExecutorBase &Exec) {
+  for (size_t I = 0; I != Format.size(); ++I) {
+    if (Format[I] != '%')
+      continue;
+    if (++I == Format.size()) {
+      Exec.reportImmediateUB() << "strptime: format string ends with '%'.";
+      return false;
+    }
+
+    while (I != Format.size() && StringRef("-_0^#").contains(Format[I]))
+      ++I;
+    while (I != Format.size() && isDigit(Format[I]))
+      ++I;
+    if (I == Format.size()) {
+      Exec.reportImmediateUB()
+          << "strptime: format string ends before a conversion.";
+      return false;
+    }
+
+    char Conversion = Format[I];
+    if (Conversion == 'E' || Conversion == 'O') {
+      char Modifier = Conversion;
+      if (++I == Format.size()) {
+        Exec.reportImmediateUB()
+            << "strptime: format string ends after '%" << Modifier << "'.";
+        return false;
+      }
+      Conversion = Format[I];
+      StringRef Allowed =
+          Modifier == 'E' ? StringRef("cCxXyY") : StringRef("deHImMSuUVwWy");
+      if (Allowed.contains(Conversion))
+        continue;
+      Exec.reportImmediateUB() << "strptime: invalid conversion specifier '%"
+                               << Modifier << Conversion << "'.";
+      return false;
+    }
+
+    if (StringRef("aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%").contains(Conversion))
+      continue;
+    if (Conversion == 'k' || Conversion == 'l' || Conversion == 's' ||
+        Conversion == 'P' || Conversion == '+')
+      continue;
+
+    Exec.reportImmediateUB()
+        << "strptime: invalid conversion specifier '%" << Conversion << "'.";
+    return false;
+  }
+  return true;
+}
+
 static void skipSpace(StringRef Text, size_t &Pos) {
   while (Pos < Text.size() && isSpace(Text[Pos]))
     ++Pos;
@@ -644,6 +695,8 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
     std::optional<std::string> Text = Exec.readCString(Args[0].asPointer());
     auto Format = Exec.readCString(Args[1].asPointer());
     if (!Text || !Format)
+      return AnyValue::poison();
+    if (!checkStrptimeFormat(*Format, Exec))
       return AnyValue::poison();
 
     auto [Obj, Offset] =
