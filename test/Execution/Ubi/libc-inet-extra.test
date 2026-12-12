@@ -1,0 +1,81 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: pton4=1 pton6=1 ptonbad=0 ptonfam=-1
+; CHECK-NEXT: ntop4=0 192.168.0.1
+; CHECK-NEXT: ntop6=0 2001:db8::1
+; CHECK-NEXT: aton=1 atoncmp=1 ntoa=10.1.2.3 addrcmp=1 atbad=0 addbad=-1
+; CHECK-NEXT: htonl=2018915346 htonlhex=78563412 ntohl=305419896
+; CHECK-NEXT: htons=13330 ntohs=4660
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@ipv4 = private constant [12 x i8] c"192.168.0.1\00"
+@ipv6 = private constant [12 x i8] c"2001:db8::1\00"
+@ipv4alt = private constant [9 x i8] c"10.1.2.3\00"
+@bad = private constant [15 x i8] c"not-an-address\00"
+
+@in4 = global [4 x i8] zeroinitializer, align 1
+@in6 = global [16 x i8] zeroinitializer, align 1
+@buf4 = global [16 x i8] zeroinitializer, align 1
+@buf6 = global [46 x i8] zeroinitializer, align 1
+
+@fmt_pton = private constant [41 x i8] c"pton4=%d pton6=%d ptonbad=%d ptonfam=%d\0A\00"
+@fmt_ntop = private constant [13 x i8] c"ntop4=%d %s\0A\00"
+@fmt_ntop6 = private constant [13 x i8] c"ntop6=%d %s\0A\00"
+@fmt_aton = private constant [58 x i8] c"aton=%d atoncmp=%d ntoa=%s addrcmp=%d atbad=%d addbad=%d\0A\00"
+@fmt_htonl = private constant [31 x i8] c"htonl=%d htonlhex=%x ntohl=%d\0A\00"
+@fmt_htons = private constant [19 x i8] c"htons=%d ntohs=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @inet_pton(i32, ptr, ptr)
+declare ptr @inet_ntop(i32, ptr, ptr, i32)
+declare i32 @inet_aton(ptr, ptr)
+declare i32 @inet_addr(ptr)
+declare ptr @inet_ntoa(i32)
+declare i32 @htonl(i32)
+declare i32 @ntohl(i32)
+declare i16 @htons(i16)
+declare i16 @ntohs(i16)
+
+define i32 @main() {
+entry:
+  %pton4 = call i32 @inet_pton(i32 2, ptr @ipv4, ptr @in4)
+  %pton6 = call i32 @inet_pton(i32 10, ptr @ipv6, ptr @in6)
+  %ptonbad = call i32 @inet_pton(i32 2, ptr @bad, ptr @in4)
+  %ptonfam = call i32 @inet_pton(i32 99, ptr @ipv4, ptr @in4)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_pton, i32 %pton4, i32 %pton6, i32 %ptonbad, i32 %ptonfam)
+
+  %r4 = call ptr @inet_ntop(i32 2, ptr @in4, ptr @buf4, i32 16)
+  %r4null = icmp eq ptr %r4, null
+  %n4 = zext i1 %r4null to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_ntop, i32 %n4, ptr @buf4)
+
+  %r6 = call ptr @inet_ntop(i32 10, ptr @in6, ptr @buf6, i32 46)
+  %r6null = icmp eq ptr %r6, null
+  %n6 = zext i1 %r6null to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_ntop6, i32 %n6, ptr @buf6)
+
+  %aton = call i32 @inet_aton(ptr @ipv4alt, ptr @in4)
+  %atonv = load i32, ptr @in4, align 1
+  %atonhl = call i32 @htonl(i32 167838211)
+  %atoncmp = icmp eq i32 %atonv, %atonhl
+  %atoncmpi = zext i1 %atoncmp to i32
+  %addr = call i32 @inet_addr(ptr @ipv4alt)
+  %addrcmp = icmp eq i32 %addr, %atonhl
+  %addrcmpi = zext i1 %addrcmp to i32
+  %ntoa = call ptr @inet_ntoa(i32 %addr)
+  %atbad = call i32 @inet_aton(ptr @bad, ptr @in4)
+  %addbad = call i32 @inet_addr(ptr @bad)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_aton, i32 %aton, i32 %atoncmpi, ptr %ntoa, i32 %addrcmpi, i32 %atbad, i32 %addbad)
+
+  %hl = call i32 @htonl(i32 305419896)
+  %hlback = call i32 @ntohl(i32 %hl)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_htonl, i32 %hl, i32 %hl, i32 %hlback)
+
+  %hs = call i16 @htons(i16 4660)
+  %hsback = call i16 @ntohs(i16 %hs)
+  %hs32 = zext i16 %hs to i32
+  %hsback32 = zext i16 %hsback to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_htons, i32 %hs32, i32 %hsback32)
+  ret i32 0
+}
