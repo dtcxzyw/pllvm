@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
@@ -162,6 +164,9 @@ std::optional<AnyValue> Libc::sysconf(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::uname(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "uname", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+
   auto [Obj, Offset] =
       Exec.verifyMemAccess(Args[0].asPointer(), UtsSize, llvm::Align(1), true);
   if (!Obj)
@@ -188,6 +193,11 @@ std::optional<AnyValue> Libc::uname(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::assertFail(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "__assert_fail", "assertion", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "__assert_fail", "file", Exec, Ctx) ||
+      !checkNonNullPointer(Args[3], "__assert_fail", "function", Exec, Ctx))
+    return AnyValue::poison();
+
   auto Assertion = Exec.readCString(Args[0].asPointer());
   auto File = Exec.readCString(Args[1].asPointer());
   auto Function = Exec.readCString(Args[3].asPointer());

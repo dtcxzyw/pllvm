@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -539,6 +541,8 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
     bool WithErrno =
         Proto->Func == ErrFunc::Err || Proto->Func == ErrFunc::Warn;
     unsigned FormatArg = IsErr ? 1 : 0;
+    if (!checkNonNullPointer(Args[FormatArg], Proto->Name, "format", Exec, Ctx))
+      return AnyValue::poison();
     std::string Message;
     if (!formatMessage(Args, FormatArg, Exec, Message))
       return AnyValue::poison();
@@ -559,6 +563,8 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
     int Status = static_cast<int>(Args[0].asInteger().getSExtValue());
     int Errnum = static_cast<int>(Args[1].asInteger().getSExtValue());
     unsigned FormatArg = AtLine ? 4 : 2;
+    if (!checkNonNullPointer(Args[FormatArg], Proto->Name, "format", Exec, Ctx))
+      return AnyValue::poison();
 
     std::optional<std::string> FileName;
     unsigned Line = 0;
@@ -629,6 +635,11 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
       Exec.reportError() << "strptime: unsupported target ABI.";
       return AnyValue::poison();
     }
+
+    if (!checkNonNullPointer(Args[0], "strptime", "input", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "strptime", "format", Exec, Ctx) ||
+        !checkNonNullPointer(Args[2], "strptime", "result", Exec, Ctx))
+      return AnyValue::poison();
 
     std::optional<std::string> Text = Exec.readCString(Args[0].asPointer());
     auto Format = Exec.readCString(Args[1].asPointer());

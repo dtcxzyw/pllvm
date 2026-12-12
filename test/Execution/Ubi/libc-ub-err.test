@@ -1,0 +1,54 @@
+; RUN: %not %pllvm --ubi --ubi-entry err_format_null %s -- 2>&1 | %FileCheck %s --check-prefix=ERR
+; RUN: %not %pllvm --ubi --ubi-entry warn_format_null %s -- 2>&1 | %FileCheck %s --check-prefix=WARN
+; RUN: %not %pllvm --ubi --ubi-entry strptime_input_null %s -- 2>&1 | %FileCheck %s --check-prefix=STRPTIME
+; RUN: %not %pllvm --ubi --ubi-entry assert_fail_null %s -- 2>&1 | %FileCheck %s --check-prefix=ASSERT
+; RUN: %not %pllvm --ubi --ubi-entry uname_null %s -- 2>&1 | %FileCheck %s --check-prefix=UNAME
+
+; ERR: UB: err: null format pointer.
+; WARN: UB: warn: null format pointer.
+; STRPTIME: UB: strptime: null input pointer.
+; ASSERT: UB: __assert_fail: null assertion pointer.
+; UNAME: UB: uname: null buffer pointer.
+
+%struct.tm = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i64, ptr }
+
+@tm = global %struct.tm zeroinitializer, align 8
+@datefmt = private constant [3 x i8] c"%Y\00"
+@file = private constant [2 x i8] c"f\00"
+@func = private constant [2 x i8] c"g\00"
+
+declare void @err(i32, ptr, ...)
+declare void @warn(ptr, ...)
+declare ptr @strptime(ptr, ptr, ptr)
+declare void @__assert_fail(ptr, ptr, i32, ptr)
+declare i32 @uname(ptr)
+
+define i32 @err_format_null() {
+entry:
+  call void (i32, ptr, ...) @err(i32 1, ptr null)
+  ret i32 0
+}
+
+define i32 @warn_format_null() {
+entry:
+  call void (ptr, ...) @warn(ptr null)
+  ret i32 0
+}
+
+define i32 @strptime_input_null() {
+entry:
+  %r = call ptr @strptime(ptr null, ptr @datefmt, ptr @tm)
+  ret i32 0
+}
+
+define i32 @assert_fail_null() {
+entry:
+  call void @__assert_fail(ptr null, ptr @file, i32 1, ptr @func)
+  ret i32 0
+}
+
+define i32 @uname_null() {
+entry:
+  %r = call i32 @uname(ptr null)
+  ret i32 0
+}

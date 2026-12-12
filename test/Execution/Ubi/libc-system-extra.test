@@ -18,7 +18,7 @@
 ; CHECK-NEXT: uname-machine=1
 ; CHECK-NEXT: uname-domainname=1
 ; ABORT: assertion-test.c:7: abort_main: Assertion `0 == 1' failed.
-; INVALID: UB: Invalid memory access via a pointer with nullary provenance.
+; INVALID: UB: uname: null buffer pointer.
 
 target triple = "x86_64-unknown-linux-gnu"
 
