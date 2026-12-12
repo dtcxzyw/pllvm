@@ -1,0 +1,70 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: sqrt=4.00 fabs=2.50 floor=2.0 ceil=3.0 pow=8.0
+; CHECK-NEXT: sin=1.00 cos=0.00
+; CHECK-NEXT: frexp=0.75 e=2 modf=0.75 i=2.00
+; CHECK-NEXT: fsqrt=2.00 ffabs=1.50 fpow=8.00
+; CHECK-NEXT: edom=33 erange=34
+
+@out1 = private constant [51 x i8] c"sqrt=%.2f fabs=%.2f floor=%.1f ceil=%.1f pow=%.1f\0A\00"
+@out2 = private constant [19 x i8] c"sin=%.2f cos=%.2f\0A\00"
+@out3 = private constant [34 x i8] c"frexp=%.2f e=%d modf=%.2f i=%.2f\0A\00"
+@out4 = private constant [33 x i8] c"fsqrt=%.2f ffabs=%.2f fpow=%.2f\0A\00"
+@out5 = private constant [19 x i8] c"edom=%d erange=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare double @sqrt(double)
+declare double @fabs(double)
+declare double @floor(double)
+declare double @ceil(double)
+declare double @pow(double, double)
+declare double @sin(double)
+declare double @cos(double)
+declare double @frexp(double, ptr)
+declare double @modf(double, ptr)
+declare double @exp(double)
+declare float @sqrtf(float)
+declare float @fabsf(float)
+declare float @powf(float, float)
+
+define i32 @main() {
+entry:
+  %sqrt = call double @sqrt(double 16.0)
+  %fabs = call double @fabs(double -2.5)
+  %floor = call double @floor(double 2.75)
+  %ceil = call double @ceil(double 2.25)
+  %pow = call double @pow(double 2.0, double 3.0)
+  %r1 = call i32 (ptr, ...) @printf(ptr @out1, double %sqrt, double %fabs,
+                                    double %floor, double %ceil, double %pow)
+
+  %sin = call double @sin(double 0x3FF921FB54442D18)
+  %cos = call double @cos(double 0x3FF921FB54442D18)
+  %r2 = call i32 (ptr, ...) @printf(ptr @out2, double %sin, double %cos)
+
+  %exp_out = alloca i32, align 4
+  %mant = call double @frexp(double 3.0, ptr %exp_out)
+  %expv = load i32, ptr %exp_out, align 4
+  %int_out = alloca double, align 8
+  %frac = call double @modf(double 2.75, ptr %int_out)
+  %intv = load double, ptr %int_out, align 8
+  %r3 = call i32 (ptr, ...) @printf(ptr @out3, double %mant, i32 %expv,
+                                    double %frac, double %intv)
+
+  %fsqrt = call float @sqrtf(float 4.0)
+  %ffabs = call float @fabsf(float -1.5)
+  %fpow = call float @powf(float 2.0, float 3.0)
+  %fsqrtd = fpext float %fsqrt to double
+  %ffabsd = fpext float %ffabs to double
+  %fpowd = fpext float %fpow to double
+  %r4 = call i32 (ptr, ...) @printf(ptr @out4, double %fsqrtd, double %ffabsd,
+                                    double %fpowd)
+
+  %errp = call ptr @__errno_location()
+  %bad = call double @sqrt(double -1.0)
+  %edom = load i32, ptr %errp, align 4
+  store i32 0, ptr %errp, align 4
+  %big = call double @exp(double 1000.0)
+  %erange = load i32, ptr %errp, align 4
+  %r5 = call i32 (ptr, ...) @printf(ptr @out5, i32 %edom, i32 %erange)
+  ret i32 0
+}
