@@ -34,6 +34,7 @@ add_library(pllvmUbi STATIC
   LibcEvent.cpp
   LibcFile.cpp
   LibcGetopt.cpp
+  LibcInet.cpp
   LibcLocale.cpp
   LibcMath.cpp
   LibcMisc.cpp
