@@ -2,6 +2,8 @@
 #include "Libc.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Type.h"
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
@@ -14,8 +16,61 @@ namespace pllvm::ubi {
 
 using llvm::APInt;
 using llvm::ArrayRef;
+using llvm::PointerType;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
+
+static bool isDelimiterByte(const std::string &Delimiters, uint8_t Byte) {
+  return Delimiters.find(static_cast<char>(Byte)) != std::string::npos;
+}
+
+static unsigned char asciiToLower(unsigned char C) {
+  if (C >= 'A' && C <= 'Z')
+    return static_cast<unsigned char>(C + ('a' - 'A'));
+  return C;
+}
+
+/// Reads the guest pointer stored in the pointer-sized slot \p Slot. Returns
+/// std::nullopt after reporting UB if the slot cannot be read or does not hold
+/// a fully initialized pointer.
+static std::optional<AnyValue> loadPointerSlot(const AnyValue &Slot,
+                                               llvm::ubi::Context &Ctx,
+                                               ExecutorBase &Exec) {
+  const auto &Ptr = Slot.asPointer();
+  auto Access = Exec.verifyMemAccess(
+      Ptr, Ctx.getDataLayout().getPointerSize(0),
+      Ctx.getDataLayout().getPointerABIAlignment(0), /*IsStore=*/false);
+  if (!Access.first)
+    return std::nullopt;
+
+  bool ContainsUndefinedBits = false;
+  AnyValue Value =
+      Ctx.load(*Access.first, Access.second,
+               PointerType::get(Ctx.getContext(), 0), &ContainsUndefinedBits);
+  if (ContainsUndefinedBits) {
+    Exec.reportImmediateUB() << "read of uninitialized pointer.";
+    return std::nullopt;
+  }
+  if (!Value.isPointer())
+    return std::nullopt;
+  return Value;
+}
+
+/// Stores \p Value into the pointer-sized slot \p Slot. Returns false after
+/// reporting UB if the slot is not writable.
+static bool storePointerSlot(const AnyValue &Slot, const AnyValue &Value,
+                             llvm::ubi::Context &Ctx, ExecutorBase &Exec) {
+  const auto &Ptr = Slot.asPointer();
+  auto Access = Exec.verifyMemAccess(
+      Ptr, Ctx.getDataLayout().getPointerSize(0),
+      Ctx.getDataLayout().getPointerABIAlignment(0), /*IsStore=*/true);
+  if (!Access.first)
+    return false;
+
+  Ctx.store(*Access.first, Access.second, Value,
+            PointerType::get(Ctx.getContext(), 0));
+  return true;
+}
 
 std::optional<AnyValue> Libc::strlen(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
@@ -302,51 +357,222 @@ std::optional<AnyValue> Libc::strcoll(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::strtok(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  llvm::ubi::Pointer Start = Args[0].asPointer();
+  if (Start.isNullPtr(0, Ctx.getDataLayout())) {
+    if (!StrtokNext)
+      return nullPointer();
+    Start = *StrtokNext;
+  }
+
+  auto Delimiters = Exec.readCString(Args[1].asPointer());
+  if (!Delimiters)
+    return AnyValue::poison();
+
+  uint64_t Offset = 0;
+  for (;;) {
+    auto Byte = loadByte(addToPointer(Start, Offset), Exec);
+    if (!Byte)
+      return AnyValue::poison();
+    if (*Byte == 0) {
+      StrtokNext = addToPointer(Start, Offset).asPointer();
+      return nullPointer();
+    }
+    if (!isDelimiterByte(*Delimiters, *Byte))
+      break;
+    ++Offset;
+  }
+
+  uint64_t TokenStart = Offset;
+  for (;;) {
+    auto Byte = loadByte(addToPointer(Start, Offset), Exec);
+    if (!Byte)
+      return AnyValue::poison();
+    if (*Byte == 0) {
+      StrtokNext = addToPointer(Start, Offset).asPointer();
+      return addToPointer(Start, TokenStart);
+    }
+    if (isDelimiterByte(*Delimiters, *Byte)) {
+      const uint8_t Nul = 0;
+      if (!storeBytes(addToPointer(Start, Offset), ArrayRef<uint8_t>(Nul),
+                      Exec))
+        return AnyValue::poison();
+      StrtokNext = addToPointer(Start, Offset + 1).asPointer();
+      return addToPointer(Start, TokenStart);
+    }
+    ++Offset;
+  }
 }
 
 std::optional<AnyValue> Libc::strtokR(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  llvm::ubi::Pointer Start = Args[0].asPointer();
+  if (Start.isNullPtr(0, Ctx.getDataLayout())) {
+    auto Saved = loadPointerSlot(Args[2], Ctx, Exec);
+    if (!Saved)
+      return AnyValue::poison();
+    Start = Saved->asPointer();
+    if (Start.isNullPtr(0, Ctx.getDataLayout()))
+      return nullPointer();
+  }
+
+  auto Delimiters = Exec.readCString(Args[1].asPointer());
+  if (!Delimiters)
+    return AnyValue::poison();
+
+  uint64_t Offset = 0;
+  for (;;) {
+    auto Byte = loadByte(addToPointer(Start, Offset), Exec);
+    if (!Byte)
+      return AnyValue::poison();
+    if (*Byte == 0) {
+      if (!storePointerSlot(Args[2], addToPointer(Start, Offset), Ctx, Exec))
+        return AnyValue::poison();
+      return nullPointer();
+    }
+    if (!isDelimiterByte(*Delimiters, *Byte))
+      break;
+    ++Offset;
+  }
+
+  uint64_t TokenStart = Offset;
+  for (;;) {
+    auto Byte = loadByte(addToPointer(Start, Offset), Exec);
+    if (!Byte)
+      return AnyValue::poison();
+    if (*Byte == 0) {
+      if (!storePointerSlot(Args[2], addToPointer(Start, Offset), Ctx, Exec))
+        return AnyValue::poison();
+      return addToPointer(Start, TokenStart);
+    }
+    if (isDelimiterByte(*Delimiters, *Byte)) {
+      const uint8_t Nul = 0;
+      if (!storeBytes(addToPointer(Start, Offset), ArrayRef<uint8_t>(Nul),
+                      Exec))
+        return AnyValue::poison();
+      if (!storePointerSlot(Args[2], addToPointer(Start, Offset + 1), Ctx,
+                            Exec))
+        return AnyValue::poison();
+      return addToPointer(Start, TokenStart);
+    }
+    ++Offset;
+  }
 }
 
 std::optional<AnyValue> Libc::strcasecmp(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  auto A = Exec.readCString(Args[0].asPointer());
+  auto B = Exec.readCString(Args[1].asPointer());
+  if (!A || !B)
+    return AnyValue::poison();
+
+  size_t Common = std::min(A->size(), B->size());
+  for (size_t I = 0; I != Common; ++I) {
+    unsigned char CA = asciiToLower(static_cast<unsigned char>((*A)[I]));
+    unsigned char CB = asciiToLower(static_cast<unsigned char>((*B)[I]));
+    if (CA != CB)
+      return AnyValue(APInt(Exec.getIntSize(), CA - CB, true));
+  }
+
+  int Result = 0;
+  if (A->size() != B->size())
+    Result = A->size() < B->size() ? -1 : 1;
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
 }
 
 std::optional<AnyValue> Libc::strncasecmp(ArrayRef<AnyValue> Args,
                                           ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  uint64_t Max = Args[2].asInteger().getZExtValue();
+  bool ATerminated = false;
+  bool BTerminated = false;
+  auto A = readStringUpTo(Args[0], Max, ATerminated, Exec);
+  auto B = readStringUpTo(Args[1], Max, BTerminated, Exec);
+  if (!A || !B)
+    return AnyValue::poison();
+
+  for (uint64_t I = 0; I != Max; ++I) {
+    unsigned char CA =
+        asciiToLower(I < A->size() ? static_cast<unsigned char>((*A)[I]) : 0);
+    unsigned char CB =
+        asciiToLower(I < B->size() ? static_cast<unsigned char>((*B)[I]) : 0);
+    if (CA != CB)
+      return AnyValue(APInt(Exec.getIntSize(), CA - CB, true));
+    if (CA == 0)
+      break;
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 std::optional<AnyValue> Libc::memmem(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  uint64_t HaystackLength = Args[1].asInteger().getZExtValue();
+  uint64_t NeedleLength = Args[3].asInteger().getZExtValue();
+  auto Haystack = loadBytes(Args[0], HaystackLength, Exec);
+  auto Needle = loadBytes(Args[2], NeedleLength, Exec);
+  if (!Haystack || !Needle)
+    return AnyValue::poison();
+  if (NeedleLength == 0)
+    return Args[0];
+
+  auto It = std::search(Haystack->begin(), Haystack->end(), Needle->begin(),
+                        Needle->end());
+  if (It == Haystack->end())
+    return nullPointer();
+  return addToPointer(Args[0].asPointer(),
+                      static_cast<uint64_t>(It - Haystack->begin()));
 }
 
 std::optional<AnyValue> Libc::memrchr(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  uint64_t Size = Args[2].asInteger().getZExtValue();
+  auto Bytes = loadBytes(Args[0], Size, Exec);
+  if (!Bytes)
+    return AnyValue::poison();
+
+  unsigned char Target =
+      static_cast<unsigned char>(Args[1].asInteger().getZExtValue());
+  for (uint64_t I = Size; I != 0; --I)
+    if ((*Bytes)[I - 1] == Target)
+      return addToPointer(Args[0].asPointer(), I - 1);
+  return nullPointer();
 }
 
 std::optional<AnyValue> Libc::strsep(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  auto Slot = loadPointerSlot(Args[0], Ctx, Exec);
+  if (!Slot)
+    return AnyValue::poison();
+
+  const llvm::ubi::Pointer &Start = Slot->asPointer();
+  if (Start.isNullPtr(0, Ctx.getDataLayout()))
+    return nullPointer();
+
+  auto Delimiters = Exec.readCString(Args[1].asPointer());
+  if (!Delimiters)
+    return AnyValue::poison();
+
+  uint64_t Offset = 0;
+  for (;;) {
+    auto Byte = loadByte(addToPointer(Start, Offset), Exec);
+    if (!Byte)
+      return AnyValue::poison();
+    if (*Byte == 0) {
+      if (!storePointerSlot(Args[0], nullPointer(), Ctx, Exec))
+        return AnyValue::poison();
+      return addToPointer(Start, 0);
+    }
+    if (isDelimiterByte(*Delimiters, *Byte)) {
+      const uint8_t Nul = 0;
+      if (!storeBytes(addToPointer(Start, Offset), ArrayRef<uint8_t>(Nul),
+                      Exec))
+        return AnyValue::poison();
+      if (!storePointerSlot(Args[0], addToPointer(Start, Offset + 1), Ctx,
+                            Exec))
+        return AnyValue::poison();
+      return addToPointer(Start, 0);
+    }
+    ++Offset;
+  }
 }
 
 } // namespace pllvm::ubi

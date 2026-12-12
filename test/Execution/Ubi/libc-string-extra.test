@@ -1,0 +1,129 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: tok=alpha
+; CHECK-NEXT: tok=beta
+; CHECK-NEXT: tok=gamma
+; CHECK-NEXT: tok-end=1
+; CHECK-NEXT: tokr=alpha
+; CHECK-NEXT: tokr=beta
+; CHECK-NEXT: tokr=gamma
+; CHECK-NEXT: tokr-end=1
+; CHECK-NEXT: sep=one
+; CHECK-NEXT: sep=two
+; CHECK-NEXT: sep=three
+; CHECK-NEXT: sep-end=1
+; CHECK-NEXT: case=1
+; CHECK-NEXT: case-ne=1
+; CHECK-NEXT: ncase=1
+; CHECK-NEXT: ncase-ne=1
+; CHECK-NEXT: memmem=needleyy
+; CHECK-NEXT: memrchr=/d
+; CHECK-NEXT: memrchr2=/b/c/d
+; CHECK-NEXT: memrchr-miss=1
+
+@tokstr = global [19 x i8] c",,alpha,beta;gamma\00"
+@tokdelim = private constant [3 x i8] c",;\00"
+@tokrstr = global [19 x i8] c"  alpha beta gamma\00"
+@tokrdelim = private constant [2 x i8] c" \00"
+@sepstr = global [14 x i8] c"one:two:three\00"
+@sepdelim = private constant [2 x i8] c":\00"
+@caseA = private constant [6 x i8] c"HeLLo\00"
+@caseB = private constant [6 x i8] c"hello\00"
+@caseC = private constant [6 x i8] c"HELP!\00"
+@haystack = private constant [11 x i8] c"xxneedleyy\00"
+@needle = private constant [7 x i8] c"needle\00"
+@path = private constant [8 x i8] c"a/b/c/d\00"
+
+@fmt_tok = private constant [8 x i8] c"tok=%s\0A\00"
+@fmt_tok_end = private constant [12 x i8] c"tok-end=%d\0A\00"
+@fmt_tokr = private constant [9 x i8] c"tokr=%s\0A\00"
+@fmt_tokr_end = private constant [13 x i8] c"tokr-end=%d\0A\00"
+@fmt_sep = private constant [8 x i8] c"sep=%s\0A\00"
+@fmt_sep_end = private constant [12 x i8] c"sep-end=%d\0A\00"
+@fmt_case = private constant [9 x i8] c"case=%d\0A\00"
+@fmt_case_ne = private constant [12 x i8] c"case-ne=%d\0A\00"
+@fmt_ncase = private constant [10 x i8] c"ncase=%d\0A\00"
+@fmt_ncase_ne = private constant [13 x i8] c"ncase-ne=%d\0A\00"
+@fmt_memmem = private constant [11 x i8] c"memmem=%s\0A\00"
+@fmt_memrchr = private constant [12 x i8] c"memrchr=%s\0A\00"
+@fmt_memrchr2 = private constant [13 x i8] c"memrchr2=%s\0A\00"
+@fmt_memrchr_miss = private constant [17 x i8] c"memrchr-miss=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @strtok(ptr, ptr)
+declare ptr @strtok_r(ptr, ptr, ptr)
+declare i32 @strcasecmp(ptr, ptr)
+declare i32 @strncasecmp(ptr, ptr, i64)
+declare ptr @memmem(ptr, i64, ptr, i64)
+declare ptr @memrchr(ptr, i32, i64)
+declare ptr @strsep(ptr, ptr)
+
+define i32 @main() {
+entry:
+  %t1 = call ptr @strtok(ptr @tokstr, ptr @tokdelim)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_tok, ptr %t1)
+  %t2 = call ptr @strtok(ptr null, ptr @tokdelim)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_tok, ptr %t2)
+  %t3 = call ptr @strtok(ptr null, ptr @tokdelim)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_tok, ptr %t3)
+  %t4 = call ptr @strtok(ptr null, ptr @tokdelim)
+  %t4null = icmp eq ptr %t4, null
+  %t4i = zext i1 %t4null to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_tok_end, i32 %t4i)
+
+  %save = alloca ptr
+  store ptr null, ptr %save
+  %r1 = call ptr @strtok_r(ptr @tokrstr, ptr @tokrdelim, ptr %save)
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_tokr, ptr %r1)
+  %r2 = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_tokr, ptr %r2)
+  %r3 = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt_tokr, ptr %r3)
+  %r4 = call ptr @strtok_r(ptr null, ptr @tokrdelim, ptr %save)
+  %r4null = icmp eq ptr %r4, null
+  %r4i = zext i1 %r4null to i32
+  %q4 = call i32 (ptr, ...) @printf(ptr @fmt_tokr_end, i32 %r4i)
+
+  %pp = alloca ptr
+  store ptr @sepstr, ptr %pp
+  %s1 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %z1 = call i32 (ptr, ...) @printf(ptr @fmt_sep, ptr %s1)
+  %s2 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %z2 = call i32 (ptr, ...) @printf(ptr @fmt_sep, ptr %s2)
+  %s3 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %z3 = call i32 (ptr, ...) @printf(ptr @fmt_sep, ptr %s3)
+  %s4 = call ptr @strsep(ptr %pp, ptr @sepdelim)
+  %s4null = icmp eq ptr %s4, null
+  %s4i = zext i1 %s4null to i32
+  %z4 = call i32 (ptr, ...) @printf(ptr @fmt_sep_end, i32 %s4i)
+
+  %ceq = call i32 @strcasecmp(ptr @caseA, ptr @caseB)
+  %ceqi = icmp eq i32 %ceq, 0
+  %ceqii = zext i1 %ceqi to i32
+  %v1 = call i32 (ptr, ...) @printf(ptr @fmt_case, i32 %ceqii)
+  %cne = call i32 @strcasecmp(ptr @caseA, ptr @caseC)
+  %cnei = icmp ne i32 %cne, 0
+  %cneii = zext i1 %cnei to i32
+  %v2 = call i32 (ptr, ...) @printf(ptr @fmt_case_ne, i32 %cneii)
+  %nheq = call i32 @strncasecmp(ptr @caseA, ptr @caseC, i64 3)
+  %nheqi = icmp eq i32 %nheq, 0
+  %nheqii = zext i1 %nheqi to i32
+  %v3 = call i32 (ptr, ...) @printf(ptr @fmt_ncase, i32 %nheqii)
+  %nhne = call i32 @strncasecmp(ptr @caseA, ptr @caseC, i64 4)
+  %nhnei = icmp ne i32 %nhne, 0
+  %nhneii = zext i1 %nhnei to i32
+  %v4 = call i32 (ptr, ...) @printf(ptr @fmt_ncase_ne, i32 %nhneii)
+
+  %mm = call ptr @memmem(ptr @haystack, i64 10, ptr @needle, i64 6)
+  %v5 = call i32 (ptr, ...) @printf(ptr @fmt_memmem, ptr %mm)
+
+  %mr = call ptr @memrchr(ptr @path, i32 47, i64 7)
+  %v6 = call i32 (ptr, ...) @printf(ptr @fmt_memrchr, ptr %mr)
+  %mr2 = call ptr @memrchr(ptr @path, i32 47, i64 3)
+  %v7 = call i32 (ptr, ...) @printf(ptr @fmt_memrchr2, ptr %mr2)
+  %mrmiss = call ptr @memrchr(ptr @path, i32 122, i64 7)
+  %mrmissnull = icmp eq ptr %mrmiss, null
+  %mrmissi = zext i1 %mrmissnull to i32
+  %v8 = call i32 (ptr, ...) @printf(ptr @fmt_memrchr_miss, i32 %mrmissi)
+
+  ret i32 0
+}
