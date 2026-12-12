@@ -1,6 +1,7 @@
 ; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
 ; CHECK: flags=[0xff][00000042][7   ][+5][ 5][010]
 ; CHECK-NEXT: m=Success
+; CHECK-NEXT: bin=101
 ; CHECK-NEXT: star=[     3.142][he][    42][3.50][7    ][2.500000]
 ; CHECK-NEXT: lens=44 44 4464 4464 -5 1234567890123 42
 ; CHECK-NEXT: n=2 3 4 5 6 7 8
@@ -20,6 +21,7 @@
 @fmt_flags = private constant [40 x i8] c"flags=[%#x][%08d][%-4d][%+d][% d][%#o]\0A\00"
 @fmt_star = private constant [43 x i8] c"star=[%10.3f][%.2s][%*d][%.*f][%*d][%.*f]\0A\00"
 @fmt_m = private constant [6 x i8] c"m=%m\0A\00"
+@fmt_bin = private constant [8 x i8] c"bin=%b\0A\00"
 @fmt_lens = private constant [37 x i8] c"lens=%hhd %hhu %hd %hu %ld %lld %zu\0A\00"
 @fmt_nprint = private constant [32 x i8] c"n=%d %d %d %lld %lld %lld %lld\0A\00"
 @fmt_n8 = private constant [7 x i8] c"ab%hhn\00"
@@ -47,6 +49,7 @@ entry:
   %ep = call ptr @__errno_location()
   store i32 0, ptr %ep, align 4
   %fm = call i32 (ptr, ...) @printf(ptr @fmt_m)
+  %fb = call i32 (ptr, ...) @printf(ptr @fmt_bin, i32 5)
   %f2 = call i32 (ptr, ...) @printf(ptr @fmt_star, double 3.14159, ptr @str,
                                     i32 6, i32 42, i32 2, double 3.5, i32 -5,
                                     i32 7, i32 -1, double 2.5)

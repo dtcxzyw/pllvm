@@ -670,7 +670,7 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     }
 
     bool IsSignedInt = Specifier == 'd' || Specifier == 'i';
-    bool IsUnsignedInt = StringRef("uoxX").contains(Specifier);
+    bool IsUnsignedInt = StringRef("uoxXb").contains(Specifier);
     bool IsInt = IsSignedInt || IsUnsignedInt;
     bool IsFloat = StringRef("aAeEfFgG").contains(Specifier);
     bool IsChar = Specifier == 'c';
@@ -722,7 +722,7 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     else if (Space && !(IsSignedInt || IsFloat))
       InvalidFlag = ' ';
     else if (Hash && !(IsFloat || Specifier == 'o' || Specifier == 'x' ||
-                       Specifier == 'X'))
+                       Specifier == 'X' || Specifier == 'b'))
       InvalidFlag = '#';
     else if (Zero && !(IsInt || IsFloat))
       InvalidFlag = '0';
