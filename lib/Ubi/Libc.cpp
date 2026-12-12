@@ -15,7 +15,6 @@
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/MathExtras.h"
-#include "llvm/Support/SwapByteOrder.h"
 
 #include <chrono>
 #include <climits>
@@ -427,58 +426,6 @@ static std::optional<FormatIntTarget> getFormatIntTarget(const TargetABI &ABI,
 }
 
 static bool isDecimalDigit(char C) { return C >= '0' && C <= '9'; }
-
-/// Convert a guest floating-point value to the host long double when the host
-/// representation can hold it exactly. Long double formatting is delegated to
-/// the host printf, so the guest and host representations must agree.
-static bool convertToHostLongDouble(const APFloat &Value, long double &Result) {
-  if (!sys::IsLittleEndianHost)
-    return false;
-
-  const fltSemantics &Sem = Value.getSemantics();
-  alignas(16) unsigned char Buffer[sizeof(long double)] = {};
-
-  if (&Sem == &APFloat::x87DoubleExtended() &&
-      std::numeric_limits<long double>::digits == 64 &&
-      sizeof(long double) >= 10) {
-    APInt Bits = Value.bitcastToAPInt();
-    std::memcpy(Buffer, Bits.getRawData(), 10);
-    std::memcpy(&Result, Buffer, sizeof(long double));
-    return true;
-  }
-
-  if (&Sem == &APFloat::IEEEquad() &&
-      std::numeric_limits<long double>::digits == 113 &&
-      sizeof(long double) == 16) {
-    APInt Bits = Value.bitcastToAPInt();
-    std::memcpy(Buffer, Bits.getRawData(), 16);
-    std::memcpy(&Result, Buffer, sizeof(long double));
-    return true;
-  }
-
-  if (&Sem == &APFloat::IEEEdouble()) {
-    Result = Value.convertToDouble();
-    return true;
-  }
-
-  // An x87 value fits exactly in an IEEE quad host long double.
-  if (&Sem == &APFloat::x87DoubleExtended() &&
-      std::numeric_limits<long double>::digits == 113 &&
-      sizeof(long double) == 16) {
-    APFloat Converted(Value);
-    bool LosesInfo = false;
-    Converted.convert(APFloat::IEEEquad(), APFloat::rmNearestTiesToEven,
-                      &LosesInfo);
-    if (!LosesInfo) {
-      APInt Bits = Converted.bitcastToAPInt();
-      std::memcpy(Buffer, Bits.getRawData(), 16);
-      std::memcpy(&Result, Buffer, sizeof(long double));
-      return true;
-    }
-  }
-
-  return false;
-}
 
 std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
                                        unsigned FormatArg, ExecutorBase &Exec,

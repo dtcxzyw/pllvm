@@ -11,8 +11,6 @@
 ; RUN: %not %pllvm --ubi --ubi-entry missing_arg %s -- 2>&1 | %FileCheck %s --check-prefix=MISSING
 ; RUN: %not %pllvm --ubi --ubi-entry bad_p_length %s -- 2>&1 | %FileCheck %s --check-prefix=PLENGTH
 ; RUN: %not %pllvm --ubi --ubi-entry bad_h_s %s -- 2>&1 | %FileCheck %s --check-prefix=HSLENGTH
-; RUN: %not %pllvm --ubi --ubi-entry wide_string %s -- 2>&1 | %FileCheck %s --check-prefix=WIDE
-; RUN: %not %pllvm --ubi --ubi-entry long_double %s -- 2>&1 | %FileCheck %s --check-prefix=LDOUBLE
 ; CHECK: scanf=3 42 hello 2.5
 ; CHECK-NEXT: mismatch=0
 ; NULLFMT: UB: sscanf: null format pointer.
@@ -27,8 +25,6 @@
 ; MISSING: UB: scanf: not enough arguments provided for the format string.
 ; PLENGTH: UB: scanf: length modifier is not supported for '%p'.
 ; HSLENGTH: UB: scanf: invalid length modifier for '%s'.
-; WIDE: error: scanf: wide string conversions are not supported.
-; LDOUBLE: error: scanf: long double conversions are not supported.
 
 @input = private constant [13 x i8] c"42 hello 2.5\00"
 @bad_input = private constant [4 x i8] c"abc\00"
@@ -49,8 +45,6 @@
 @fmt_trail = private constant [2 x i8] c"%\00"
 @fmt_p = private constant [4 x i8] c"%lp\00"
 @fmt_hs = private constant [4 x i8] c"%hs\00"
-@fmt_ls = private constant [4 x i8] c"%ls\00"
-@fmt_Lf = private constant [4 x i8] c"%Lf\00"
 
 declare i32 @printf(ptr, ...)
 declare i32 @sscanf(ptr, ptr, ...)
@@ -139,17 +133,5 @@ entry:
 define i32 @bad_h_s() {
 entry:
   %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_hs, ptr @sbuf)
-  ret i32 0
-}
-
-define i32 @wide_string() {
-entry:
-  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_ls, ptr @sbuf)
-  ret i32 0
-}
-
-define i32 @long_double() {
-entry:
-  %r = call i32 (ptr, ptr, ...) @sscanf(ptr @input, ptr @fmt_Lf, ptr @dv)
   ret i32 0
 }

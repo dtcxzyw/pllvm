@@ -2,6 +2,7 @@
 #ifndef PLLVM_LIB_UBI_LIBCUB_H
 #define PLLVM_LIB_UBI_LIBCUB_H
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/UBAwareInterpreter/Context.h"
@@ -14,6 +15,16 @@ namespace pllvm::ubi {
 
 using namespace llvm;
 using namespace llvm::ubi;
+
+/// Convert a guest floating-point value to the host long double when the host
+/// representation can hold it exactly.
+bool convertToHostLongDouble(const APFloat &Value, long double &Result);
+
+/// Convert a host long double to the target's APFloat semantics when the host
+/// representation and \p Semantics agree.
+bool convertHostLongDoubleToAPFloat(long double Value,
+                                    const fltSemantics &Semantics,
+                                    APFloat &Result);
 
 /// Returns true if \p Value is a null pointer in address space 0.
 bool isNullPointer(const AnyValue &Value, const Context &Ctx);

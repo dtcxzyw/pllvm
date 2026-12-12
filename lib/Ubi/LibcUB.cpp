@@ -1,13 +1,105 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LibcUB.h"
 
+#include "llvm/Support/SwapByteOrder.h"
+
 #include <climits>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 
 namespace pllvm::ubi {
 
 using namespace llvm;
 using namespace llvm::ubi;
+
+/// Convert a guest floating-point value to the host long double when the host
+/// representation can hold it exactly.
+bool convertToHostLongDouble(const APFloat &Value, long double &Result) {
+  if (!sys::IsLittleEndianHost)
+    return false;
+
+  const fltSemantics &Sem = Value.getSemantics();
+  alignas(16) unsigned char Buffer[sizeof(long double)] = {};
+
+  if (&Sem == &APFloat::x87DoubleExtended() &&
+      std::numeric_limits<long double>::digits == 64 &&
+      sizeof(long double) >= 10) {
+    APInt Bits = Value.bitcastToAPInt();
+    std::memcpy(Buffer, Bits.getRawData(), 10);
+    std::memcpy(&Result, Buffer, sizeof(long double));
+    return true;
+  }
+
+  if (&Sem == &APFloat::IEEEquad() &&
+      std::numeric_limits<long double>::digits == 113 &&
+      sizeof(long double) == 16) {
+    APInt Bits = Value.bitcastToAPInt();
+    std::memcpy(Buffer, Bits.getRawData(), 16);
+    std::memcpy(&Result, Buffer, sizeof(long double));
+    return true;
+  }
+
+  if (&Sem == &APFloat::IEEEdouble()) {
+    Result = Value.convertToDouble();
+    return true;
+  }
+
+  // An x87 value fits exactly in an IEEE quad host long double.
+  if (&Sem == &APFloat::x87DoubleExtended() &&
+      std::numeric_limits<long double>::digits == 113 &&
+      sizeof(long double) == 16) {
+    APFloat Converted(Value);
+    bool LosesInfo = false;
+    Converted.convert(APFloat::IEEEquad(), APFloat::rmNearestTiesToEven,
+                      &LosesInfo);
+    if (!LosesInfo) {
+      APInt Bits = Converted.bitcastToAPInt();
+      std::memcpy(Buffer, Bits.getRawData(), 16);
+      std::memcpy(&Result, Buffer, sizeof(long double));
+      return true;
+    }
+  }
+
+  return false;
+}
+
+bool convertHostLongDoubleToAPFloat(long double Value,
+                                    const fltSemantics &Semantics,
+                                    APFloat &Result) {
+  if (!sys::IsLittleEndianHost)
+    return false;
+
+  alignas(16) unsigned char Buffer[sizeof(long double)] = {};
+  std::memcpy(Buffer, &Value, sizeof(long double));
+
+  if (&Semantics == &APFloat::x87DoubleExtended() &&
+      std::numeric_limits<long double>::digits == 64 &&
+      sizeof(long double) >= 10) {
+    APInt Bits(80, 0);
+    for (unsigned I = 0; I != 10; ++I)
+      Bits |= APInt(80, Buffer[I]) << (I * 8);
+    Result = APFloat(Semantics, Bits);
+    return true;
+  }
+
+  if (&Semantics == &APFloat::IEEEquad() &&
+      std::numeric_limits<long double>::digits == 113 &&
+      sizeof(long double) == 16) {
+    APInt Bits(128, 0);
+    for (unsigned I = 0; I != 16; ++I)
+      Bits |= APInt(128, Buffer[I]) << (I * 8);
+    Result = APFloat(Semantics, Bits);
+    return true;
+  }
+
+  if (&Semantics == &APFloat::IEEEdouble()) {
+    Result = APFloat(static_cast<double>(Value));
+    return true;
+  }
+
+  return false;
+}
 
 bool isNullPointer(const AnyValue &Value, const Context &Ctx) {
   return Value.asPointer().isNullPtr(0, Ctx.getDataLayout());

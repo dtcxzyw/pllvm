@@ -1,0 +1,49 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+
+; CHECK: ld=2 1.250000 -2.500000
+; CHECK-NEXT: wide=5 hi there 123 XYZ abc
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@ld_in = private constant [10 x i8] c"1.25 -2.5\00"
+@ld_fmt = private constant [8 x i8] c"%Lf %Lf\00"
+@ld_out = private constant [19 x i8] c"ld=%d %.6Lf %.6Lf\0A\00"
+@ld_a = global x86_fp80 0.000000e+00, align 16
+@ld_b = global x86_fp80 0.000000e+00, align 16
+
+@wide_in = private constant [20 x i8] c"hi there 123 XYZabc\00"
+@wide_fmt = private constant [26 x i8] c"%2ls %5ls %d %3lc %l[a-z]\00"
+@wide_out = private constant [34 x i8] c"wide=%d %ls %ls %d %lc%lc%lc %ls\0A\00"
+@wa = global [8 x i32] zeroinitializer, align 4
+@wb = global [8 x i32] zeroinitializer, align 4
+@wc = global [4 x i32] zeroinitializer, align 4
+@wd = global [8 x i32] zeroinitializer, align 4
+@wi = global i32 0
+
+declare i32 @printf(ptr, ...)
+declare i32 @sscanf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %r1 = call i32 (ptr, ptr, ...) @sscanf(ptr @ld_in, ptr @ld_fmt,
+                                        ptr @ld_a, ptr @ld_b)
+  %a = load x86_fp80, ptr @ld_a, align 16
+  %b = load x86_fp80, ptr @ld_b, align 16
+  %p1 = call i32 (ptr, ...) @printf(ptr @ld_out, i32 %r1, x86_fp80 %a,
+                                    x86_fp80 %b)
+
+  %r2 = call i32 (ptr, ptr, ...) @sscanf(ptr @wide_in, ptr @wide_fmt,
+                                        ptr @wa, ptr @wb, ptr @wi, ptr @wc,
+                                        ptr @wd)
+  %n = load i32, ptr @wi
+  %c0 = load i32, ptr @wc, align 4
+  %c1p = getelementptr inbounds [4 x i32], ptr @wc, i64 0, i64 1
+  %c1 = load i32, ptr %c1p, align 4
+  %c2p = getelementptr inbounds [4 x i32], ptr @wc, i64 0, i64 2
+  %c2 = load i32, ptr %c2p, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @wide_out, i32 %r2, ptr @wa,
+                                    ptr @wb, i32 %n, i32 %c0, i32 %c1,
+                                    i32 %c2, ptr @wd)
+  ret i32 0
+}

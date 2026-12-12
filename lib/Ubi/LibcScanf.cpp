@@ -356,10 +356,10 @@ static bool equalsIgnoringCase(StringRef A, StringRef B) {
   return true;
 }
 
-/// Collect a floating-point item following the strtod grammar. Incomplete
-/// prefixes such as "1e" or "0x" are matching failures.
-static ScanResult scanFloat(ScanSource &Src, uint64_t Width, bool IsDouble,
-                            double &Value) {
+/// Collect a floating-point item following the strtof/strtod/strtold grammar.
+/// Incomplete prefixes such as "1e" or "0x" are matching failures.
+static ScanResult scanFloat(ScanSource &Src, uint64_t Width, LengthModifier Len,
+                            long double &Value) {
   skipWhitespace(Src);
   if (Src.peek() == EOF)
     return ScanResult::InputFailure;
@@ -451,7 +451,9 @@ static ScanResult scanFloat(ScanSource &Src, uint64_t Width, bool IsDouble,
 
   char *End = nullptr;
   errno = 0;
-  if (IsDouble) {
+  if (Len == LengthModifier::BigL) {
+    Value = std::strtold(Token.c_str(), &End);
+  } else if (Len == LengthModifier::L) {
     Value = std::strtod(Token.c_str(), &End);
   } else {
     Value = std::strtof(Token.c_str(), &End);
@@ -584,17 +586,45 @@ static bool storeInteger(Context &Ctx, ExecutorBase &Exec, const AnyValue &Dest,
 }
 
 static bool storeFloat(Context &Ctx, ExecutorBase &Exec, const AnyValue &Dest,
-                       double Value, bool IsDouble) {
-  Type *Ty = IsDouble ? Type::getDoubleTy(Ctx.getContext())
-                      : Type::getFloatTy(Ctx.getContext());
-  uint64_t Size = Ctx.getEffectiveTypeStoreSize(Ty);
-  uint64_t AlignValue = Ctx.getDataLayout().getABITypeAlign(Ty).value();
+                       long double Value, LengthModifier Len,
+                       const TargetABI &ABI) {
+  Type *Ty = nullptr;
+  APFloat Stored(0.0);
+  uint64_t Size = 0;
+  uint64_t AlignValue = 1;
+
+  if (Len == LengthModifier::BigL) {
+    const fltSemantics &Sem = ABI.getLongDoubleFormat();
+    if (!convertHostLongDoubleToAPFloat(Value, Sem, Stored)) {
+      Exec.reportError() << "scanf: unsupported target long double ABI.";
+      return false;
+    }
+    if (&Sem == &APFloat::x87DoubleExtended())
+      Ty = Type::getX86_FP80Ty(Ctx.getContext());
+    else if (&Sem == &APFloat::IEEEquad())
+      Ty = Type::getFP128Ty(Ctx.getContext());
+    else if (&Sem == &APFloat::IEEEdouble())
+      Ty = Type::getDoubleTy(Ctx.getContext());
+    else {
+      Exec.reportError() << "scanf: unsupported target long double ABI.";
+      return false;
+    }
+    CTypeInfo Info = ABI.getLongDoubleType();
+    Size = Info.Size;
+    AlignValue = Info.Align;
+  } else {
+    Ty = Len == LengthModifier::L ? Type::getDoubleTy(Ctx.getContext())
+                                  : Type::getFloatTy(Ctx.getContext());
+    Stored = Len == LengthModifier::L ? APFloat(static_cast<double>(Value))
+                                      : APFloat(static_cast<float>(Value));
+    Size = Ctx.getEffectiveTypeStoreSize(Ty);
+    AlignValue = Ctx.getDataLayout().getABITypeAlign(Ty).value();
+  }
+
   auto [Obj, Offset] =
       Exec.verifyMemAccess(Dest.asPointer(), Size, Align(AlignValue), true);
   if (!Obj)
     return false;
-  APFloat Stored =
-      IsDouble ? APFloat(Value) : APFloat(static_cast<float>(Value));
   Ctx.store(*Obj, Offset, AnyValue(Stored), Ty);
   return true;
 }
@@ -625,6 +655,27 @@ static bool storeGuestBytes(Context &Ctx, ExecutorBase &Exec,
   if (!Obj)
     return false;
   Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), Bytes.size());
+  return true;
+}
+
+/// Store a C-locale wide string. Each narrow byte maps to one 32-bit wchar_t
+/// unit on the supported Linux targets.
+static bool storeWideText(Context &Ctx, ExecutorBase &Exec,
+                          const AnyValue &Dest, StringRef Text,
+                          bool NullTerminate) {
+  uint64_t Units = Text.size() + (NullTerminate ? 1 : 0);
+  if (Units == 0)
+    return true;
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Dest.asPointer(), Units * 4, Align(4), true);
+  if (!Obj)
+    return false;
+  Type *WideTy = Type::getInt32Ty(Ctx.getContext());
+  for (size_t I = 0; I != Text.size(); ++I)
+    Ctx.store(*Obj, Offset + I * 4,
+              AnyValue(APInt(32, static_cast<unsigned char>(Text[I]))), WideTy);
+  if (NullTerminate)
+    Ctx.store(*Obj, Offset + Text.size() * 4, AnyValue(APInt(32, 0)), WideTy);
   return true;
 }
 
@@ -805,17 +856,12 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
     case 'G':
     case 'a':
     case 'A': {
-      if (Len == LengthModifier::BigL) {
-        Exec.reportError()
-            << "scanf: long double conversions are not supported.";
-        return std::nullopt;
-      }
-      if (Len != LengthModifier::None && Len != LengthModifier::L)
+      if (Len != LengthModifier::None && Len != LengthModifier::L &&
+          Len != LengthModifier::BigL)
         return Malformed("invalid length modifier for a floating-point "
                          "conversion.");
-      bool IsDouble = Len == LengthModifier::L;
-      double Value = 0;
-      ScanResult Result = scanFloat(Src, Width, IsDouble, Value);
+      long double Value = 0;
+      ScanResult Result = scanFloat(Src, Width, Len, Value);
       if (Result != ScanResult::Success)
         return FinishFailure(Result);
       if (Suppress)
@@ -823,18 +869,14 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       AnyValue Dest;
       if (!takeDestination(Args, ArgIndex, Dest, Exec))
         return std::nullopt;
-      if (!storeFloat(Ctx, Exec, Dest, Value, IsDouble))
+      if (!storeFloat(Ctx, Exec, Dest, Value, Len, ABI))
         return std::nullopt;
       ++Assigned;
       break;
     }
     case 'c': {
-      if (Len == LengthModifier::L) {
-        Exec.reportError()
-            << "scanf: wide character conversions are not supported.";
-        return std::nullopt;
-      }
-      if (Len != LengthModifier::None)
+      bool Wide = Len == LengthModifier::L;
+      if (Len != LengthModifier::None && !Wide)
         return Malformed("invalid length modifier for '%c'.");
       uint64_t Count = Width == 0 ? 1 : Width;
       std::string Chars;
@@ -849,21 +891,22 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       AnyValue Dest;
       if (!takeDestination(Args, ArgIndex, Dest, Exec))
         return std::nullopt;
-      if (!storeGuestBytes(
-              Ctx, Exec, Dest,
-              ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(Chars.data()),
-                                Chars.size())))
+      if (Wide) {
+        if (!storeWideText(Ctx, Exec, Dest, Chars, false))
+          return std::nullopt;
+      } else if (!storeGuestBytes(
+                     Ctx, Exec, Dest,
+                     ArrayRef<uint8_t>(
+                         reinterpret_cast<const uint8_t *>(Chars.data()),
+                         Chars.size()))) {
         return std::nullopt;
+      }
       ++Assigned;
       break;
     }
     case 's': {
-      if (Len == LengthModifier::L) {
-        Exec.reportError()
-            << "scanf: wide string conversions are not supported.";
-        return std::nullopt;
-      }
-      if (Len != LengthModifier::None)
+      bool Wide = Len == LengthModifier::L;
+      if (Len != LengthModifier::None && !Wide)
         return Malformed("invalid length modifier for '%s'.");
       skipWhitespace(Src);
       std::string Text;
@@ -880,19 +923,20 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       AnyValue Dest;
       if (!takeDestination(Args, ArgIndex, Dest, Exec))
         return std::nullopt;
-      Text.push_back('\0');
-      if (!StoreBytes(Dest, Text))
-        return std::nullopt;
+      if (Wide) {
+        if (!storeWideText(Ctx, Exec, Dest, Text, true))
+          return std::nullopt;
+      } else {
+        Text.push_back('\0');
+        if (!StoreBytes(Dest, Text))
+          return std::nullopt;
+      }
       ++Assigned;
       break;
     }
     case '[': {
-      if (Len == LengthModifier::L) {
-        Exec.reportError()
-            << "scanf: wide scanset conversions are not supported.";
-        return std::nullopt;
-      }
-      if (Len != LengthModifier::None)
+      bool Wide = Len == LengthModifier::L;
+      if (Len != LengthModifier::None && !Wide)
         return Malformed("invalid length modifier for '%['.");
       std::array<bool, 256> Set;
       if (!parseScanset(Format, I, Set))
@@ -912,9 +956,14 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       AnyValue Dest;
       if (!takeDestination(Args, ArgIndex, Dest, Exec))
         return std::nullopt;
-      Text.push_back('\0');
-      if (!StoreBytes(Dest, Text))
-        return std::nullopt;
+      if (Wide) {
+        if (!storeWideText(Ctx, Exec, Dest, Text, true))
+          return std::nullopt;
+      } else {
+        Text.push_back('\0');
+        if (!StoreBytes(Dest, Text))
+          return std::nullopt;
+      }
       ++Assigned;
       break;
     }
