@@ -1,0 +1,187 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry mbstowcs_source_null %s -- 2>&1 | %FileCheck %s --check-prefix=MBSTOWCS_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wcstombs_source_null %s -- 2>&1 | %FileCheck %s --check-prefix=WCSTOMBS_NULL
+; RUN: %not %pllvm --ubi --ubi-entry mbsrtowcs_source_null %s -- 2>&1 | %FileCheck %s --check-prefix=MBSRTOWCS_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wcsrtombs_source_null %s -- 2>&1 | %FileCheck %s --check-prefix=WCSRTOMBS_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wctype_name_null %s -- 2>&1 | %FileCheck %s --check-prefix=WCTYPE_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wctrans_name_null %s -- 2>&1 | %FileCheck %s --check-prefix=WCTRANS_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wcscpy_destination_null %s -- 2>&1 | %FileCheck %s --check-prefix=WCSCPY_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wcsncpy_source_null_zero %s -- 2>&1 | %FileCheck %s --check-prefix=WCSNCPY_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wcsstr_needle_null %s -- 2>&1 | %FileCheck %s --check-prefix=WCSSTR_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wmemchr_null_zero %s -- 2>&1 | %FileCheck %s --check-prefix=WMEMCHR_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wmemmove_source_null %s -- 2>&1 | %FileCheck %s --check-prefix=WMEMMOVE_NULL
+; RUN: %not %pllvm --ubi --ubi-entry wmemset_null_zero %s -- 2>&1 | %FileCheck %s --check-prefix=WMEMSET_NULL
+
+; OK: mbsrtowcs-query=5
+; OK-NEXT: mbstowcs-query=5
+; OK-NEXT: wcsrtombs-query=5
+; OK-NEXT: mbrtowc-null=0
+; OK-NEXT: wcrtomb-null=1
+; OK-NEXT: mbsinit-null=1
+; OK-NEXT: btowc-eof=-1
+; OK-NEXT: wctob-weof=-1
+; OK-NEXT: wctype-unknown=0
+; OK-NEXT: wctrans-unknown=0
+; MBSTOWCS_NULL: UB: mbstowcs: null source pointer.
+; WCSTOMBS_NULL: UB: wcstombs: null source pointer.
+; MBSRTOWCS_NULL: UB: mbsrtowcs: null source pointer.
+; WCSRTOMBS_NULL: UB: wcsrtombs: null source pointer.
+; WCTYPE_NULL: UB: wctype: null name pointer.
+; WCTRANS_NULL: UB: wctrans: null name pointer.
+; WCSCPY_NULL: UB: wcscpy: null destination pointer.
+; WCSNCPY_NULL: UB: wcsncpy: null source pointer.
+; WCSSTR_NULL: UB: wcsstr: null needle pointer.
+; WMEMCHR_NULL: UB: wmemchr: null array pointer.
+; WMEMMOVE_NULL: UB: wmemmove: null source pointer.
+; WMEMSET_NULL: UB: wmemset: null destination pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@ascii = private constant [6 x i8] c"hello\00"
+@widehello = private constant [6 x i32] [i32 104, i32 101, i32 108, i32 108, i32 111, i32 0]
+@name_unknown = private constant [5 x i8] c"nope\00"
+@widebuf = global [16 x i32] zeroinitializer
+@bytebuf = global [16 x i8] zeroinitializer
+@state = global [8 x i8] zeroinitializer
+@srcptr = global ptr null
+@wsrcptr = global ptr null
+@wc = global i32 0
+
+@fmt_mbsrtowcs_query = private constant [22 x i8] c"mbsrtowcs-query=%lld\0A\00"
+@fmt_mbstowcs_query = private constant [21 x i8] c"mbstowcs-query=%lld\0A\00"
+@fmt_wcsrtombs_query = private constant [22 x i8] c"wcsrtombs-query=%lld\0A\00"
+@fmt_mbrtowc_null = private constant [19 x i8] c"mbrtowc-null=%lld\0A\00"
+@fmt_wcrtomb_null = private constant [19 x i8] c"wcrtomb-null=%lld\0A\00"
+@fmt_mbsinit_null = private constant [17 x i8] c"mbsinit-null=%d\0A\00"
+@fmt_btowc_eof = private constant [14 x i8] c"btowc-eof=%d\0A\00"
+@fmt_wctob_weof = private constant [15 x i8] c"wctob-weof=%d\0A\00"
+@fmt_wctype_unknown = private constant [19 x i8] c"wctype-unknown=%d\0A\00"
+@fmt_wctrans_unknown = private constant [20 x i8] c"wctrans-unknown=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i64 @mbsrtowcs(ptr, ptr, i64, ptr)
+declare i64 @wcsrtombs(ptr, ptr, i64, ptr)
+declare i64 @mbstowcs(ptr, ptr, i64)
+declare i64 @wcstombs(ptr, ptr, i64)
+declare i64 @mbrtowc(ptr, ptr, i64, ptr)
+declare i64 @wcrtomb(ptr, i32, ptr)
+declare i32 @mbsinit(ptr)
+declare i32 @btowc(i32)
+declare i32 @wctob(i32)
+declare i32 @wctype(ptr)
+declare i32 @wctrans(ptr)
+declare ptr @wcscpy(ptr, ptr)
+declare ptr @wcsncpy(ptr, ptr, i64)
+declare ptr @wcsstr(ptr, ptr)
+declare ptr @wmemchr(ptr, i32, i64)
+declare ptr @wmemmove(ptr, ptr, i64)
+declare ptr @wmemset(ptr, i32, i64)
+
+define i32 @main() {
+entry:
+  store ptr @ascii, ptr @srcptr
+  %q1 = call i64 @mbsrtowcs(ptr null, ptr @srcptr, i64 99, ptr @state)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_mbsrtowcs_query, i64 %q1)
+
+  %q2 = call i64 @mbstowcs(ptr null, ptr @ascii, i64 99)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_mbstowcs_query, i64 %q2)
+
+  store ptr @widehello, ptr @wsrcptr
+  %q3 = call i64 @wcsrtombs(ptr null, ptr @wsrcptr, i64 99, ptr @state)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_wcsrtombs_query, i64 %q3)
+
+  %mbr = call i64 @mbrtowc(ptr @wc, ptr null, i64 1, ptr null)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_mbrtowc_null, i64 %mbr)
+
+  %wcrt = call i64 @wcrtomb(ptr null, i32 104, ptr null)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_wcrtomb_null, i64 %wcrt)
+
+  %mi = call i32 @mbsinit(ptr null)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_mbsinit_null, i32 %mi)
+
+  %bt = call i32 @btowc(i32 -1)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_btowc_eof, i32 %bt)
+
+  %wt = call i32 @wctob(i32 -1)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_wctob_weof, i32 %wt)
+
+  %wtc = call i32 @wctype(ptr @name_unknown)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_wctype_unknown, i32 %wtc)
+
+  %wtr = call i32 @wctrans(ptr @name_unknown)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_wctrans_unknown, i32 %wtr)
+  ret i32 0
+}
+
+define i32 @mbstowcs_source_null() {
+entry:
+  %r = call i64 @mbstowcs(ptr null, ptr null, i64 4)
+  ret i32 0
+}
+
+define i32 @wcstombs_source_null() {
+entry:
+  %r = call i64 @wcstombs(ptr null, ptr null, i64 4)
+  ret i32 0
+}
+
+define i32 @mbsrtowcs_source_null() {
+entry:
+  %r = call i64 @mbsrtowcs(ptr @widebuf, ptr null, i64 4, ptr @state)
+  ret i32 0
+}
+
+define i32 @wcsrtombs_source_null() {
+entry:
+  %r = call i64 @wcsrtombs(ptr @bytebuf, ptr null, i64 4, ptr @state)
+  ret i32 0
+}
+
+define i32 @wctype_name_null() {
+entry:
+  %r = call i32 @wctype(ptr null)
+  ret i32 0
+}
+
+define i32 @wctrans_name_null() {
+entry:
+  %r = call i32 @wctrans(ptr null)
+  ret i32 0
+}
+
+define i32 @wcscpy_destination_null() {
+entry:
+  %r = call ptr @wcscpy(ptr null, ptr @widehello)
+  ret i32 0
+}
+
+define i32 @wcsncpy_source_null_zero() {
+entry:
+  %r = call ptr @wcsncpy(ptr @widebuf, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @wcsstr_needle_null() {
+entry:
+  %r = call ptr @wcsstr(ptr @widehello, ptr null)
+  ret i32 0
+}
+
+define i32 @wmemchr_null_zero() {
+entry:
+  %r = call ptr @wmemchr(ptr null, i32 0, i64 0)
+  ret i32 0
+}
+
+define i32 @wmemmove_source_null() {
+entry:
+  %r = call ptr @wmemmove(ptr @widebuf, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @wmemset_null_zero() {
+entry:
+  %r = call ptr @wmemset(ptr null, i32 0, i64 0)
+  ret i32 0
+}

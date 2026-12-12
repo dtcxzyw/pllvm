@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -361,6 +363,28 @@ static uint32_t wideToUpper(uint32_t WC) {
   return WC >= 'a' && WC <= 'z' ? WC - ('a' - 'A') : WC;
 }
 
+/// The value of WEOF on the supported 32-bit wchar_t targets.
+constexpr uint32_t WideEof = 0xFFFFFFFFu;
+
+/// Validates the wint_t argument of a wide classification or case-mapping
+/// function. WEOF is always accepted; every other value must be a Unicode
+/// scalar value representable by a 32-bit wchar_t.
+static bool checkWideCharacter(const AnyValue &Value, StringRef Function,
+                               ExecutorBase &Exec) {
+  if (!Value.isInteger()) {
+    Exec.reportImmediateUB() << Function << ": argument is not an integer.";
+    return false;
+  }
+  uint32_t WC = static_cast<uint32_t>(Value.asInteger().getZExtValue());
+  bool IsSurrogate = WC >= 0xD800u && WC <= 0xDFFFu;
+  if (WC == WideEof || (WC <= 0x10FFFFu && !IsSurrogate))
+    return true;
+
+  Exec.reportImmediateUB()
+      << Function << ": argument is outside the wide character domain.";
+  return false;
+}
+
 /// Returns the target struct tm field types: nine ints, tm_gmtoff, tm_zone.
 static ArrayRef<CType> wideTmFieldTypes() {
   static constexpr CType Fields[] = {
@@ -503,7 +527,9 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       Raw &= (uint64_t(1) << IntBits) - 1;
     return AnyValue(APInt(IntBits, Raw));
   };
-  auto Predicate = [&](WideClass Class) {
+  auto Predicate = [&](WideClass Class) -> std::optional<AnyValue> {
+    if (!checkWideCharacter(Args[0], StringRef(Proto->Name), Exec))
+      return AnyValue::poison();
     uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     return MakeInt(isWideClass(Class, WC) ? 1 : 0);
   };
@@ -579,6 +605,23 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[0], Proto->Name, "string", Exec, Ctx))
+      return AnyValue::poison();
+
+    int Base = static_cast<int>(Args[2].asInteger().getSExtValue());
+    if (Base != 0 && (Base < 2 || Base > 36)) {
+      Exec.reportImmediateUB() << Proto->Name << ": invalid base.";
+      return AnyValue::poison();
+    }
+
+    if (!IsNull(Args[1])) {
+      auto Access =
+          Exec.verifyMemAccess(Args[1].asPointer(), DL.getPointerSize(0),
+                               DL.getPointerABIAlignment(0), /*IsStore=*/true);
+      if (!Access.first)
+        return AnyValue::poison();
+    }
+
     // Build the longest prefix of ASCII wide characters. Bytes in the C
     // locale are single-byte characters; anything above ASCII cannot be part
     // of an integer and therefore ends the source string for parsing.
@@ -592,7 +635,6 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       Text.push_back(static_cast<char>(*Unit));
     }
 
-    int Base = static_cast<int>(Args[2].asInteger().getSExtValue());
     const char *Begin = Text.c_str();
     char *End = nullptr;
     errno = 0;
@@ -682,6 +724,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Mbsrtowcs: {
+    if (!checkNonNullPointer(Args[1], "mbsrtowcs", "source", Exec, Ctx))
+      return AnyValue::poison();
     if (!ResetState(Args[3]))
       return AnyValue::poison();
     std::optional<AnyValue> Source = loadPointerSlot(Args[1], Ctx, Exec);
@@ -725,6 +769,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcsrtombs: {
+    if (!checkNonNullPointer(Args[1], "wcsrtombs", "source", Exec, Ctx))
+      return AnyValue::poison();
     if (!ResetState(Args[3]))
       return AnyValue::poison();
     std::optional<AnyValue> Source = loadPointerSlot(Args[1], Ctx, Exec);
@@ -777,6 +823,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Mbstowcs: {
+    if (!checkNonNullPointer(Args[1], "mbstowcs", "source", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     if (IsNull(Args[0])) {
       uint64_t Count = 0;
@@ -807,6 +855,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcstombs: {
+    if (!checkNonNullPointer(Args[1], "wcstombs", "source", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     if (IsNull(Args[0])) {
       uint64_t Count = 0;
@@ -867,6 +917,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcslen: {
+    if (!checkNonNullPointer(Args[0], "wcslen", "string", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Length = 0;
     for (;; ++Length) {
       std::optional<uint32_t> Unit = LoadUnit(Args[0], Length);
@@ -879,8 +931,15 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcscpy: {
+    if (!checkNonNullPointer(Args[0], "wcscpy", "destination", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcscpy", "source", Exec, Ctx))
+      return AnyValue::poison();
     std::vector<uint32_t> Source;
     if (!ReadWideString(Args[1], Source))
+      return AnyValue::poison();
+    uint64_t Size = Source.size() * WideUnitSize;
+    if (!checkNoOverlap(Args[1].asPointer(), Size, Args[0].asPointer(), Size,
+                        "wcscpy", "source", "destination", Exec))
       return AnyValue::poison();
     if (!StoreUnits(Args[0], Source))
       return AnyValue::poison();
@@ -888,6 +947,9 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcsncpy: {
+    if (!checkNonNullPointer(Args[0], "wcsncpy", "destination", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcsncpy", "source", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     std::vector<uint32_t> Result;
     Result.reserve(Limit);
@@ -899,13 +961,21 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       if (*Unit == 0)
         break;
     }
+    uint64_t SourceUnits = Result.size();
     Result.resize(Limit, 0);
+    if (!checkNoOverlap(Args[1].asPointer(), SourceUnits * WideUnitSize,
+                        Args[0].asPointer(), Limit * WideUnitSize, "wcsncpy",
+                        "source", "destination", Exec))
+      return AnyValue::poison();
     if (!StoreUnits(Args[0], Result))
       return AnyValue::poison();
     return Args[0];
   }
 
   case WideOp::Wcscat: {
+    if (!checkNonNullPointer(Args[0], "wcscat", "destination", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcscat", "source", Exec, Ctx))
+      return AnyValue::poison();
     std::vector<uint32_t> Result;
     if (!ReadWideString(Args[0], Result))
       return AnyValue::poison();
@@ -914,6 +984,11 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     std::vector<uint32_t> Source;
     if (!ReadWideString(Args[1], Source))
       return AnyValue::poison();
+    uint64_t DestinationUnits = Result.size() + Source.size();
+    if (!checkNoOverlap(Args[1].asPointer(), Source.size() * WideUnitSize,
+                        Args[0].asPointer(), DestinationUnits * WideUnitSize,
+                        "wcscat", "source", "destination", Exec))
+      return AnyValue::poison();
     Result.insert(Result.end(), Source.begin(), Source.end());
     if (!StoreUnits(Args[0], Result))
       return AnyValue::poison();
@@ -921,28 +996,40 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcsncat: {
+    if (!checkNonNullPointer(Args[0], "wcsncat", "destination", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcsncat", "source", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     std::vector<uint32_t> Result;
     if (!ReadWideString(Args[0], Result))
       return AnyValue::poison();
     Result.pop_back();
 
+    uint64_t SourceUnits = 0;
     for (uint64_t I = 0; I < Limit; ++I) {
       std::optional<uint32_t> Unit = LoadUnit(Args[1], I);
       if (!Unit)
         return AnyValue::poison();
       Result.push_back(*Unit);
+      ++SourceUnits;
       if (*Unit == 0)
         break;
     }
     if (Result.empty() || Result.back() != 0)
       Result.push_back(0);
+    if (!checkNoOverlap(Args[1].asPointer(), SourceUnits * WideUnitSize,
+                        Args[0].asPointer(), Result.size() * WideUnitSize,
+                        "wcsncat", "source", "destination", Exec))
+      return AnyValue::poison();
     if (!StoreUnits(Args[0], Result))
       return AnyValue::poison();
     return Args[0];
   }
 
   case WideOp::Wcscmp: {
+    if (!checkNonNullPointer(Args[0], "wcscmp", "first string", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcscmp", "second string", Exec, Ctx))
+      return AnyValue::poison();
     for (uint64_t I = 0;; ++I) {
       std::optional<uint32_t> A = LoadUnit(Args[0], I);
       std::optional<uint32_t> B = LoadUnit(Args[1], I);
@@ -960,6 +1047,9 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcsncmp: {
+    if (!checkNonNullPointer(Args[0], "wcsncmp", "first string", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcsncmp", "second string", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     for (uint64_t I = 0; I < Limit; ++I) {
       std::optional<uint32_t> A = LoadUnit(Args[0], I);
@@ -979,6 +1069,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcschr: {
+    if (!checkNonNullPointer(Args[0], "wcschr", "string", Exec, Ctx))
+      return AnyValue::poison();
     uint32_t Target = static_cast<uint32_t>(Args[1].asInteger().getZExtValue());
     for (uint64_t I = 0;; ++I) {
       std::optional<uint32_t> Unit = LoadUnit(Args[0], I);
@@ -993,6 +1085,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcsrchr: {
+    if (!checkNonNullPointer(Args[0], "wcsrchr", "string", Exec, Ctx))
+      return AnyValue::poison();
     uint32_t Target = static_cast<uint32_t>(Args[1].asInteger().getZExtValue());
     std::optional<uint64_t> Found;
     for (uint64_t I = 0;; ++I) {
@@ -1010,6 +1104,9 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wcsstr: {
+    if (!checkNonNullPointer(Args[0], "wcsstr", "haystack", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wcsstr", "needle", Exec, Ctx))
+      return AnyValue::poison();
     std::vector<uint32_t> Haystack;
     std::vector<uint32_t> Needle;
     if (!ReadWideString(Args[0], Haystack) || !ReadWideString(Args[1], Needle))
@@ -1028,6 +1125,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wmemchr: {
+    if (!checkNonNullPointer(Args[0], "wmemchr", "array", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     uint32_t Target = static_cast<uint32_t>(Args[1].asInteger().getZExtValue());
     for (uint64_t I = 0; I < Limit; ++I) {
@@ -1041,6 +1140,9 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wmemcmp: {
+    if (!checkNonNullPointer(Args[0], "wmemcmp", "first array", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], "wmemcmp", "second array", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     for (uint64_t I = 0; I < Limit; ++I) {
       std::optional<uint32_t> A = LoadUnit(Args[0], I);
@@ -1058,7 +1160,15 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
 
   case WideOp::Wmemcpy:
   case WideOp::Wmemmove: {
+    if (!checkNonNullPointer(Args[0], Proto->Name, "destination", Exec, Ctx) ||
+        !checkNonNullPointer(Args[1], Proto->Name, "source", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
+    uint64_t Size = Limit * WideUnitSize;
+    if (Proto->Op == WideOp::Wmemcpy &&
+        !checkNoOverlap(Args[1].asPointer(), Size, Args[0].asPointer(), Size,
+                        Proto->Name, "source", "destination", Exec))
+      return AnyValue::poison();
     std::vector<uint32_t> Units;
     Units.reserve(Limit);
     for (uint64_t I = 0; I < Limit; ++I) {
@@ -1073,6 +1183,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wmemset: {
+    if (!checkNonNullPointer(Args[0], "wmemset", "destination", Exec, Ctx))
+      return AnyValue::poison();
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     uint32_t Value = static_cast<uint32_t>(Args[1].asInteger().getZExtValue());
     if (!StoreUnits(Args[0], std::vector<uint32_t>(Limit, Value)))
@@ -1115,6 +1227,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     return Predicate(WideClass::Blank);
 
   case WideOp::Iswctype: {
+    if (!checkWideCharacter(Args[0], "iswctype", Exec))
+      return AnyValue::poison();
     uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     uint64_t Token = Args[1].asInteger().getZExtValue();
     std::optional<WideClass> Class = wideClassFromToken(Token);
@@ -1122,6 +1236,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Wctype: {
+    if (!checkNonNullPointer(Args[0], "wctype", "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -1130,28 +1246,35 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   }
 
   case WideOp::Towlower: {
+    if (!checkWideCharacter(Args[0], "towlower", Exec))
+      return AnyValue::poison();
     uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     return MakeInt(static_cast<int64_t>(wideToLower(WC)));
   }
 
   case WideOp::Towupper: {
+    if (!checkWideCharacter(Args[0], "towupper", Exec))
+      return AnyValue::poison();
     uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     return MakeInt(static_cast<int64_t>(wideToUpper(WC)));
   }
 
   case WideOp::Towctrans: {
+    if (!checkWideCharacter(Args[0], "towctrans", Exec))
+      return AnyValue::poison();
     uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     uint64_t Token = Args[1].asInteger().getZExtValue();
-    // An unknown mapping token is invalid input; leave the character
-    // unchanged rather than crashing.
     if (Token == WctransLower)
       return MakeInt(static_cast<int64_t>(wideToLower(WC)));
     if (Token == WctransUpper)
       return MakeInt(static_cast<int64_t>(wideToUpper(WC)));
-    return MakeInt(static_cast<int64_t>(WC));
+    Exec.reportImmediateUB() << "towctrans: invalid mapping token.";
+    return AnyValue::poison();
   }
 
   case WideOp::Wctrans: {
+    if (!checkNonNullPointer(Args[0], "wctrans", "name", Exec, Ctx))
+      return AnyValue::poison();
     auto Name = Exec.readCString(Args[0].asPointer());
     if (!Name)
       return AnyValue::poison();
@@ -1170,6 +1293,12 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     }
 
     uint64_t Max = Args[1].asInteger().getZExtValue();
+    if (Max != 0 &&
+        !checkNonNullPointer(Args[0], "wcsftime", "buffer", Exec, Ctx))
+      return AnyValue::poison();
+    if (!checkNonNullPointer(Args[2], "wcsftime", "format", Exec, Ctx) ||
+        !checkNonNullPointer(Args[3], "wcsftime", "time", Exec, Ctx))
+      return AnyValue::poison();
 
     std::vector<uint32_t> WideFormat;
     if (!ReadWideString(Args[2], WideFormat))
@@ -1183,6 +1312,8 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       }
       Format.push_back(static_cast<char>(Unit));
     }
+    if (!checkStrftimeFormat(Format, "wcsftime", Exec))
+      return AnyValue::poison();
 
     std::optional<WideGuestTm> Tm =
         loadWideGuestTm(Ctx, Exec, Args[3], *Layout);
