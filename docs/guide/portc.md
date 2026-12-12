@@ -104,7 +104,8 @@ Common options:
   location can be mapped. Comment extraction is best effort per location.
 - **Struct fields** are named in generated LLVM types, and positional GEP
   indices are rewritten to field designators where the record layout is
-  unambiguous.
+  unambiguous. Global byte-offset GEPs are rewritten when the base has a known
+  record type; local byte-offset GEPs stay numeric.
 - **Integer macros** such as `#define MAX_CLIENTS 128` become named, storage-free
   pllvm constants. Enum constants are handled the same way.
 - **`__FILE__`** is replaced with pllvm's built-in `@__FILE__` global. `__LINE__`

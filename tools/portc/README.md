@@ -157,8 +157,8 @@ are considered, so an inline function defined in a header keeps no comment.
 ## Struct field names
 
 `[translate] fields` defaults to `true`. C struct declarations keep their field
-names in the generated type, and positional GEP indices are rewritten to field
-designators:
+names in the generated type, and positional GEP indices in the input IR are
+rewritten to field designators:
 
 ```llvm
 %struct.client = type { i64 id, ptr querybuf, i32 flags }
@@ -182,8 +182,10 @@ getelementptr inbounds nuw (%struct.redisServer, ptr @server,
 Rewriting is conservative. A record whose field count does not match the LLVM
 struct, such as a union, bitfield, or storage-layout fallback, keeps numeric
 indices. A byte offset that cannot be mapped to exactly one field path also
-stays numeric. A module whose rewritten form fails pllvm validation falls back
-to the simpler variant with a warning.
+stays numeric. Current clang versions emit byte-offset GEPs for local struct
+accesses; those stay numeric, while the record type still carries the field
+names. A module whose rewritten form fails pllvm validation falls back to the
+simpler variant with a warning.
 
 Set `fields = false` in the recipe, or pass `--no-fields` to `portc new`, to
 skip the pass.

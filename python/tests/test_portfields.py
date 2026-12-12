@@ -57,7 +57,7 @@ def _rewrite(tmp_path: Path, ir: str) -> str:
     )
 
 
-def test_names_struct_fields_and_rewrites_typed_geps(tmp_path):
+def test_names_struct_fields(tmp_path):
     ir = _compile(
         tmp_path,
         """\
@@ -72,8 +72,33 @@ long read_inner(struct Outer *p) { return p->inner.y; }
 
     assert "%struct.Outer = type { i32 tag, %struct.Inner inner, i64 value }" in out
     assert "%struct.Inner = type { i32 x, i64 y }" in out
-    assert "i32 .inner" in out
-    assert "i32 .y" in out
+
+
+def test_rewrites_typed_gep_indices(tmp_path):
+    (tmp_path / "sample.c").write_text(
+        """\
+struct Inner { int x; long y; };
+struct Outer { int tag; struct Inner inner; long value; };
+long read_inner(struct Outer *p) { return p->inner.y; }
+"""
+    )
+    ir = """\
+%struct.Inner = type { i32, i64 }
+%struct.Outer = type { i32, %struct.Inner, i64 }
+
+define i64 @read_inner(ptr %p) {
+entry:
+  %y = getelementptr inbounds %struct.Outer, ptr %p, i32 0, i32 1, i32 1
+  %v = load i64, ptr %y, align 8
+  ret i64 %v
+}
+"""
+
+    out = _rewrite(tmp_path, ir)
+
+    assert (
+        "getelementptr inbounds %struct.Outer, ptr %p, i32 0, i32 .inner, i32 .y" in out
+    )
 
 
 def test_rewrites_global_byte_offset_gep_to_field_path(tmp_path):
