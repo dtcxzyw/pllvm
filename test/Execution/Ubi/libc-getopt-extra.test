@@ -1,0 +1,223 @@
+; RUN: %pllvm --ubi %s -- -abfoo -cbar operand -d --alp=first --bet --gam=z --fl extra 2>&1 | %FileCheck %s
+
+%struct.option = type { ptr, i32, ptr, i32 }
+
+@optarg = external global ptr
+@optind = external global i32
+@opterr = external global i32
+@optopt = external global i32
+
+@optstring = private constant [8 x i8] c"ab:c::d\00"
+@spec_colon = private constant [4 x i8] c":a:\00"
+@spec_b = private constant [4 x i8] c"ab:\00"
+
+@name_alpha = private constant [6 x i8] c"alpha\00"
+@name_beta = private constant [5 x i8] c"beta\00"
+@name_gamma = private constant [6 x i8] c"gamma\00"
+@name_flag = private constant [5 x i8] c"flag\00"
+@flagval = global i32 0
+@longindex = global i32 -1
+@longopts = private constant [5 x %struct.option] [
+  %struct.option { ptr @name_alpha, i32 1, ptr null, i32 201 },
+  %struct.option { ptr @name_beta, i32 0, ptr null, i32 202 },
+  %struct.option { ptr @name_gamma, i32 2, ptr null, i32 203 },
+  %struct.option { ptr @name_flag, i32 0, ptr @flagval, i32 7 },
+  %struct.option { ptr null, i32 0, ptr null, i32 0 }
+]
+
+@prog = private constant [5 x i8] c"prog\00"
+@arg_ab = private constant [4 x i8] c"-ab\00"
+@arg_val = private constant [4 x i8] c"val\00"
+@shortargv = global [4 x ptr] [ptr @prog, ptr @arg_ab, ptr @arg_val, ptr null]
+@arg_a = private constant [3 x i8] c"-a\00"
+@missingargv = global [3 x ptr] [ptr @prog, ptr @arg_a, ptr null]
+@arg_z = private constant [3 x i8] c"-z\00"
+@unknownargv = global [3 x ptr] [ptr @prog, ptr @arg_z, ptr null]
+@arg_dash = private constant [3 x i8] c"--\00"
+@arg_b = private constant [3 x i8] c"-b\00"
+@termargv = global [5 x ptr] [ptr @prog, ptr @arg_a, ptr @arg_dash, ptr @arg_b, ptr null]
+@spec_ab = private constant [3 x i8] c"ab\00"
+
+@nullstr = private constant [7 x i8] c"(null)\00"
+@fmt = private constant [26 x i8] c"r=%d arg=%s ind=%d li=%d\0A\00"
+@fmt_rest = private constant [9 x i8] c"rest=%s\0A\00"
+@fmt_short = private constant [24 x i8] c"short r=%d arg=%s i=%d\0A\00"
+@fmt_err = private constant [25 x i8] c"err r=%d optopt=%d i=%d\0A\00"
+@fmt_quiet = private constant [27 x i8] c"quiet r=%d optopt=%d i=%d\0A\00"
+@fmt_flag = private constant [9 x i8] c"flag=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @getopt(i32, ptr, ptr)
+declare i32 @getopt_long(i32, ptr, ptr, ptr, ptr)
+
+define ptr @argtext(ptr %p) {
+entry:
+  %isnull = icmp eq ptr %p, null
+  %sel = select i1 %isnull, ptr @nullstr, ptr %p
+  ret ptr %sel
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %r1 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a1 = load ptr, ptr @optarg, align 8
+  %t1 = call ptr @argtext(ptr %a1)
+  %i1 = load i32, ptr @optind, align 4
+  %l1 = load i32, ptr @longindex, align 4
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r1, ptr %t1, i32 %i1, i32 %l1)
+
+  %r2 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a2 = load ptr, ptr @optarg, align 8
+  %t2 = call ptr @argtext(ptr %a2)
+  %i2 = load i32, ptr @optind, align 4
+  %l2 = load i32, ptr @longindex, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r2, ptr %t2, i32 %i2, i32 %l2)
+
+  %r3 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a3 = load ptr, ptr @optarg, align 8
+  %t3 = call ptr @argtext(ptr %a3)
+  %i3 = load i32, ptr @optind, align 4
+  %l3 = load i32, ptr @longindex, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r3, ptr %t3, i32 %i3, i32 %l3)
+
+  %r4 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a4 = load ptr, ptr @optarg, align 8
+  %t4 = call ptr @argtext(ptr %a4)
+  %i4 = load i32, ptr @optind, align 4
+  %l4 = load i32, ptr @longindex, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r4, ptr %t4, i32 %i4, i32 %l4)
+
+  %r5 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a5 = load ptr, ptr @optarg, align 8
+  %t5 = call ptr @argtext(ptr %a5)
+  %i5 = load i32, ptr @optind, align 4
+  %l5 = load i32, ptr @longindex, align 4
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r5, ptr %t5, i32 %i5, i32 %l5)
+
+  %r6 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a6 = load ptr, ptr @optarg, align 8
+  %t6 = call ptr @argtext(ptr %a6)
+  %i6 = load i32, ptr @optind, align 4
+  %l6 = load i32, ptr @longindex, align 4
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r6, ptr %t6, i32 %i6, i32 %l6)
+
+  %r7 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a7 = load ptr, ptr @optarg, align 8
+  %t7 = call ptr @argtext(ptr %a7)
+  %i7 = load i32, ptr @optind, align 4
+  %l7 = load i32, ptr @longindex, align 4
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r7, ptr %t7, i32 %i7, i32 %l7)
+
+  %r8 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a8 = load ptr, ptr @optarg, align 8
+  %t8 = call ptr @argtext(ptr %a8)
+  %i8 = load i32, ptr @optind, align 4
+  %l8 = load i32, ptr @longindex, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r8, ptr %t8, i32 %i8, i32 %l8)
+
+  %r9 = call i32 @getopt_long(i32 %argc, ptr %argv, ptr @optstring, ptr @longopts, ptr @longindex)
+  %a9 = load ptr, ptr @optarg, align 8
+  %t9 = call ptr @argtext(ptr %a9)
+  %i9 = load i32, ptr @optind, align 4
+  %l9 = load i32, ptr @longindex, align 4
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r9, ptr %t9, i32 %i9, i32 %l9)
+
+  %fv = load i32, ptr @flagval, align 4
+  %pf = call i32 (ptr, ...) @printf(ptr @fmt_flag, i32 %fv)
+
+  br label %loop
+
+loop:
+  %idx = phi i32 [ %i9, %entry ], [ %nextidx, %body ]
+  %done = icmp sge i32 %idx, %argc
+  br i1 %done, label %after, label %body
+
+body:
+  %slot = getelementptr ptr, ptr %argv, i32 %idx
+  %str = load ptr, ptr %slot, align 8
+  %pr = call i32 (ptr, ...) @printf(ptr @fmt_rest, ptr %str)
+  %nextidx = add i32 %idx, 1
+  br label %loop
+
+after:
+  store i32 0, ptr @optind, align 4
+  %sr1 = call i32 @getopt(i32 3, ptr @shortargv, ptr @spec_b)
+  %sa1 = load ptr, ptr @optarg, align 8
+  %st1 = call ptr @argtext(ptr %sa1)
+  %si1 = load i32, ptr @optind, align 4
+  %sp1 = call i32 (ptr, ...) @printf(ptr @fmt_short, i32 %sr1, ptr %st1, i32 %si1)
+
+  %sr2 = call i32 @getopt(i32 3, ptr @shortargv, ptr @spec_b)
+  %sa2 = load ptr, ptr @optarg, align 8
+  %st2 = call ptr @argtext(ptr %sa2)
+  %si2 = load i32, ptr @optind, align 4
+  %sp2 = call i32 (ptr, ...) @printf(ptr @fmt_short, i32 %sr2, ptr %st2, i32 %si2)
+
+  %sr3 = call i32 @getopt(i32 3, ptr @shortargv, ptr @spec_b)
+  %si3 = load i32, ptr @optind, align 4
+  %sp3 = call i32 (ptr, ...) @printf(ptr @fmt_short, i32 %sr3, ptr @nullstr, i32 %si3)
+
+  store i32 0, ptr @optind, align 4
+  store i32 0, ptr @opterr, align 4
+  %er1 = call i32 @getopt(i32 2, ptr @missingargv, ptr @spec_colon)
+  %ea1 = load ptr, ptr @optarg, align 8
+  %eo1 = load i32, ptr @optopt, align 4
+  %ei1 = load i32, ptr @optind, align 4
+  %ep1 = call i32 (ptr, ...) @printf(ptr @fmt_err, i32 %er1, i32 %eo1, i32 %ei1)
+
+  store i32 0, ptr @optind, align 4
+  %er2 = call i32 @getopt(i32 2, ptr @unknownargv, ptr @spec_colon)
+  %eo2 = load i32, ptr @optopt, align 4
+  %ei2 = load i32, ptr @optind, align 4
+  %ep2 = call i32 (ptr, ...) @printf(ptr @fmt_err, i32 %er2, i32 %eo2, i32 %ei2)
+
+  store i32 0, ptr @optind, align 4
+  %tr1 = call i32 @getopt(i32 4, ptr @termargv, ptr @spec_ab)
+  %ti1 = load i32, ptr @optind, align 4
+  %tp1 = call i32 (ptr, ...) @printf(ptr @fmt_short, i32 %tr1, ptr @nullstr, i32 %ti1)
+  %tr2 = call i32 @getopt(i32 4, ptr @termargv, ptr @spec_ab)
+  %ti2 = load i32, ptr @optind, align 4
+  %tp2 = call i32 (ptr, ...) @printf(ptr @fmt_short, i32 %tr2, ptr @nullstr, i32 %ti2)
+  %tslot = getelementptr ptr, ptr @termargv, i32 3
+  %trest = load ptr, ptr %tslot, align 8
+  %tp3 = call i32 (ptr, ...) @printf(ptr @fmt_rest, ptr %trest)
+
+  store i32 1, ptr @opterr, align 4
+  store i32 0, ptr @optind, align 4
+  %dr1 = call i32 @getopt(i32 2, ptr @unknownargv, ptr @spec_b)
+  %do1 = load i32, ptr @optopt, align 4
+  %di1 = load i32, ptr @optind, align 4
+  %dp1 = call i32 (ptr, ...) @printf(ptr @fmt_err, i32 %dr1, i32 %do1, i32 %di1)
+
+  store i32 0, ptr @opterr, align 4
+  store i32 0, ptr @optind, align 4
+  %dr2 = call i32 @getopt(i32 2, ptr @unknownargv, ptr @spec_b)
+  %do2 = load i32, ptr @optopt, align 4
+  %di2 = load i32, ptr @optind, align 4
+  %dp2 = call i32 (ptr, ...) @printf(ptr @fmt_quiet, i32 %dr2, i32 %do2, i32 %di2)
+  ret i32 0
+}
+
+; CHECK: r=97 arg=(null) ind=1 li=-1
+; CHECK-NEXT: r=98 arg=foo ind=2 li=-1
+; CHECK-NEXT: r=99 arg=bar ind=3 li=-1
+; CHECK-NEXT: r=100 arg=(null) ind=5 li=-1
+; CHECK-NEXT: r=201 arg=first ind=6 li=0
+; CHECK-NEXT: r=202 arg=(null) ind=7 li=1
+; CHECK-NEXT: r=203 arg=z ind=8 li=2
+; CHECK-NEXT: r=0 arg=(null) ind=9 li=3
+; CHECK-NEXT: r=-1 arg=(null) ind=8 li=3
+; CHECK-NEXT: flag=7
+; CHECK-NEXT: rest=operand
+; CHECK-NEXT: rest=extra
+; CHECK-NEXT: short r=97 arg=(null) i=1
+; CHECK-NEXT: short r=98 arg=val i=3
+; CHECK-NEXT: short r=-1 arg=(null) i=3
+; CHECK-NEXT: err r=58 optopt=97 i=2
+; CHECK-NEXT: err r=63 optopt=122 i=2
+; CHECK-NEXT: short r=97 arg=(null) i=2
+; CHECK-NEXT: short r=-1 arg=(null) i=3
+; CHECK-NEXT: rest=-b
+; CHECK-NEXT: invalid option -- 'z'
+; CHECK-NEXT: err r=63 optopt=122 i=2
+; CHECK-NEXT: quiet r=63 optopt=122 i=2
