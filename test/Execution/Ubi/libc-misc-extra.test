@@ -1,0 +1,289 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: base-basic=lib
+; CHECK-NEXT: base-ptr=1
+; CHECK-NEXT: dir-basic=/usr
+; CHECK-NEXT: base-trail=lib
+; CHECK-NEXT: dir-trail=/usr
+; CHECK-NEXT: trail-input=1
+; CHECK-NEXT: base-slashes=/
+; CHECK-NEXT: dir-slashes=/
+; CHECK-NEXT: base-empty=.
+; CHECK-NEXT: dir-empty=.
+; CHECK-NEXT: base-null=.
+; CHECK-NEXT: dir-null=.
+; CHECK-NEXT: base-root=/
+; CHECK-NEXT: dir-root=/
+; CHECK-NEXT: realpath-null=1
+; CHECK-NEXT: realpath-buf=1
+; CHECK-NEXT: mkstemp-ok=1
+; CHECK-NEXT: mkstemp-name=1
+; CHECK-NEXT: mkdtemp-ok=1
+; CHECK-NEXT: mkdtemp-name=1
+; CHECK-NEXT: getsubopt=1
+; CHECK-NEXT: getsubopt2=1
+; CHECK-NEXT: getsubopt-bad=1
+; CHECK-NEXT: errno-r=1
+; CHECK-NEXT: errno-r-small=1
+; CHECK-NEXT: pagesize=1
+; CHECK-NEXT: dtablesize=1
+; CHECK-NEXT: signal=1
+; CHECK-NEXT: signal-unknown=1
+; CHECK-NEXT: syncfs=1
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@path_basic = private constant [9 x i8] c"/usr/lib\00"
+@path_trail = global [11 x i8] c"/usr/lib//\00"
+@path_trail_copy = private constant [11 x i8] c"/usr/lib//\00"
+@path_slashes = private constant [4 x i8] c"///\00"
+@path_empty = private constant [1 x i8] c"\00"
+@path_root = private constant [2 x i8] c"/\00"
+@path_tmp = private constant [5 x i8] c"/tmp\00"
+@expected_usr = private constant [5 x i8] c"/usr\00"
+@resolved = global [64 x i8] zeroinitializer
+
+@template_file = global [18 x i8] c"/tmp/pllvm-XXXXXX\00"
+@template_file_orig = private constant [18 x i8] c"/tmp/pllvm-XXXXXX\00"
+@template_dir = global [20 x i8] c"/tmp/pllvm-d-XXXXXX\00"
+@template_dir_orig = private constant [20 x i8] c"/tmp/pllvm-d-XXXXXX\00"
+
+@optstr = global [12 x i8] c"foo=bar,baz\00"
+@opt_bad = global [6 x i8] c"qux=1\00"
+@tok_foo = private constant [4 x i8] c"foo\00"
+@tok_baz = private constant [4 x i8] c"baz\00"
+@expect_bar = private constant [4 x i8] c"bar\00"
+@tokens = global [3 x ptr] [ptr @tok_foo, ptr @tok_baz, ptr null]
+@opt_cursor = global ptr null
+@opt_value = global ptr null
+
+@errbuf = global [64 x i8] zeroinitializer
+@errsmall = global [8 x i8] zeroinitializer
+@errmsg = private constant [26 x i8] c"No such file or directory\00"
+@errshort = private constant [8 x i8] c"No such\00"
+
+@interrupt = private constant [10 x i8] c"Interrupt\00"
+@unknown_signal = private constant [21 x i8] c"Unknown signal 12345\00"
+
+@fmt_base_basic = private constant [15 x i8] c"base-basic=%s\0A\00"
+@fmt_base_ptr = private constant [13 x i8] c"base-ptr=%d\0A\00"
+@fmt_dir_basic = private constant [14 x i8] c"dir-basic=%s\0A\00"
+@fmt_base_trail = private constant [15 x i8] c"base-trail=%s\0A\00"
+@fmt_dir_trail = private constant [14 x i8] c"dir-trail=%s\0A\00"
+@fmt_trail_input = private constant [16 x i8] c"trail-input=%d\0A\00"
+@fmt_base_slashes = private constant [17 x i8] c"base-slashes=%s\0A\00"
+@fmt_dir_slashes = private constant [16 x i8] c"dir-slashes=%s\0A\00"
+@fmt_base_empty = private constant [15 x i8] c"base-empty=%s\0A\00"
+@fmt_dir_empty = private constant [14 x i8] c"dir-empty=%s\0A\00"
+@fmt_base_null = private constant [14 x i8] c"base-null=%s\0A\00"
+@fmt_dir_null = private constant [13 x i8] c"dir-null=%s\0A\00"
+@fmt_base_root = private constant [14 x i8] c"base-root=%s\0A\00"
+@fmt_dir_root = private constant [13 x i8] c"dir-root=%s\0A\00"
+@fmt_realpath_null = private constant [18 x i8] c"realpath-null=%d\0A\00"
+@fmt_realpath_buf = private constant [17 x i8] c"realpath-buf=%d\0A\00"
+@fmt_mkstemp_ok = private constant [15 x i8] c"mkstemp-ok=%d\0A\00"
+@fmt_mkstemp_name = private constant [17 x i8] c"mkstemp-name=%d\0A\00"
+@fmt_mkdtemp_ok = private constant [15 x i8] c"mkdtemp-ok=%d\0A\00"
+@fmt_mkdtemp_name = private constant [17 x i8] c"mkdtemp-name=%d\0A\00"
+@fmt_getsubopt = private constant [14 x i8] c"getsubopt=%d\0A\00"
+@fmt_getsubopt2 = private constant [15 x i8] c"getsubopt2=%d\0A\00"
+@fmt_getsubopt_bad = private constant [18 x i8] c"getsubopt-bad=%d\0A\00"
+@fmt_errno_r = private constant [12 x i8] c"errno-r=%d\0A\00"
+@fmt_errno_r_small = private constant [18 x i8] c"errno-r-small=%d\0A\00"
+@fmt_pagesize = private constant [13 x i8] c"pagesize=%d\0A\00"
+@fmt_dtablesize = private constant [15 x i8] c"dtablesize=%d\0A\00"
+@fmt_signal = private constant [11 x i8] c"signal=%d\0A\00"
+@fmt_signal_unknown = private constant [19 x i8] c"signal-unknown=%d\0A\00"
+@fmt_syncfs = private constant [11 x i8] c"syncfs=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @strcmp(ptr, ptr)
+declare ptr @realpath(ptr, ptr)
+declare void @free(ptr)
+declare i32 @mkstemp(ptr)
+declare ptr @mkdtemp(ptr)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @unlink(ptr)
+declare i32 @rmdir(ptr)
+declare ptr @basename(ptr)
+declare ptr @dirname(ptr)
+declare i32 @getsubopt(ptr, ptr, ptr)
+declare i32 @strerror_r(i32, ptr, i64)
+declare i32 @getpagesize()
+declare i32 @getdtablesize()
+declare ptr @strsignal(i32)
+declare void @sync()
+declare i32 @syncfs(i32)
+
+define i32 @main() {
+entry:
+  ; basename returns a pointer into the input when no trailing slash has to
+  ; be removed, and allocation is not involved.
+  %base = call ptr @basename(ptr @path_basic)
+  %base_exp = getelementptr [9 x i8], ptr @path_basic, i64 0, i64 5
+  %base_eq = icmp eq ptr %base, %base_exp
+  %base_eq_i = zext i1 %base_eq to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_base_basic, ptr %base)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_base_ptr, i32 %base_eq_i)
+
+  %dir = call ptr @dirname(ptr @path_basic)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_dir_basic, ptr %dir)
+
+  ; Trailing slashes are trimmed without changing the input string.
+  %bt = call ptr @basename(ptr @path_trail)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_base_trail, ptr %bt)
+  %dt = call ptr @dirname(ptr @path_trail)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_dir_trail, ptr %dt)
+  %trail_cmp = call i32 @strcmp(ptr @path_trail, ptr @path_trail_copy)
+  %trail_ok = icmp eq i32 %trail_cmp, 0
+  %trail_ok_i = zext i1 %trail_ok to i32
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_trail_input, i32 %trail_ok_i)
+
+  ; All-slash, empty, and root-only paths.
+  %bs = call ptr @basename(ptr @path_slashes)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_base_slashes, ptr %bs)
+  %ds = call ptr @dirname(ptr @path_slashes)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_dir_slashes, ptr %ds)
+  %be = call ptr @basename(ptr @path_empty)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_base_empty, ptr %be)
+  %de = call ptr @dirname(ptr @path_empty)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_dir_empty, ptr %de)
+  %bn = call ptr @basename(ptr null)
+  %p10a = call i32 (ptr, ...) @printf(ptr @fmt_base_null, ptr %bn)
+  %dn = call ptr @dirname(ptr null)
+  %p10b = call i32 (ptr, ...) @printf(ptr @fmt_dir_null, ptr %dn)
+  %br = call ptr @basename(ptr @path_root)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_base_root, ptr %br)
+  %dr = call ptr @dirname(ptr @path_root)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_dir_root, ptr %dr)
+
+  ; realpath with and without a caller-supplied result buffer.
+  %rp = call ptr @realpath(ptr @path_root, ptr null)
+  %rp_ne = icmp ne ptr %rp, null
+  %rp_cmp = call i32 @strcmp(ptr %rp, ptr @path_root)
+  %rp_ok = icmp eq i32 %rp_cmp, 0
+  %rp_all = and i1 %rp_ne, %rp_ok
+  %rp_all_i = zext i1 %rp_all to i32
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_realpath_null, i32 %rp_all_i)
+  call void @free(ptr %rp)
+
+  %rb = call ptr @realpath(ptr @path_root, ptr @resolved)
+  %rb_eq = icmp eq ptr %rb, @resolved
+  %rb_cmp = call i32 @strcmp(ptr @resolved, ptr @path_root)
+  %rb_ok = icmp eq i32 %rb_cmp, 0
+  %rb_all = and i1 %rb_eq, %rb_ok
+  %rb_all_i = zext i1 %rb_all to i32
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt_realpath_buf, i32 %rb_all_i)
+
+  ; mkstemp creates a file and rewrites the trailing X's in the template.
+  %fd = call i32 @mkstemp(ptr @template_file)
+  %fd_ok = icmp sge i32 %fd, 0
+  %fx = call i32 @strcmp(ptr @template_file, ptr @template_file_orig)
+  %fx_ne = icmp ne i32 %fx, 0
+  %fname_ok = and i1 %fd_ok, %fx_ne
+  %fd_ok_i = zext i1 %fd_ok to i32
+  %fname_ok_i = zext i1 %fname_ok to i32
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt_mkstemp_ok, i32 %fd_ok_i)
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt_mkstemp_name, i32 %fname_ok_i)
+  %fclose = call i32 @close(i32 %fd)
+  %fdel = call i32 @unlink(ptr @template_file)
+
+  ; mkdtemp creates a directory and rewrites the template.
+  %dd = call ptr @mkdtemp(ptr @template_dir)
+  %dd_ok = icmp ne ptr %dd, null
+  %dd_eq = icmp eq ptr %dd, @template_dir
+  %dx = call i32 @strcmp(ptr @template_dir, ptr @template_dir_orig)
+  %dx_ne = icmp ne i32 %dx, 0
+  %dd_name = and i1 %dd_ok, %dd_eq
+  %dname_ok = and i1 %dd_name, %dx_ne
+  %dd_ok_i = zext i1 %dd_ok to i32
+  %dname_ok_i = zext i1 %dname_ok to i32
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt_mkdtemp_ok, i32 %dd_ok_i)
+  %p18 = call i32 (ptr, ...) @printf(ptr @fmt_mkdtemp_name, i32 %dname_ok_i)
+  %ddel = call i32 @rmdir(ptr @template_dir)
+
+  ; getsubopt walks the option string in place and reports values.
+  store ptr @optstr, ptr @opt_cursor, align 8
+  %g0 = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  %v0 = load ptr, ptr @opt_value, align 8
+  %v0_cmp = call i32 @strcmp(ptr %v0, ptr @expect_bar)
+  %v0_ok = icmp eq i32 %v0_cmp, 0
+  %c0 = load ptr, ptr @opt_cursor, align 8
+  %c0_cmp = call i32 @strcmp(ptr %c0, ptr @tok_baz)
+  %c0_ok = icmp eq i32 %c0_cmp, 0
+  %g0_ok = icmp eq i32 %g0, 0
+  %gm1 = and i1 %g0_ok, %v0_ok
+  %gm2 = and i1 %gm1, %c0_ok
+  %gm2_i = zext i1 %gm2 to i32
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt_getsubopt, i32 %gm2_i)
+
+  %g1 = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  %v1 = load ptr, ptr @opt_value, align 8
+  %v1_null = icmp eq ptr %v1, null
+  %c1 = load ptr, ptr @opt_cursor, align 8
+  %c1_exp = getelementptr [12 x i8], ptr @optstr, i64 0, i64 11
+  %c1_eq = icmp eq ptr %c1, %c1_exp
+  %g1_ok = icmp eq i32 %g1, 1
+  %gm3 = and i1 %g1_ok, %v1_null
+  %gm4 = and i1 %gm3, %c1_eq
+  %gm4_i = zext i1 %gm4 to i32
+  %p20 = call i32 (ptr, ...) @printf(ptr @fmt_getsubopt2, i32 %gm4_i)
+
+  ; An unmatched option returns -1 and points valuep at the bad token.
+  store ptr @opt_bad, ptr @opt_cursor, align 8
+  %gb = call i32 @getsubopt(ptr @opt_cursor, ptr @tokens, ptr @opt_value)
+  %gb_ok = icmp eq i32 %gb, -1
+  %vb = load ptr, ptr @opt_value, align 8
+  %vb_eq = icmp eq ptr %vb, @opt_bad
+  %gb_all = and i1 %gb_ok, %vb_eq
+  %gb_all_i = zext i1 %gb_all to i32
+  %p21 = call i32 (ptr, ...) @printf(ptr @fmt_getsubopt_bad, i32 %gb_all_i)
+
+  ; XSI strerror_r returns 0 on success and ERANGE for a short buffer.
+  %er = call i32 @strerror_r(i32 2, ptr @errbuf, i64 64)
+  %er_ok = icmp eq i32 %er, 0
+  %er_cmp = call i32 @strcmp(ptr @errbuf, ptr @errmsg)
+  %er_msg = icmp eq i32 %er_cmp, 0
+  %er_all = and i1 %er_ok, %er_msg
+  %er_all_i = zext i1 %er_all to i32
+  %p22 = call i32 (ptr, ...) @printf(ptr @fmt_errno_r, i32 %er_all_i)
+
+  %es = call i32 @strerror_r(i32 2, ptr @errsmall, i64 8)
+  %es_ok = icmp eq i32 %es, 34
+  %es_cmp = call i32 @strcmp(ptr @errsmall, ptr @errshort)
+  %es_msg = icmp eq i32 %es_cmp, 0
+  %es_all = and i1 %es_ok, %es_msg
+  %es_all_i = zext i1 %es_all to i32
+  %p23 = call i32 (ptr, ...) @printf(ptr @fmt_errno_r_small, i32 %es_all_i)
+
+  %page = call i32 @getpagesize()
+  %page_ok = icmp sgt i32 %page, 0
+  %page_ok_i = zext i1 %page_ok to i32
+  %p24 = call i32 (ptr, ...) @printf(ptr @fmt_pagesize, i32 %page_ok_i)
+
+  %dts = call i32 @getdtablesize()
+  %dts_ok = icmp sgt i32 %dts, 0
+  %dts_ok_i = zext i1 %dts_ok to i32
+  %p25 = call i32 (ptr, ...) @printf(ptr @fmt_dtablesize, i32 %dts_ok_i)
+
+  %sig = call ptr @strsignal(i32 2)
+  %sig_cmp = call i32 @strcmp(ptr %sig, ptr @interrupt)
+  %sig_ok = icmp eq i32 %sig_cmp, 0
+  %sig_ok_i = zext i1 %sig_ok to i32
+  %p26 = call i32 (ptr, ...) @printf(ptr @fmt_signal, i32 %sig_ok_i)
+
+  %sigunk = call ptr @strsignal(i32 12345)
+  %sigunk_cmp = call i32 @strcmp(ptr %sigunk, ptr @unknown_signal)
+  %sigunk_ok = icmp eq i32 %sigunk_cmp, 0
+  %sigunk_ok_i = zext i1 %sigunk_ok to i32
+  %p27 = call i32 (ptr, ...) @printf(ptr @fmt_signal_unknown, i32 %sigunk_ok_i)
+
+  call void @sync()
+  %tmpfd = call i32 (ptr, i32, ...) @open(ptr @path_tmp, i32 0)
+  %sf = call i32 @syncfs(i32 %tmpfd)
+  %sf_ok = icmp eq i32 %sf, 0
+  %sf_ok_i = zext i1 %sf_ok to i32
+  %p28 = call i32 (ptr, ...) @printf(ptr @fmt_syncfs, i32 %sf_ok_i)
+  %tmpclose = call i32 @close(i32 %tmpfd)
+  ret i32 0
+}
