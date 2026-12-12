@@ -101,6 +101,9 @@ std::optional<CTypeInfo> TargetABI::getCType(CType T) const {
     return getCType(*TimeT);
   case CType::ClockIdT:
     return getCType(CType::Int);
+  case CType::SizeT:
+    return fromBits(TI->getTypeWidth(TI->getSizeType()),
+                    TI->getTypeAlign(TI->getSizeType()));
   case CType::Ptr:
     return fromBits(TI->getPointerWidth(LangAS::Default),
                     TI->getPointerAlign(LangAS::Default));

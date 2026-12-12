@@ -1,0 +1,36 @@
+; RUN: %pllvm --ubi %s > %t.out 2> %t.err
+; RUN: %FileCheck %s --check-prefix=OUT < %t.out
+; RUN: %FileCheck %s --check-prefix=ERR < %t.err
+; OUT: fprintf=7
+; OUT-NEXT: puts
+; OUT-NEXT: printf=42
+; OUT-NEXT: !
+; ERR: stderr=9
+; ERR-NEXT: fwrite
+
+@stdout = external global ptr
+@stderr = external global ptr
+@fprintf_fmt = private constant [12 x i8] c"fprintf=%d\0A\00"
+@printf_fmt = private constant [11 x i8] c"printf=%d\0A\00"
+@stderr_fmt = private constant [11 x i8] c"stderr=%d\0A\00"
+@puts_msg = private constant [5 x i8] c"puts\00"
+@fwrite_msg = private constant [8 x i8] c"fwrite\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @fprintf(ptr, ptr, ...)
+declare i32 @puts(ptr)
+declare i32 @putchar(i32)
+declare i64 @fwrite(ptr, i64, i64, ptr)
+
+define i32 @main() {
+entry:
+  %out = load ptr, ptr @stdout, align 8
+  %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %out, ptr @fprintf_fmt, i32 7)
+  %r2 = call i32 @puts(ptr @puts_msg)
+  %r3 = call i32 (ptr, ...) @printf(ptr @printf_fmt, i32 42)
+  %r4 = call i32 @putchar(i32 33)
+  %err = load ptr, ptr @stderr, align 8
+  %r5 = call i32 (ptr, ptr, ...) @fprintf(ptr %err, ptr @stderr_fmt, i32 9)
+  %r6 = call i64 @fwrite(ptr @fwrite_msg, i64 7, i64 1, ptr %err)
+  ret i32 0
+}

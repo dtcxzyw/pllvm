@@ -1,0 +1,16 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: musl
+
+target triple = "x86_64-unknown-linux-musl"
+
+@stdout = external constant ptr
+@fmt = private constant [6 x i8] c"musl\0A\00"
+
+declare i32 @fprintf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %out = load ptr, ptr @stdout, align 8
+  %r = call i32 (ptr, ptr, ...) @fprintf(ptr %out, ptr @fmt)
+  ret i32 0
+}

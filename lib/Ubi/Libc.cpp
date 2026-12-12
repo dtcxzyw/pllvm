@@ -3,17 +3,23 @@
 
 #include "LibcProtos.inc"
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Type.h"
 #include "llvm/Support/Alignment.h"
+#include "llvm/Support/Error.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
+#include <string>
 
 namespace pllvm::ubi {
 
@@ -22,10 +28,17 @@ using llvm::ArrayRef;
 using llvm::CallBase;
 using llvm::Function;
 using llvm::FunctionType;
+using llvm::GlobalVariable;
+using llvm::IntrusiveRefCntPtr;
+using llvm::PointerType;
 using llvm::StringRef;
 using llvm::Type;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
+using llvm::ubi::MaterializedConstant;
+using llvm::ubi::MemAllocKind;
+using llvm::ubi::MemInitKind;
+using llvm::ubi::MemoryObject;
 
 static const LibcEntry *lookupLibcEntry(StringRef Name) {
   for (const LibcEntry &Entry : LibcEntries)
@@ -92,7 +105,370 @@ timespecFields(const TargetABI &ABI, CType TimeT) {
 }
 
 Libc::Libc(HostEnvironment &Env, llvm::ubi::Context &Ctx)
-    : Env(Env), ABI(TargetABI::create(Ctx.getModule())) {}
+    : Env(Env), Ctx(Ctx), ABI(TargetABI::create(Ctx.getModule())) {}
+
+llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
+Libc::allocateStream(StringRef Name, std::FILE *File) {
+  auto Obj = Ctx.allocate(1, 1, Name, 0, MemInitKind::Zeroed,
+                          MemAllocKind::Global, /*IsIRGlobalValue=*/true);
+  if (!Obj)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "failed to allocate guest stdio handle");
+  Files[Obj->getAddress()] = File;
+  return Obj;
+}
+
+llvm::Error Libc::seedGlobal(StringRef Name,
+                             const IntrusiveRefCntPtr<MemoryObject> &Obj) {
+  GlobalVariable *GV = Ctx.getModule().getGlobalVariable(Name);
+  if (!GV || !GV->isDeclaration())
+    return llvm::Error::success();
+
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+  if (GV->getAddressSpace() != 0 || GV->getValueType() != PtrTy)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        llvm::Twine("unexpected LLVM type for libc global '") + Name + "'");
+
+  const MaterializedConstant *Global = Ctx.getConstantValue(GV);
+  if (!Global || !Global->isPointer())
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   llvm::Twine("cannot resolve libc global '") +
+                                       Name + "'");
+
+  MemoryObject *Slot = Global->asPointer().provenance().getMemoryObject();
+  if (!Slot)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   llvm::Twine("libc global '") + Name +
+                                       "' has no memory object");
+
+  Ctx.store(*Slot, 0, AnyValue(Ctx.deriveFromMemoryObject(Obj)), PtrTy);
+  return llvm::Error::success();
+}
+
+llvm::Error Libc::initializeGlobals() {
+  if (!ABI)
+    return llvm::Error::success();
+
+  auto StdinOrErr = allocateStream("stdin", stdin);
+  if (!StdinOrErr)
+    return StdinOrErr.takeError();
+  StdinObj = std::move(*StdinOrErr);
+
+  auto StdoutOrErr = allocateStream("stdout", stdout);
+  if (!StdoutOrErr)
+    return StdoutOrErr.takeError();
+  StdoutObj = std::move(*StdoutOrErr);
+
+  auto StderrOrErr = allocateStream("stderr", stderr);
+  if (!StderrOrErr)
+    return StderrOrErr.takeError();
+  StderrObj = std::move(*StderrOrErr);
+
+  for (StringRef Name : {"stdin", "__stdinp"})
+    if (llvm::Error E = seedGlobal(Name, StdinObj))
+      return E;
+  for (StringRef Name : {"stdout", "__stdoutp"})
+    if (llvm::Error E = seedGlobal(Name, StdoutObj))
+      return E;
+  for (StringRef Name : {"stderr", "__stderrp"})
+    if (llvm::Error E = seedGlobal(Name, StderrObj))
+      return E;
+  return llvm::Error::success();
+}
+
+std::FILE *Libc::getFile(const AnyValue &Arg, ExecutorBase &Exec) {
+  const auto &Ptr = Arg.asPointer();
+  auto It = Files.find(Ptr.address().getZExtValue());
+  if (It == Files.end()) {
+    Exec.reportImmediateUB() << "Unknown FILE pointer passed to libc.";
+    return nullptr;
+  }
+  return It->second;
+}
+
+std::optional<int> Libc::writeFormatted(std::FILE *File,
+                                        ArrayRef<AnyValue> Args,
+                                        unsigned FormatArg,
+                                        ExecutorBase &Exec) {
+  auto FormatOrErr = Exec.readCString(Args[FormatArg].asPointer());
+  if (!FormatOrErr)
+    return std::nullopt;
+
+  const std::string &Format = *FormatOrErr;
+  unsigned ArgIndex = FormatArg + 1;
+  size_t Written = 0;
+
+  auto Write = [&](StringRef Text) -> bool {
+    if (Text.empty())
+      return true;
+    if (std::fwrite(Text.data(), 1, Text.size(), File) != Text.size())
+      return false;
+    Written += Text.size();
+    return true;
+  };
+
+  auto Print = [&](const std::string &HostFormat, auto Value) -> bool {
+    int Count = std::fprintf(File, HostFormat.c_str(), Value);
+    if (Count < 0)
+      return false;
+    Written += static_cast<size_t>(Count);
+    return true;
+  };
+
+  for (size_t I = 0; I < Format.size();) {
+    if (Format[I] != '%') {
+      size_t End = I + 1;
+      while (End < Format.size() && Format[End] != '%')
+        ++End;
+      if (!Write(StringRef(Format.data() + I, End - I)))
+        return std::nullopt;
+      I = End;
+      continue;
+    }
+
+    size_t Start = I++;
+    if (I < Format.size() && Format[I] == '%') {
+      if (!Write("%"))
+        return std::nullopt;
+      ++I;
+      continue;
+    }
+
+    while (I < Format.size() &&
+           StringRef("-+ #0'0123456789.").contains(Format[I]))
+      ++I;
+    if (I < Format.size() && Format[I] == '*') {
+      Exec.reportImmediateUB()
+          << "Dynamic width or precision in printf is not supported.";
+      return std::nullopt;
+    }
+    while (I < Format.size() && StringRef("hljztL").contains(Format[I]))
+      ++I;
+
+    if (I >= Format.size()) {
+      Exec.reportImmediateUB()
+          << "Invalid format string in printf: missing conversion specifier.";
+      return std::nullopt;
+    }
+
+    char Specifier = Format[I++];
+    std::string Clean = Format.substr(Start, I - Start - 1);
+    Clean.erase(
+        llvm::remove_if(Clean,
+                        [](char C) { return StringRef("hljztL").contains(C); }),
+        Clean.end());
+
+    if (ArgIndex >= Args.size()) {
+      Exec.reportImmediateUB()
+          << "Not enough arguments provided for the format string. Required "
+             "argument for '"
+          << Specifier << "'.";
+      return std::nullopt;
+    }
+
+    const AnyValue &Arg = Args[ArgIndex++];
+    if (Arg.isPoison()) {
+      Exec.reportImmediateUB()
+          << "Poison argument passed to printf for format specifier '"
+          << Specifier << "' at argument index " << (ArgIndex - 1) << ".";
+      return std::nullopt;
+    }
+
+    bool TypeMismatch =
+        (StringRef("diuoxXc").contains(Specifier) &&
+         !(Arg.isInteger() && (Arg.asInteger().getBitWidth() == 32 ||
+                               Arg.asInteger().getBitWidth() == 64))) ||
+        (StringRef("fFeEgGaA").contains(Specifier) &&
+         !(Arg.isFloat() &&
+           &Arg.asFloat().getSemantics() == &llvm::APFloat::IEEEdouble())) ||
+        (StringRef("nps").contains(Specifier) &&
+         !(Arg.isPointer() && Arg.asPointer().address().getBitWidth() <= 64));
+
+    if (TypeMismatch) {
+      Exec.reportImmediateUB()
+          << "Argument type mismatch in printf for format specifier '"
+          << Specifier << "' at argument index " << (ArgIndex - 1) << ".";
+      return std::nullopt;
+    }
+
+    switch (Specifier) {
+    case 'd':
+    case 'i': {
+      std::string HostFormat = Clean + "ll" + Specifier;
+      if (!Print(HostFormat,
+                 static_cast<long long>(Arg.asInteger().getSExtValue())))
+        return std::nullopt;
+      break;
+    }
+    case 'u':
+    case 'o':
+    case 'x':
+    case 'X': {
+      std::string HostFormat = Clean + "ll" + Specifier;
+      if (!Print(HostFormat, static_cast<unsigned long long>(
+                                 Arg.asInteger().getZExtValue())))
+        return std::nullopt;
+      break;
+    }
+    case 'c': {
+      if (!Print(Clean + Specifier,
+                 static_cast<int>(Arg.asInteger().getZExtValue())))
+        return std::nullopt;
+      break;
+    }
+    case 'f':
+    case 'F':
+    case 'e':
+    case 'E':
+    case 'g':
+    case 'G':
+    case 'a':
+    case 'A': {
+      if (!Print(Clean + Specifier, Arg.asFloat().convertToDouble()))
+        return std::nullopt;
+      break;
+    }
+    case 'n': {
+      Exec.store(Arg, llvm::Align(4),
+                 AnyValue(APInt(32, static_cast<uint64_t>(Written))),
+                 Type::getInt32Ty(Exec.getContext().getContext()));
+      break;
+    }
+    case 'p': {
+      if (!Write("0x"))
+        return std::nullopt;
+      std::string HostFormat = Clean + "llx";
+      if (!Print(HostFormat, static_cast<unsigned long long>(
+                                 Arg.asPointer().address().getZExtValue())))
+        return std::nullopt;
+      break;
+    }
+    case 's': {
+      auto Str = Exec.readCString(Arg.asPointer());
+      if (!Str)
+        return std::nullopt;
+      if (!Print(Clean + "s", Str->c_str()))
+        return std::nullopt;
+      break;
+    }
+    default:
+      Exec.reportImmediateUB() << "Unknown or unsupported format specifier '"
+                               << Specifier << "' in printf.";
+      return std::nullopt;
+    }
+  }
+
+  if (std::fflush(File) != 0)
+    return std::nullopt;
+  return static_cast<int>(Written);
+}
+
+std::optional<AnyValue> Libc::printf(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  std::optional<int> Result = writeFormatted(stdout, Args, 0, Exec);
+  if (!Result)
+    return AnyValue::poison();
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
+}
+
+std::optional<AnyValue> Libc::fprintf(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+  std::optional<int> Result = writeFormatted(File, Args, 1, Exec);
+  if (!Result)
+    return AnyValue::poison();
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
+}
+
+std::optional<AnyValue> Libc::puts(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  auto Str = Exec.readCString(Args[0].asPointer());
+  if (!Str)
+    return AnyValue::poison();
+  if (std::puts(Str->c_str()) == EOF)
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  std::fflush(stdout);
+  return AnyValue(APInt(Exec.getIntSize(), 1));
+}
+
+std::optional<AnyValue> Libc::fputc(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  std::FILE *File = getFile(Args[1], Exec);
+  if (!File)
+    return AnyValue::poison();
+  int C = static_cast<int>(Args[0].asInteger().getSExtValue());
+  int Result = std::fputc(C, File);
+  std::fflush(File);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::fputs(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  std::FILE *File = getFile(Args[1], Exec);
+  if (!File)
+    return AnyValue::poison();
+  auto Str = Exec.readCString(Args[0].asPointer());
+  if (!Str)
+    return AnyValue::poison();
+  int Result = std::fputs(Str->c_str(), File);
+  std::fflush(File);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::fwrite(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  std::FILE *File = getFile(Args[3], Exec);
+  if (!File)
+    return AnyValue::poison();
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> SizeInfo = ABI->getCType(CType::SizeT);
+  if (!SizeInfo) {
+    Exec.reportError() << "fwrite: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  uint64_t Size = Args[1].asInteger().getZExtValue();
+  uint64_t Count = Args[2].asInteger().getZExtValue();
+  unsigned Bits = static_cast<unsigned>(SizeInfo->Size * 8);
+  if (Size == 0 || Count == 0)
+    return AnyValue(APInt(Bits, 0));
+  if (Count > UINT64_MAX / Size) {
+    Exec.reportImmediateUB() << "fwrite: element count overflow.";
+    return AnyValue::poison();
+  }
+
+  uint64_t Bytes = Size * Count;
+  const auto &Ptr = Args[0].asPointer();
+  auto [Obj, Offset] = Exec.verifyMemAccess(Ptr, Bytes, llvm::Align(1), false);
+  if (!Obj)
+    return AnyValue::poison();
+
+  std::string Buffer;
+  Buffer.reserve(Bytes);
+  for (const auto &B : Obj->getBytes().slice(Offset, Bytes))
+    Buffer.push_back(static_cast<char>(B.Value));
+
+  size_t Written = std::fwrite(Buffer.data(), static_cast<size_t>(Size),
+                               static_cast<size_t>(Count), File);
+  std::fflush(File);
+  return AnyValue(APInt(Bits, Written));
+}
+
+std::optional<AnyValue> Libc::putchar(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  int Result =
+      std::putchar(static_cast<int>(Args[0].asInteger().getSExtValue()));
+  std::fflush(stdout);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
 
 std::optional<AnyValue> Libc::clockGetTime(ArrayRef<AnyValue> Args,
                                            ExecutorBase &Exec, bool Time64) {
@@ -175,6 +551,20 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return clockGetTime(Args, Exec, /*Time64=*/false);
   case LibcFunc::ClockGetTime64:
     return clockGetTime(Args, Exec, /*Time64=*/true);
+  case LibcFunc::Printf:
+    return printf(Args, Exec);
+  case LibcFunc::Fprintf:
+    return fprintf(Args, Exec);
+  case LibcFunc::Puts:
+    return puts(Args, Exec);
+  case LibcFunc::Fputc:
+    return fputc(Args, Exec);
+  case LibcFunc::Fputs:
+    return fputs(Args, Exec);
+  case LibcFunc::Fwrite:
+    return fwrite(Args, Exec);
+  case LibcFunc::Putchar:
+    return putchar(Args, Exec);
   }
   llvm_unreachable("unhandled libc function");
 }

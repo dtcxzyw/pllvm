@@ -131,4 +131,21 @@ TEST(TargetABI, MatchesCTypes) {
   EXPECT_FALSE(ABI->matches(CType::Int, Type::getInt1Ty(Ctx)));
   EXPECT_TRUE(ABI->matches(CType::Ptr, PointerType::get(Ctx, 0)));
   EXPECT_FALSE(ABI->matches(CType::Ptr, PointerType::get(Ctx, 1)));
+  EXPECT_TRUE(ABI->matches(CType::SizeT, Type::getInt32Ty(Ctx)));
+  EXPECT_FALSE(ABI->matches(CType::SizeT, Type::getInt64Ty(Ctx)));
+}
+
+TEST(TargetABI, X86_64SizeT) {
+  std::optional<TargetABI> ABI =
+      makeABI("x86_64-unknown-linux-gnu", X8664DataLayout);
+  ASSERT_TRUE(ABI);
+
+  std::optional<CTypeInfo> SizeT = ABI->getCType(CType::SizeT);
+  ASSERT_TRUE(SizeT);
+  EXPECT_EQ(SizeT->Size, 8u);
+  EXPECT_EQ(SizeT->Align, 8u);
+
+  LLVMContext Ctx;
+  EXPECT_TRUE(ABI->matches(CType::SizeT, Type::getInt64Ty(Ctx)));
+  EXPECT_FALSE(ABI->matches(CType::SizeT, Type::getInt32Ty(Ctx)));
 }

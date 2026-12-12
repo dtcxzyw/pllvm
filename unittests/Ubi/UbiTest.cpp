@@ -54,12 +54,85 @@ TEST(Ubi, RunsMainWithArgumentsAndClock) {
   Opts.Deterministic = true;
   std::vector<std::string> Args = {"prog", "one", "two"};
 
+  testing::internal::CaptureStdout();
   auto Result = runModule(*M, Args, Opts, Env, OS, ES);
+  std::string Captured = testing::internal::GetCapturedStdout();
   ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
   EXPECT_EQ(Result->ExitCode, 7);
   EXPECT_EQ(Result->Exit.Kind,
             llvm::ubi::ProgramExitInfo::ProgramExitKind::Returned);
-  EXPECT_EQ(Out, "argc=3 time=0\n");
+  EXPECT_EQ(Captured, "argc=3 time=0\n");
+  EXPECT_TRUE(Err.empty());
+}
+
+TEST(Ubi, FormatsPrintfConversions) {
+  llvm::LLVMContext Ctx;
+  auto M = parse(Ctx, R"(
+    @fmt = private constant [26 x i8] c"[%s] %d %u %x %c %.2f %%\0A\00"
+    @msg = private constant [3 x i8] c"hi\00"
+    declare i32 @printf(ptr, ...)
+    define i32 @main() {
+    entry:
+      %r = call i32 (ptr, ...) @printf(ptr @fmt, ptr @msg, i32 -7,
+                                       i32 42, i32 255, i32 65, double 1.5)
+      ret i32 0
+    }
+  )");
+  ASSERT_TRUE(M);
+
+  std::string Out;
+  llvm::raw_string_ostream OS(Out);
+  std::string Err;
+  llvm::raw_string_ostream ES(Err);
+  DeterministicHostEnvironment Env;
+  Options Opts;
+  Opts.Deterministic = true;
+
+  testing::internal::CaptureStdout();
+  auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
+  std::string Captured = testing::internal::GetCapturedStdout();
+  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  EXPECT_EQ(Captured, "[hi] -7 42 ff A 1.50 %\n");
+  EXPECT_TRUE(Err.empty());
+}
+
+TEST(Ubi, WritesThroughStdioGlobals) {
+  llvm::LLVMContext Ctx;
+  auto M = parse(Ctx, R"(
+    @stdout = external global ptr
+    @stderr = external global ptr
+    @out_fmt = private constant [8 x i8] c"out=%d\0A\00"
+    @err_msg = private constant [11 x i8] c"to-stderr\0A\00"
+    declare i32 @fprintf(ptr, ptr, ...)
+    declare i32 @fputs(ptr, ptr)
+    define i32 @main() {
+    entry:
+      %out = load ptr, ptr @stdout, align 8
+      %r1 = call i32 (ptr, ptr, ...) @fprintf(ptr %out, ptr @out_fmt, i32 7)
+      %err = load ptr, ptr @stderr, align 8
+      %r2 = call i32 @fputs(ptr @err_msg, ptr %err)
+      ret i32 0
+    }
+  )");
+  ASSERT_TRUE(M);
+
+  std::string Out;
+  llvm::raw_string_ostream OS(Out);
+  std::string Err;
+  llvm::raw_string_ostream ES(Err);
+  DeterministicHostEnvironment Env;
+  Options Opts;
+  Opts.Deterministic = true;
+
+  testing::internal::CaptureStdout();
+  testing::internal::CaptureStderr();
+  auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
+  std::string CapturedOut = testing::internal::GetCapturedStdout();
+  std::string CapturedErr = testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  EXPECT_EQ(Result->ExitCode, 0);
+  EXPECT_EQ(CapturedOut, "out=7\n");
+  EXPECT_EQ(CapturedErr, "to-stderr\n");
   EXPECT_TRUE(Err.empty());
 }
 

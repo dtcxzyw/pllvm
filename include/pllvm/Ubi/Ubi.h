@@ -77,7 +77,9 @@ struct Result {
 };
 
 /// Runs \p Entry from \p M with the given guest arguments. Args[0] is the
-/// program name; the remaining elements become argv[1..].
+/// program name; the remaining elements become argv[1..]. Guest stdio calls
+/// write to the host's standard streams; \p Out and \p Err receive interpreter
+/// diagnostics.
 LLVM_ABI llvm::Expected<Result>
 runModule(llvm::Module &M, llvm::ArrayRef<std::string> Args,
           const Options &Opts, HostEnvironment &Env, llvm::raw_ostream &Out,
