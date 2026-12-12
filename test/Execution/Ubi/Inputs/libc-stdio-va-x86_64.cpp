@@ -60,6 +60,10 @@ static void putOverflowPointer(unsigned Offset, const void *Value) {
   __builtin_memcpy(Overflow + Offset, &Value, sizeof(Value));
 }
 
+static void putOverflowLongDouble(unsigned Offset, long double Value) {
+  __builtin_memcpy(Overflow + Offset, &Value, sizeof(Value));
+}
+
 static void resetList(unsigned GpOffset, unsigned FpOffset) {
   Ap = {GpOffset, FpOffset, Overflow, RegSave};
 }
@@ -110,11 +114,20 @@ static void testVsprintf() {
   printf("vsprintf [%s] r=%d\n", VSprintfBuffer, Result);
 }
 
+static void testVprintfLongDouble() {
+  putOverflowLongDouble(0, 1.25L);
+  putOverflowLongDouble(16, 2.5L);
+  resetList(0, 48);
+  int Result = vprintf("%Lf %.1Le\n", &Ap);
+  printf("long-double-r=%d\n", Result);
+}
+
 int main() {
   testVprintf();
   testVfprintf();
   testVsnprintfOverflow();
   testVsnprintfTruncation();
   testVsprintf();
+  testVprintfLongDouble();
   return 0;
 }

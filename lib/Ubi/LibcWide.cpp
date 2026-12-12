@@ -37,9 +37,6 @@ namespace {
 /// here is byte-oriented, so each wide character occupies one unit.
 constexpr uint64_t WideUnitSize = 4;
 
-/// EILSEQ on the supported Linux targets (glibc and musl both use 84).
-constexpr int ErrnoIlseq = 84;
-
 /// The C locale conversion state is always the initial state. Use the glibc
 /// mbstate_t size when resetting a state object supplied by the guest.
 constexpr uint64_t MbStateSize = 8;

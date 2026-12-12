@@ -116,6 +116,7 @@ private:
   static constexpr int ErrnoNoMem = 12;
   static constexpr int ErrnoRange = 34;
   static constexpr int ErrnoInvalid = 22;
+  static constexpr int ErrnoIlseq = 84;
   static constexpr int ErrnoBadFd = 9;
   static constexpr int ErrnoIo = 5;
   static constexpr uint16_t CtypeUpperBit = 0x0100;

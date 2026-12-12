@@ -52,7 +52,7 @@ static const StdioVaProto StdioVaProtos[] = {
     {"vsprintf", StdioVaOp::VSprintf, CType::Int, VSprintfParams},
 };
 
-enum class VaArgClass { Integer, Pointer, Double };
+enum class VaArgClass { Integer, Pointer, Double, LongDouble };
 
 /// The C-level type of the next variadic argument.
 struct VaArgType {
@@ -77,6 +77,7 @@ struct FormatTypes {
   VaArgType Size;
   VaArgType Pointer;
   VaArgType Double;
+  VaArgType LongDouble;
 };
 
 enum class FormatParseStatus { Continue, Poison };
@@ -115,6 +116,17 @@ static AnyValue addPtr(const AnyValue &Ptr, uint64_t Offset) {
       Address + APInt(Address.getBitWidth(), Offset)));
 }
 
+static Type *getLongDoubleType(const TargetABI &ABI, LLVMContext &LLCtx) {
+  const fltSemantics &Sem = ABI.getLongDoubleFormat();
+  if (&Sem == &APFloat::x87DoubleExtended())
+    return Type::getX86_FP80Ty(LLCtx);
+  if (&Sem == &APFloat::IEEEquad())
+    return Type::getFP128Ty(LLCtx);
+  if (&Sem == &APFloat::IEEEdouble())
+    return Type::getDoubleTy(LLCtx);
+  return nullptr;
+}
+
 static std::optional<VaListKind> getVaListKind(const Context &Ctx) {
   Triple T(Ctx.getTargetTriple());
   if (T.getArch() == Triple::UnknownArch)
@@ -142,8 +154,9 @@ namespace {
 /// like the target's va_arg lowering does.
 class StdioVaListReader {
 public:
-  StdioVaListReader(VaListKind Kind, StringRef Name, ExecutorBase &Exec)
-      : Kind(Kind), Name(Name), Exec(Exec) {}
+  StdioVaListReader(VaListKind Kind, StringRef Name, Type *LongDoubleTy,
+                    ExecutorBase &Exec)
+      : Kind(Kind), Name(Name), LongDoubleTy(LongDoubleTy), Exec(Exec) {}
 
   /// Reads the x86_64 __va_list_tag pointed to by \p Ap.
   bool initializeX86(const AnyValue &Ap) {
@@ -191,6 +204,10 @@ private:
     Context &Ctx = Exec.getContext();
     LLVMContext &LLCtx = Ctx.getContext();
 
+    // x86 long double is passed in memory, not in an FP register.
+    if (ArgType.Kind == VaArgClass::LongDouble)
+      return consumeX86Overflow(ArgType);
+
     Type *ValueTy = nullptr;
     switch (ArgType.Kind) {
     case VaArgClass::Integer:
@@ -202,6 +219,8 @@ private:
     case VaArgClass::Double:
       ValueTy = Type::getDoubleTy(LLCtx);
       break;
+    case VaArgClass::LongDouble:
+      llvm_unreachable("long double is consumed from memory");
     }
 
     if (ArgType.Kind == VaArgClass::Double) {
@@ -245,6 +264,9 @@ private:
     case VaArgClass::Double:
       ValueTy = Type::getDoubleTy(LLCtx);
       break;
+    case VaArgClass::LongDouble:
+      ValueTy = LongDoubleTy;
+      break;
     }
 
     // Stack arguments are placed in eightbytes. Eight-byte accesses are
@@ -262,7 +284,8 @@ private:
     if (Value.isPoison())
       return std::nullopt;
 
-    OverflowArgArea = addPtr(OverflowArgArea, 8);
+    OverflowArgArea =
+        addPtr(OverflowArgArea, alignTo(ArgType.Size, uint64_t(8)));
     storeX86State();
     return Value;
   }
@@ -294,6 +317,9 @@ private:
     case VaArgClass::Double:
       ValueTy = Type::getDoubleTy(LLCtx);
       break;
+    case VaArgClass::LongDouble:
+      ValueTy = LongDoubleTy;
+      break;
     }
 
     AnyValue Value = Exec.load(Cursor, Align(ArgType.Align), ValueTy,
@@ -307,6 +333,7 @@ private:
 
   VaListKind Kind;
   StringRef Name;
+  Type *LongDoubleTy;
   ExecutorBase &Exec;
 
   // i386 System V state: the address of the next stack argument.
@@ -348,13 +375,35 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
       continue;
     }
 
+    size_t PositionStart = I;
+    while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
+      ++I;
+    if (I != PositionStart && I < Format.size() && Format[I] == '$') {
+      Exec.reportError()
+          << Name
+          << ": positional arguments are not supported for va_list formats.";
+      return FormatParseStatus::Poison;
+    }
+    I = PositionStart;
+
     while (I < Format.size() && StringRef("-+ #0'").contains(Format[I]))
       ++I;
 
     if (I < Format.size() && Format[I] == '*') {
+      ++I;
+      size_t WidthPositionStart = I;
+      while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
+        ++I;
+      if (I != WidthPositionStart && I < Format.size() && Format[I] == '$') {
+        Exec.reportError()
+            << Name
+            << ": positional arguments are not supported for va_list "
+               "formats.";
+        return FormatParseStatus::Poison;
+      }
+      I = WidthPositionStart;
       if (Consume(Types.Int) == FormatParseStatus::Poison)
         return FormatParseStatus::Poison;
-      ++I;
     } else {
       while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
         ++I;
@@ -363,9 +412,21 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
     if (I < Format.size() && Format[I] == '.') {
       ++I;
       if (I < Format.size() && Format[I] == '*') {
+        ++I;
+        size_t PrecisionPositionStart = I;
+        while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
+          ++I;
+        if (I != PrecisionPositionStart && I < Format.size() &&
+            Format[I] == '$') {
+          Exec.reportError()
+              << Name
+              << ": positional arguments are not supported for va_list "
+                 "formats.";
+          return FormatParseStatus::Poison;
+        }
+        I = PrecisionPositionStart;
         if (Consume(Types.Int) == FormatParseStatus::Poison)
           return FormatParseStatus::Poison;
-        ++I;
       } else {
         while (I < Format.size() && Format[I] >= '0' && Format[I] <= '9')
           ++I;
@@ -413,12 +474,9 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
     case 'G':
     case 'a':
     case 'A':
-      if (Length == "L") {
-        Exec.reportError()
-            << Name << ": long double va_list arguments are not supported.";
-        return FormatParseStatus::Poison;
-      }
-      if (Length.empty() || Length == "l")
+      if (Length == "L")
+        ArgType = &Types.LongDouble;
+      else if (Length.empty() || Length == "l")
         ArgType = &Types.Double;
       else
         return FormatParseStatus::Continue;
@@ -567,9 +625,19 @@ std::optional<AnyValue> Libc::callStdioVa(Function &Callee, CallBase &CB,
     return AnyValue::poison();
   }
 
-  FormatTypes Types{*IntVT, *LongVT, *LongLongVT, *SizeVT, *PtrVT, *DoubleVT};
+  Type *LongDoubleTy = getLongDoubleType(*ABI, Ctx.getContext());
+  if (!LongDoubleTy) {
+    Exec.reportError() << Proto->Name
+                       << ": unsupported target long double ABI.";
+    return AnyValue::poison();
+  }
+  CTypeInfo LongDoubleInfo = ABI->getLongDoubleType();
+  VaArgType LongDoubleVT{VaArgClass::LongDouble, LongDoubleInfo.Size,
+                         LongDoubleInfo.Align};
+  FormatTypes Types{*IntVT, *LongVT,   *LongLongVT, *SizeVT,
+                    *PtrVT, *DoubleVT, LongDoubleVT};
 
-  StdioVaListReader Reader(*Kind, Proto->Name, Exec);
+  StdioVaListReader Reader(*Kind, Proto->Name, LongDoubleTy, Exec);
   if (*Kind == VaListKind::X86_64SysV) {
     if (!Reader.initializeX86(Args[ApArg]))
       return AnyValue::poison();

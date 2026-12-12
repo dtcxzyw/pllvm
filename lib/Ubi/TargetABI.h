@@ -4,6 +4,7 @@
 
 #include "LibcProtos.types.inc"
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/DataLayout.h"
@@ -56,6 +57,11 @@ public:
   std::optional<CStructLayout> layout(ArrayRef<CType> Fields) const;
   bool matches(CType T, Type *Ty) const;
   bool isLittleEndian() const;
+
+  /// The target's long double format and layout. printf-family shims need
+  /// these to validate and format `%L` conversions.
+  const fltSemantics &getLongDoubleFormat() const;
+  CTypeInfo getLongDoubleType() const;
 
 private:
   TargetABI(DataLayout DL, std::shared_ptr<const clang::TargetInfo> TI,

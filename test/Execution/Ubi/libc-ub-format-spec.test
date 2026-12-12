@@ -20,7 +20,7 @@
 ; RUN: %not %pllvm --ubi --ubi-entry missing_arg %s -- 2>&1 | %FileCheck %s --check-prefix=MISSING
 ; RUN: %not %pllvm --ubi --ubi-entry bad_width_type %s -- 2>&1 | %FileCheck %s --check-prefix=WIDTHTYPE
 ; RUN: %not %pllvm --ubi --ubi-entry wide_string %s -- 2>&1 | %FileCheck %s --check-prefix=WIDE
-; RUN: %not %pllvm --ubi --ubi-entry long_double %s -- 2>&1 | %FileCheck %s --check-prefix=LDOUBLE
+; RUN: %not %pllvm --ubi --ubi-entry bad_long_double_type %s -- 2>&1 | %FileCheck %s --check-prefix=LDOUBLETYPE
 ; HASH: UB: printf: flag '#' is not valid with conversion 'd'.
 ; LLS: UB: printf: length modifier 'll' is not valid with conversion 's'.
 ; TRAIL: UB: printf: missing conversion specifier.
@@ -42,8 +42,8 @@
 ; TYPE: UB: Argument type mismatch in printf for format specifier 'd' at argument index 1.
 ; MISSING: UB: printf: not enough arguments for format specifier 'd'.
 ; WIDTHTYPE: UB: printf: dynamic width must be an int, but argument 1 is not a 32-bit or 64-bit integer.
-; WIDE: error: printf: wide-character conversion 's' is not supported.
-; LDOUBLE: error: printf: long double conversion 'f' is not supported.
+; WIDE: error: printf: wide character is not representable in the C locale.
+; LDOUBLETYPE: UB: Argument type mismatch in printf for format specifier 'f' at argument index 1.
 
 @str = private constant [6 x i8] c"hello\00"
 @n = global i32 0
@@ -205,7 +205,7 @@ entry:
   ret i32 0
 }
 
-define i32 @long_double() {
+define i32 @bad_long_double_type() {
 entry:
   %r = call i32 (ptr, ...) @printf(ptr @fmt_ldouble, double 1.5)
   ret i32 0

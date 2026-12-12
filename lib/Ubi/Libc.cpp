@@ -15,6 +15,7 @@
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Support/SwapByteOrder.h"
 
 #include <chrono>
 #include <climits>
@@ -427,6 +428,58 @@ static std::optional<FormatIntTarget> getFormatIntTarget(const TargetABI &ABI,
 
 static bool isDecimalDigit(char C) { return C >= '0' && C <= '9'; }
 
+/// Convert a guest floating-point value to the host long double when the host
+/// representation can hold it exactly. Long double formatting is delegated to
+/// the host printf, so the guest and host representations must agree.
+static bool convertToHostLongDouble(const APFloat &Value, long double &Result) {
+  if (!sys::IsLittleEndianHost)
+    return false;
+
+  const fltSemantics &Sem = Value.getSemantics();
+  alignas(16) unsigned char Buffer[sizeof(long double)] = {};
+
+  if (&Sem == &APFloat::x87DoubleExtended() &&
+      std::numeric_limits<long double>::digits == 64 &&
+      sizeof(long double) >= 10) {
+    APInt Bits = Value.bitcastToAPInt();
+    std::memcpy(Buffer, Bits.getRawData(), 10);
+    std::memcpy(&Result, Buffer, sizeof(long double));
+    return true;
+  }
+
+  if (&Sem == &APFloat::IEEEquad() &&
+      std::numeric_limits<long double>::digits == 113 &&
+      sizeof(long double) == 16) {
+    APInt Bits = Value.bitcastToAPInt();
+    std::memcpy(Buffer, Bits.getRawData(), 16);
+    std::memcpy(&Result, Buffer, sizeof(long double));
+    return true;
+  }
+
+  if (&Sem == &APFloat::IEEEdouble()) {
+    Result = Value.convertToDouble();
+    return true;
+  }
+
+  // An x87 value fits exactly in an IEEE quad host long double.
+  if (&Sem == &APFloat::x87DoubleExtended() &&
+      std::numeric_limits<long double>::digits == 113 &&
+      sizeof(long double) == 16) {
+    APFloat Converted(Value);
+    bool LosesInfo = false;
+    Converted.convert(APFloat::IEEEquad(), APFloat::rmNearestTiesToEven,
+                      &LosesInfo);
+    if (!LosesInfo) {
+      APInt Bits = Converted.bitcastToAPInt();
+      std::memcpy(Buffer, Bits.getRawData(), 16);
+      std::memcpy(&Result, Buffer, sizeof(long double));
+      return true;
+    }
+  }
+
+  return false;
+}
+
 std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
                                        unsigned FormatArg, ExecutorBase &Exec,
                                        std::string &Output) {
@@ -486,49 +539,77 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     return true;
   };
 
-  auto NextArgument = [&](char Specifier) -> const AnyValue * {
-    if (ArgIndex >= Args.size()) {
-      Exec.reportImmediateUB()
-          << "printf: not enough arguments for format specifier '" << Specifier
-          << "'.";
-      return nullptr;
+  auto NextArgument = [&](char Specifier,
+                          std::optional<unsigned> Position =
+                              std::nullopt) -> const AnyValue * {
+    unsigned Index;
+    if (Position) {
+      if (*Position == 0 ||
+          static_cast<uint64_t>(*Position) > Args.size() - FormatArg - 1) {
+        Exec.reportImmediateUB() << "printf: positional argument " << *Position
+                                 << " is out of range.";
+        return nullptr;
+      }
+      Index = FormatArg + *Position;
+    } else {
+      if (ArgIndex >= Args.size()) {
+        Exec.reportImmediateUB()
+            << "printf: not enough arguments for format specifier '"
+            << Specifier << "'.";
+        return nullptr;
+      }
+      Index = ArgIndex;
     }
-    const AnyValue &Arg = Args[ArgIndex++];
+    ArgIndex = Index + 1;
+    const AnyValue &Arg = Args[Index];
     if (Arg.isPoison()) {
       Exec.reportImmediateUB()
           << "Poison argument passed to printf for format specifier '"
-          << Specifier << "' at argument index " << (ArgIndex - 1) << ".";
+          << Specifier << "' at argument index " << Index << ".";
       return nullptr;
     }
     return &Arg;
   };
 
-  auto TakeIntArgument = [&](StringRef What, int64_t &Value) -> bool {
-    if (ArgIndex >= Args.size()) {
-      Exec.reportImmediateUB()
-          << "printf: not enough arguments for " << What << ".";
-      return false;
+  auto TakeIntArgument = [&](StringRef What, int64_t &Value,
+                             std::optional<unsigned> Position =
+                                 std::nullopt) -> bool {
+    unsigned Index;
+    if (Position) {
+      if (*Position == 0 ||
+          static_cast<uint64_t>(*Position) > Args.size() - FormatArg - 1) {
+        Exec.reportImmediateUB() << "printf: positional argument " << *Position
+                                 << " is out of range.";
+        return false;
+      }
+      Index = FormatArg + *Position;
+    } else {
+      if (ArgIndex >= Args.size()) {
+        Exec.reportImmediateUB()
+            << "printf: not enough arguments for " << What << ".";
+        return false;
+      }
+      Index = ArgIndex;
     }
-    const AnyValue &Arg = Args[ArgIndex++];
+    ArgIndex = Index + 1;
+    const AnyValue &Arg = Args[Index];
     if (Arg.isPoison()) {
-      Exec.reportImmediateUB()
-          << "printf: poison argument for " << What << " at argument index "
-          << (ArgIndex - 1) << ".";
+      Exec.reportImmediateUB() << "printf: poison argument for " << What
+                               << " at argument index " << Index << ".";
       return false;
     }
     if (!Arg.isInteger() || (Arg.asInteger().getBitWidth() != 32 &&
                              Arg.asInteger().getBitWidth() != 64)) {
       Exec.reportImmediateUB()
-          << "printf: " << What << " must be an int, but argument "
-          << (ArgIndex - 1) << " is not a 32-bit or 64-bit integer.";
+          << "printf: " << What << " must be an int, but argument " << Index
+          << " is not a 32-bit or 64-bit integer.";
       return false;
     }
     int64_t Raw = Arg.asInteger().getSExtValue();
     if (Raw < std::numeric_limits<int>::min() ||
         Raw > std::numeric_limits<int>::max()) {
-      Exec.reportImmediateUB()
-          << "printf: " << What << " argument " << (ArgIndex - 1)
-          << " is not representable as int.";
+      Exec.reportImmediateUB() << "printf: " << What << " argument " << Index
+                               << " is not representable as int.";
       return false;
     }
     Value = Raw;
@@ -541,7 +622,41 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
         << Specifier << "' at argument index " << (ArgIndex - 1) << ".";
   };
 
-  for (size_t I = 0; I < Format.size();) {
+  size_t I = 0;
+
+  /// Parses an optional POSIX argument position such as the `2$` in
+  /// `%2$d`. If the digits are not followed by '$', they are left for the
+  /// width parser.
+  auto ParsePosition = [&](std::optional<unsigned> &Position) -> bool {
+    size_t Start = I;
+    uint64_t Value = 0;
+    bool Digits = false;
+    while (I < Format.size() && isDecimalDigit(Format[I])) {
+      Digits = true;
+      unsigned Digit = static_cast<unsigned>(Format[I] - '0');
+      if (Value > (UINT_MAX - Digit) / 10) {
+        Exec.reportImmediateUB()
+            << "printf: positional argument index is too large.";
+        return false;
+      }
+      Value = Value * 10 + Digit;
+      ++I;
+    }
+    if (!Digits || I >= Format.size() || Format[I] != '$') {
+      I = Start;
+      Position.reset();
+      return true;
+    }
+    if (Value == 0) {
+      Exec.reportImmediateUB() << "printf: argument position 0 is invalid.";
+      return false;
+    }
+    ++I;
+    Position = static_cast<unsigned>(Value);
+    return true;
+  };
+
+  for (; I < Format.size();) {
     if (Format[I] != '%') {
       size_t End = I + 1;
       while (End < Format.size() && Format[End] != '%')
@@ -559,6 +674,10 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
       ++I;
       continue;
     }
+
+    std::optional<unsigned> ValuePosition;
+    if (!ParsePosition(ValuePosition))
+      return std::nullopt;
 
     bool Minus = false;
     bool Plus = false;
@@ -590,8 +709,11 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     if (I < Format.size() && Format[I] == '*') {
       HasWidth = true;
       ++I;
+      std::optional<unsigned> WidthPosition;
+      if (!ParsePosition(WidthPosition))
+        return std::nullopt;
       int64_t Width = 0;
-      if (!TakeIntArgument("dynamic width", Width))
+      if (!TakeIntArgument("dynamic width", Width, WidthPosition))
         return std::nullopt;
       if (Width < 0) {
         Minus = true;
@@ -615,8 +737,11 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
       ++I;
       if (I < Format.size() && Format[I] == '*') {
         ++I;
+        std::optional<unsigned> PrecisionPosition;
+        if (!ParsePosition(PrecisionPosition))
+          return std::nullopt;
         int64_t Precision = 0;
-        if (!TakeIntArgument("dynamic precision", Precision))
+        if (!TakeIntArgument("dynamic precision", Precision, PrecisionPosition))
           return std::nullopt;
         // A negative precision is treated as if it were omitted.
         if (Precision < 0)
@@ -650,10 +775,6 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     }
 
     char Specifier = Format[I++];
-    if (Specifier == '$') {
-      Exec.reportError() << "printf: positional arguments are not supported.";
-      return std::nullopt;
-    }
     if (Specifier == '%') {
       Exec.reportImmediateUB()
           << "printf: '%' conversion does not allow modifiers.";
@@ -691,17 +812,6 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
       Exec.reportImmediateUB()
           << "printf: length modifier '" << Length
           << "' is not valid with conversion '" << Specifier << "'.";
-      return std::nullopt;
-    }
-
-    if (IsFloat && Length == "L") {
-      Exec.reportError() << "printf: long double conversion '" << Specifier
-                         << "' is not supported.";
-      return std::nullopt;
-    }
-    if ((IsChar || IsString) && Length == "l") {
-      Exec.reportError() << "printf: wide-character conversion '" << Specifier
-                         << "' is not supported.";
       return std::nullopt;
     }
 
@@ -775,7 +885,7 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
         Exec.reportError() << "printf: unsupported '%n' destination type.";
         return std::nullopt;
       }
-      const AnyValue *Arg = NextArgument(Specifier);
+      const AnyValue *Arg = NextArgument(Specifier, ValuePosition);
       if (!Arg)
         return std::nullopt;
       if (!Arg->isPointer()) {
@@ -804,7 +914,7 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
       continue;
     }
 
-    const AnyValue *Arg = NextArgument(Specifier);
+    const AnyValue *Arg = NextArgument(Specifier, ValuePosition);
     if (!Arg)
       return std::nullopt;
 
@@ -891,15 +1001,42 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
         TypeMismatch(Specifier);
         return std::nullopt;
       }
-      int Value = static_cast<unsigned char>(Arg->asInteger().getZExtValue());
+      uint64_t Wide = Arg->asInteger().getZExtValue();
+      if (Length == "l" && Wide > 0xFF) {
+        setErrno(ErrnoIlseq);
+        Exec.reportError() << "printf: wide character is not representable "
+                              "in the C locale.";
+        return std::nullopt;
+      }
+      int Value = static_cast<unsigned char>(Wide);
       if (!Print(Clean + Specifier, Value))
         return std::nullopt;
       continue;
     }
 
     if (IsFloat) {
-      if (!Arg->isFloat() ||
-          &Arg->asFloat().getSemantics() != &APFloat::IEEEdouble()) {
+      if (!Arg->isFloat()) {
+        TypeMismatch(Specifier);
+        return std::nullopt;
+      }
+      if (Length == "L") {
+        if (!ABI ||
+            &Arg->asFloat().getSemantics() != &ABI->getLongDoubleFormat()) {
+          TypeMismatch(Specifier);
+          return std::nullopt;
+        }
+        long double Value;
+        if (!convertToHostLongDouble(Arg->asFloat(), Value)) {
+          Exec.reportError()
+              << "printf: cannot represent long double conversion '"
+              << Specifier << "' on the host.";
+          return std::nullopt;
+        }
+        if (!Print(Clean + "L" + Specifier, Value))
+          return std::nullopt;
+        continue;
+      }
+      if (&Arg->asFloat().getSemantics() != &APFloat::IEEEdouble()) {
         TypeMismatch(Specifier);
         return std::nullopt;
       }
@@ -927,8 +1064,33 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
         TypeMismatch(Specifier);
         return std::nullopt;
       }
-      if (!checkNonNullPointer(*Arg, "printf", "'%s' argument", Exec, Ctx))
+      if (!checkNonNullPointer(
+              *Arg, "printf",
+              Length == "l" ? "'%ls' argument" : "'%s' argument", Exec, Ctx))
         return std::nullopt;
+      if (Length == "l") {
+        Type *WideTy = Type::getInt32Ty(Ctx.getContext());
+        std::string WideText;
+        for (uint64_t Offset = 0;; Offset += 4) {
+          AnyValue Unit = Exec.load(addToPointer(Arg->asPointer(), Offset),
+                                    Align(4), WideTy, /*NoUndef=*/true);
+          if (!Unit.isInteger())
+            return std::nullopt;
+          uint64_t Wide = Unit.asInteger().getZExtValue();
+          if (Wide == 0)
+            break;
+          if (Wide > 0xFF) {
+            setErrno(ErrnoIlseq);
+            Exec.reportError() << "printf: wide character is not "
+                                  "representable in the C locale.";
+            return std::nullopt;
+          }
+          WideText.push_back(static_cast<char>(Wide));
+        }
+        if (!Print(Clean + "s", WideText.c_str()))
+          return std::nullopt;
+        continue;
+      }
       auto Str = Exec.readCString(Arg->asPointer());
       if (!Str)
         return std::nullopt;

@@ -31,6 +31,11 @@ static void putDouble(unsigned Index, double Value) {
   __builtin_memcpy(&Stack[Index], &Value, sizeof(Value));
 }
 
+static void putLongDouble(unsigned Offset, long double Value) {
+  __builtin_memcpy(reinterpret_cast<char *>(Stack) + Offset, &Value,
+                   sizeof(Value));
+}
+
 int main() {
   putInt(0, 42);
   putPointer(1, "i386");
@@ -49,5 +54,10 @@ int main() {
   static const char *TruncFormat = "abcdef";
   Result = vsnprintf(Buffer, 5, TruncFormat, static_cast<void *>(Stack));
   printf("i386 trunc r=%d buf=[%s]\n", Result, Buffer);
+
+  putLongDouble(0, 1.25L);
+  putLongDouble(12, 2.5L);
+  Result = vprintf("%Lf %.1Le\n", reinterpret_cast<char *>(Stack));
+  printf("i386 long-double-r=%d\n", Result);
   return 0;
 }

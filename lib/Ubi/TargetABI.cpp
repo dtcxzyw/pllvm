@@ -157,4 +157,12 @@ std::optional<CStructLayout> TargetABI::layout(ArrayRef<CType> Fields) const {
 
 bool TargetABI::isLittleEndian() const { return DL.isLittleEndian(); }
 
+const fltSemantics &TargetABI::getLongDoubleFormat() const {
+  return TI->getLongDoubleFormat();
+}
+
+CTypeInfo TargetABI::getLongDoubleType() const {
+  return CTypeInfo{TI->getLongDoubleWidth() / 8, TI->getLongDoubleAlign() / 8};
+}
+
 } // namespace pllvm::ubi
