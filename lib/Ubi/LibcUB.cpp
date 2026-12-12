@@ -84,6 +84,17 @@ bool checkStrftimeFormat(StringRef Format, StringRef Function,
       return false;
     }
 
+    // GNU strftime accepts padding and case flags before the conversion.
+    while (I != Format.size() && StringRef("-_0^#").contains(Format[I]))
+      ++I;
+    while (I != Format.size() && Format[I] >= '0' && Format[I] <= '9')
+      ++I;
+    if (I == Format.size()) {
+      Exec.reportImmediateUB()
+          << Function << ": format string ends before a conversion.";
+      return false;
+    }
+
     char Conversion = Format[I];
     if (Conversion == 'E' || Conversion == 'O') {
       char Modifier = Conversion;
