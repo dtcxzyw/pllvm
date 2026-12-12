@@ -57,6 +57,7 @@ add_library(pllvmUbi STATIC
   LibcTermios.cpp
   LibcStdlib.cpp
   LibcTime.cpp
+  LibcUB.cpp
   LibcUio.cpp
   LibcUnistd.cpp
   TargetABI.cpp
