@@ -41,6 +41,19 @@ public:
        llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
 
 private:
+  std::optional<llvm::ubi::AnyValue>
+  callStat(llvm::Function &Callee, llvm::CallBase &CB,
+           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callDirent(llvm::Function &Callee, llvm::CallBase &CB,
+             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+             llvm::ubi::ExecutorBase &Exec);
+  std::optional<llvm::ubi::AnyValue>
+  callMath(llvm::Function &Callee, llvm::CallBase &CB,
+           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
+           llvm::ubi::ExecutorBase &Exec);
+
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
   static constexpr int ErrnoRange = 34;
@@ -555,6 +568,8 @@ private:
   uint32_t RandState = 1;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> TmLocalObj;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> TmGmObj;
+  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> DirentBuf;
+  llvm::DenseMap<uint64_t, void *> Dirs;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeBTable;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeLowerTable;
   llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeUpperTable;

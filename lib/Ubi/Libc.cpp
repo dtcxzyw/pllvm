@@ -801,326 +801,336 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
                                    ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
   const LibcEntry *Entry = lookupLibcEntry(Callee.getName());
-  if (!Entry || !ABI || !matches(*ABI, *Entry, CB.getFunctionType()))
-    return std::nullopt;
+  if (Entry) {
+    if (!ABI || !matches(*ABI, *Entry, CB.getFunctionType()))
+      return std::nullopt;
 
-  if (Entry->Func == LibcFunc::ClockGetTime && !ABI->getCType(CType::TimeT))
-    return std::nullopt;
+    if (Entry->Func == LibcFunc::ClockGetTime && !ABI->getCType(CType::TimeT))
+      return std::nullopt;
 
-  if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
-    return Poison;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
 
-  switch (Entry->Func) {
-  case LibcFunc::ClockGetTime:
-    return clockGetTime(Args, Exec, /*Time64=*/false);
-  case LibcFunc::ClockGetTime64:
-    return clockGetTime(Args, Exec, /*Time64=*/true);
-  case LibcFunc::ErrnoLocation:
-    return errnoLocation(Args, Exec);
-  case LibcFunc::Strerror:
-    return strerror(Args, Exec);
-  case LibcFunc::Perror:
-    return perror(Args, Exec);
-  case LibcFunc::Strlen:
-    return strlen(Args, Exec);
-  case LibcFunc::Strnlen:
-    return strnlen(Args, Exec);
-  case LibcFunc::Strcmp:
-    return strcmp(Args, Exec);
-  case LibcFunc::Strncmp:
-    return strncmp(Args, Exec);
-  case LibcFunc::Strcpy:
-    return strcpy(Args, Exec);
-  case LibcFunc::Strncpy:
-    return strncpy(Args, Exec);
-  case LibcFunc::Strcat:
-    return strcat(Args, Exec);
-  case LibcFunc::Strncat:
-    return strncat(Args, Exec);
-  case LibcFunc::Strchr:
-    return strchr(Args, Exec);
-  case LibcFunc::Strrchr:
-    return strrchr(Args, Exec);
-  case LibcFunc::Strstr:
-    return strstr(Args, Exec);
-  case LibcFunc::Memcmp:
-    return memcmp(Args, Exec);
-  case LibcFunc::Memchr:
-    return memchr(Args, Exec);
-  case LibcFunc::Strdup:
-    return strdup(Args, Exec);
-  case LibcFunc::Strspn:
-    return strspn(Args, Exec);
-  case LibcFunc::Strcspn:
-    return strcspn(Args, Exec);
-  case LibcFunc::Strpbrk:
-    return strpbrk(Args, Exec);
-  case LibcFunc::Strndup:
-    return strndup(Args, Exec);
-  case LibcFunc::Strcoll:
-    return strcoll(Args, Exec);
-  case LibcFunc::Realloc:
-    return realloc(Args, Exec);
-  case LibcFunc::Clock:
-    return clock(Args, Exec);
-  case LibcFunc::Time:
-    return time(Args, Exec);
-  case LibcFunc::GetTimeOfDay:
-    return gettimeofday(Args, Exec);
-  case LibcFunc::Strtol:
-    return strtol(Args, Exec);
-  case LibcFunc::Strtoul:
-    return strtoul(Args, Exec);
-  case LibcFunc::Strtoll:
-    return strtoll(Args, Exec);
-  case LibcFunc::Strtoull:
-    return strtoull(Args, Exec);
-  case LibcFunc::Strtod:
-    return strtod(Args, Exec);
-  case LibcFunc::Strtof:
-    return strtof(Args, Exec);
-  case LibcFunc::Atoi:
-    return atoi(Args, Exec);
-  case LibcFunc::Atol:
-    return atol(Args, Exec);
-  case LibcFunc::Getenv:
-    return getenv(Args, Exec);
-  case LibcFunc::Setenv:
-    return setenv(Args, Exec);
-  case LibcFunc::Unsetenv:
-    return unsetenv(Args, Exec);
-  case LibcFunc::Open:
-    return open(Args, Exec);
-  case LibcFunc::Close:
-    return close(Args, Exec);
-  case LibcFunc::Read:
-    return read(Args, Exec);
-  case LibcFunc::Write:
-    return write(Args, Exec);
-  case LibcFunc::Lseek:
-    return lseek(Args, Exec);
-  case LibcFunc::Access:
-    return access(Args, Exec);
-  case LibcFunc::Unlink:
-    return unlink(Args, Exec);
-  case LibcFunc::Rename:
-    return rename(Args, Exec);
-  case LibcFunc::Getcwd:
-    return getcwd(Args, Exec);
-  case LibcFunc::Chdir:
-    return chdir(Args, Exec);
-  case LibcFunc::Getpid:
-    return getpid(Args, Exec);
-  case LibcFunc::Isatty:
-    return isatty(Args, Exec);
-  case LibcFunc::Dup:
-    return dup(Args, Exec);
-  case LibcFunc::Dup2:
-    return dup2(Args, Exec);
-  case LibcFunc::Pipe:
-    return pipe(Args, Exec);
-  case LibcFunc::Fsync:
-    return fsync(Args, Exec);
-  case LibcFunc::Ftruncate:
-    return ftruncate(Args, Exec);
-  case LibcFunc::Truncate:
-    return truncate(Args, Exec);
-  case LibcFunc::Readlink:
-    return readlink(Args, Exec);
-  case LibcFunc::Symlink:
-    return symlink(Args, Exec);
-  case LibcFunc::Link:
-    return link(Args, Exec);
-  case LibcFunc::Remove:
-    return remove(Args, Exec);
-  case LibcFunc::Mkdir:
-    return mkdir(Args, Exec);
-  case LibcFunc::Rmdir:
-    return rmdir(Args, Exec);
-  case LibcFunc::Chmod:
-    return chmod(Args, Exec);
-  case LibcFunc::Fchmod:
-    return fchmod(Args, Exec);
-  case LibcFunc::Umask:
-    return umask(Args, Exec);
-  case LibcFunc::Getuid:
-    return getuid(Args, Exec);
-  case LibcFunc::Geteuid:
-    return geteuid(Args, Exec);
-  case LibcFunc::Getgid:
-    return getgid(Args, Exec);
-  case LibcFunc::Getegid:
-    return getegid(Args, Exec);
-  case LibcFunc::Getppid:
-    return getppid(Args, Exec);
-  case LibcFunc::Nanosleep:
-    return nanosleep(Args, Exec);
-  case LibcFunc::Sleep:
-    return sleep(Args, Exec);
-  case LibcFunc::Usleep:
-    return usleep(Args, Exec);
-  case LibcFunc::ClockGetRes:
-    return clockGetRes(Args, Exec);
-  case LibcFunc::Localtime:
-    return localtime(Args, Exec);
-  case LibcFunc::Gmtime:
-    return gmtime(Args, Exec);
-  case LibcFunc::LocaltimeR:
-    return localtimeR(Args, Exec);
-  case LibcFunc::GmtimeR:
-    return gmtimeR(Args, Exec);
-  case LibcFunc::Mktime:
-    return mktime(Args, Exec);
-  case LibcFunc::Timegm:
-    return timegm(Args, Exec);
-  case LibcFunc::Strftime:
-    return strftime(Args, Exec);
-  case LibcFunc::Difftime:
-    return difftime(Args, Exec);
-  case LibcFunc::ClockNanosleep:
-    return clockNanosleep(Args, Exec);
-  case LibcFunc::Getopt:
-    return getopt(Args, Exec);
-  case LibcFunc::GetoptLong:
-    return getoptLong(Args, Exec);
-  case LibcFunc::GetoptLongOnly:
-    return getoptLongOnly(Args, Exec);
-  case LibcFunc::Fcntl:
-    return fcntl(Args, Exec);
-  case LibcFunc::Sysconf:
-    return sysconf(Args, Exec);
-  case LibcFunc::Uname:
-    return uname(Args, Exec);
-  case LibcFunc::AssertFail:
-    return assertFail(Args, Exec);
-  case LibcFunc::Fseek:
-    return fseek(Args, Exec);
-  case LibcFunc::Ftell:
-    return ftell(Args, Exec);
-  case LibcFunc::Rewind:
-    return rewind(Args, Exec);
-  case LibcFunc::Setvbuf:
-    return setvbuf(Args, Exec);
-  case LibcFunc::Freopen:
-    return freopen(Args, Exec);
-  case LibcFunc::Getline:
-    return getline(Args, Exec);
-  case LibcFunc::Getdelim:
-    return getdelim(Args, Exec);
-  case LibcFunc::Strtok:
-    return strtok(Args, Exec);
-  case LibcFunc::StrtokR:
-    return strtokR(Args, Exec);
-  case LibcFunc::Strcasecmp:
-    return strcasecmp(Args, Exec);
-  case LibcFunc::Strncasecmp:
-    return strncasecmp(Args, Exec);
-  case LibcFunc::Memmem:
-    return memmem(Args, Exec);
-  case LibcFunc::Memrchr:
-    return memrchr(Args, Exec);
-  case LibcFunc::Strsep:
-    return strsep(Args, Exec);
-  case LibcFunc::Rand:
-    return rand(Args, Exec);
-  case LibcFunc::Srand:
-    return srand(Args, Exec);
-  case LibcFunc::Random:
-    return random(Args, Exec);
-  case LibcFunc::Srandom:
-    return srandom(Args, Exec);
-  case LibcFunc::Abs:
-    return abs(Args, Exec);
-  case LibcFunc::Labs:
-    return labs(Args, Exec);
-  case LibcFunc::Llabs:
-    return llabs(Args, Exec);
-  case LibcFunc::AlignedAlloc:
-    return alignedAlloc(Args, Exec);
-  case LibcFunc::PosixMemalign:
-    return posixMemalign(Args, Exec);
-  case LibcFunc::Reallocarray:
-    return reallocarray(Args, Exec);
-  case LibcFunc::CtypeBLoc:
-    return ctypeBLoc(Args, Exec);
-  case LibcFunc::CtypeTolowerLoc:
-    return ctypeTolowerLoc(Args, Exec);
-  case LibcFunc::CtypeToupperLoc:
-    return ctypeToupperLoc(Args, Exec);
-  case LibcFunc::CtypeGetMbCurMax:
-    return ctypeGetMbCurMax(Args, Exec);
-  case LibcFunc::Tolower:
-    return tolower(Args, Exec);
-  case LibcFunc::Toupper:
-    return toupper(Args, Exec);
-  case LibcFunc::Isalpha:
-    return ctypeTest(Args, Exec, CtypeAlphaBit);
-  case LibcFunc::Isdigit:
-    return ctypeTest(Args, Exec, CtypeDigitBit);
-  case LibcFunc::Isspace:
-    return ctypeTest(Args, Exec, CtypeSpaceBit);
-  case LibcFunc::Isupper:
-    return ctypeTest(Args, Exec, CtypeUpperBit);
-  case LibcFunc::Islower:
-    return ctypeTest(Args, Exec, CtypeLowerBit);
-  case LibcFunc::Isalnum:
-    return ctypeTest(Args, Exec, CtypeAlnumBit);
-  case LibcFunc::Isxdigit:
-    return ctypeTest(Args, Exec, CtypeXDigitBit);
-  case LibcFunc::Ispunct:
-    return ctypeTest(Args, Exec, CtypePunctBit);
-  case LibcFunc::Isprint:
-    return ctypeTest(Args, Exec, CtypePrintBit);
-  case LibcFunc::Isgraph:
-    return ctypeTest(Args, Exec, CtypeGraphBit);
-  case LibcFunc::Iscntrl:
-    return ctypeTest(Args, Exec, CtypeCntrlBit);
-  case LibcFunc::Isblank:
-    return ctypeTest(Args, Exec, CtypeBlankBit);
-  case LibcFunc::Isascii:
-    return isascii(Args, Exec);
-  case LibcFunc::Toascii:
-    return toascii(Args, Exec);
-  case LibcFunc::Printf:
-    return printf(Args, Exec);
-  case LibcFunc::Fprintf:
-    return fprintf(Args, Exec);
-  case LibcFunc::Snprintf:
-    return snprintf(Args, Exec);
-  case LibcFunc::Sprintf:
-    return sprintf(Args, Exec);
-  case LibcFunc::Fopen:
-    return fopen(Args, Exec);
-  case LibcFunc::Fclose:
-    return fclose(Args, Exec);
-  case LibcFunc::Fflush:
-    return fflush(Args, Exec);
-  case LibcFunc::Fileno:
-    return fileno(Args, Exec);
-  case LibcFunc::Fread:
-    return fread(Args, Exec);
-  case LibcFunc::Fgets:
-    return fgets(Args, Exec);
-  case LibcFunc::Fgetc:
-    return fgetc(Args, Exec);
-  case LibcFunc::Feof:
-    return feof(Args, Exec);
-  case LibcFunc::Ferror:
-    return ferror(Args, Exec);
-  case LibcFunc::Ungetc:
-    return ungetc(Args, Exec);
-  case LibcFunc::Puts:
-    return puts(Args, Exec);
-  case LibcFunc::Fputc:
-    return fputc(Args, Exec);
-  case LibcFunc::Fputs:
-    return fputs(Args, Exec);
-  case LibcFunc::Fwrite:
-    return fwrite(Args, Exec);
-  case LibcFunc::Putchar:
-    return putchar(Args, Exec);
+    switch (Entry->Func) {
+    case LibcFunc::ClockGetTime:
+      return clockGetTime(Args, Exec, /*Time64=*/false);
+    case LibcFunc::ClockGetTime64:
+      return clockGetTime(Args, Exec, /*Time64=*/true);
+    case LibcFunc::ErrnoLocation:
+      return errnoLocation(Args, Exec);
+    case LibcFunc::Strerror:
+      return strerror(Args, Exec);
+    case LibcFunc::Perror:
+      return perror(Args, Exec);
+    case LibcFunc::Strlen:
+      return strlen(Args, Exec);
+    case LibcFunc::Strnlen:
+      return strnlen(Args, Exec);
+    case LibcFunc::Strcmp:
+      return strcmp(Args, Exec);
+    case LibcFunc::Strncmp:
+      return strncmp(Args, Exec);
+    case LibcFunc::Strcpy:
+      return strcpy(Args, Exec);
+    case LibcFunc::Strncpy:
+      return strncpy(Args, Exec);
+    case LibcFunc::Strcat:
+      return strcat(Args, Exec);
+    case LibcFunc::Strncat:
+      return strncat(Args, Exec);
+    case LibcFunc::Strchr:
+      return strchr(Args, Exec);
+    case LibcFunc::Strrchr:
+      return strrchr(Args, Exec);
+    case LibcFunc::Strstr:
+      return strstr(Args, Exec);
+    case LibcFunc::Memcmp:
+      return memcmp(Args, Exec);
+    case LibcFunc::Memchr:
+      return memchr(Args, Exec);
+    case LibcFunc::Strdup:
+      return strdup(Args, Exec);
+    case LibcFunc::Strspn:
+      return strspn(Args, Exec);
+    case LibcFunc::Strcspn:
+      return strcspn(Args, Exec);
+    case LibcFunc::Strpbrk:
+      return strpbrk(Args, Exec);
+    case LibcFunc::Strndup:
+      return strndup(Args, Exec);
+    case LibcFunc::Strcoll:
+      return strcoll(Args, Exec);
+    case LibcFunc::Realloc:
+      return realloc(Args, Exec);
+    case LibcFunc::Clock:
+      return clock(Args, Exec);
+    case LibcFunc::Time:
+      return time(Args, Exec);
+    case LibcFunc::GetTimeOfDay:
+      return gettimeofday(Args, Exec);
+    case LibcFunc::Strtol:
+      return strtol(Args, Exec);
+    case LibcFunc::Strtoul:
+      return strtoul(Args, Exec);
+    case LibcFunc::Strtoll:
+      return strtoll(Args, Exec);
+    case LibcFunc::Strtoull:
+      return strtoull(Args, Exec);
+    case LibcFunc::Strtod:
+      return strtod(Args, Exec);
+    case LibcFunc::Strtof:
+      return strtof(Args, Exec);
+    case LibcFunc::Atoi:
+      return atoi(Args, Exec);
+    case LibcFunc::Atol:
+      return atol(Args, Exec);
+    case LibcFunc::Getenv:
+      return getenv(Args, Exec);
+    case LibcFunc::Setenv:
+      return setenv(Args, Exec);
+    case LibcFunc::Unsetenv:
+      return unsetenv(Args, Exec);
+    case LibcFunc::Open:
+      return open(Args, Exec);
+    case LibcFunc::Close:
+      return close(Args, Exec);
+    case LibcFunc::Read:
+      return read(Args, Exec);
+    case LibcFunc::Write:
+      return write(Args, Exec);
+    case LibcFunc::Lseek:
+      return lseek(Args, Exec);
+    case LibcFunc::Access:
+      return access(Args, Exec);
+    case LibcFunc::Unlink:
+      return unlink(Args, Exec);
+    case LibcFunc::Rename:
+      return rename(Args, Exec);
+    case LibcFunc::Getcwd:
+      return getcwd(Args, Exec);
+    case LibcFunc::Chdir:
+      return chdir(Args, Exec);
+    case LibcFunc::Getpid:
+      return getpid(Args, Exec);
+    case LibcFunc::Isatty:
+      return isatty(Args, Exec);
+    case LibcFunc::Dup:
+      return dup(Args, Exec);
+    case LibcFunc::Dup2:
+      return dup2(Args, Exec);
+    case LibcFunc::Pipe:
+      return pipe(Args, Exec);
+    case LibcFunc::Fsync:
+      return fsync(Args, Exec);
+    case LibcFunc::Ftruncate:
+      return ftruncate(Args, Exec);
+    case LibcFunc::Truncate:
+      return truncate(Args, Exec);
+    case LibcFunc::Readlink:
+      return readlink(Args, Exec);
+    case LibcFunc::Symlink:
+      return symlink(Args, Exec);
+    case LibcFunc::Link:
+      return link(Args, Exec);
+    case LibcFunc::Remove:
+      return remove(Args, Exec);
+    case LibcFunc::Mkdir:
+      return mkdir(Args, Exec);
+    case LibcFunc::Rmdir:
+      return rmdir(Args, Exec);
+    case LibcFunc::Chmod:
+      return chmod(Args, Exec);
+    case LibcFunc::Fchmod:
+      return fchmod(Args, Exec);
+    case LibcFunc::Umask:
+      return umask(Args, Exec);
+    case LibcFunc::Getuid:
+      return getuid(Args, Exec);
+    case LibcFunc::Geteuid:
+      return geteuid(Args, Exec);
+    case LibcFunc::Getgid:
+      return getgid(Args, Exec);
+    case LibcFunc::Getegid:
+      return getegid(Args, Exec);
+    case LibcFunc::Getppid:
+      return getppid(Args, Exec);
+    case LibcFunc::Nanosleep:
+      return nanosleep(Args, Exec);
+    case LibcFunc::Sleep:
+      return sleep(Args, Exec);
+    case LibcFunc::Usleep:
+      return usleep(Args, Exec);
+    case LibcFunc::ClockGetRes:
+      return clockGetRes(Args, Exec);
+    case LibcFunc::Localtime:
+      return localtime(Args, Exec);
+    case LibcFunc::Gmtime:
+      return gmtime(Args, Exec);
+    case LibcFunc::LocaltimeR:
+      return localtimeR(Args, Exec);
+    case LibcFunc::GmtimeR:
+      return gmtimeR(Args, Exec);
+    case LibcFunc::Mktime:
+      return mktime(Args, Exec);
+    case LibcFunc::Timegm:
+      return timegm(Args, Exec);
+    case LibcFunc::Strftime:
+      return strftime(Args, Exec);
+    case LibcFunc::Difftime:
+      return difftime(Args, Exec);
+    case LibcFunc::ClockNanosleep:
+      return clockNanosleep(Args, Exec);
+    case LibcFunc::Getopt:
+      return getopt(Args, Exec);
+    case LibcFunc::GetoptLong:
+      return getoptLong(Args, Exec);
+    case LibcFunc::GetoptLongOnly:
+      return getoptLongOnly(Args, Exec);
+    case LibcFunc::Fcntl:
+      return fcntl(Args, Exec);
+    case LibcFunc::Sysconf:
+      return sysconf(Args, Exec);
+    case LibcFunc::Uname:
+      return uname(Args, Exec);
+    case LibcFunc::AssertFail:
+      return assertFail(Args, Exec);
+    case LibcFunc::Fseek:
+      return fseek(Args, Exec);
+    case LibcFunc::Ftell:
+      return ftell(Args, Exec);
+    case LibcFunc::Rewind:
+      return rewind(Args, Exec);
+    case LibcFunc::Setvbuf:
+      return setvbuf(Args, Exec);
+    case LibcFunc::Freopen:
+      return freopen(Args, Exec);
+    case LibcFunc::Getline:
+      return getline(Args, Exec);
+    case LibcFunc::Getdelim:
+      return getdelim(Args, Exec);
+    case LibcFunc::Strtok:
+      return strtok(Args, Exec);
+    case LibcFunc::StrtokR:
+      return strtokR(Args, Exec);
+    case LibcFunc::Strcasecmp:
+      return strcasecmp(Args, Exec);
+    case LibcFunc::Strncasecmp:
+      return strncasecmp(Args, Exec);
+    case LibcFunc::Memmem:
+      return memmem(Args, Exec);
+    case LibcFunc::Memrchr:
+      return memrchr(Args, Exec);
+    case LibcFunc::Strsep:
+      return strsep(Args, Exec);
+    case LibcFunc::Rand:
+      return rand(Args, Exec);
+    case LibcFunc::Srand:
+      return srand(Args, Exec);
+    case LibcFunc::Random:
+      return random(Args, Exec);
+    case LibcFunc::Srandom:
+      return srandom(Args, Exec);
+    case LibcFunc::Abs:
+      return abs(Args, Exec);
+    case LibcFunc::Labs:
+      return labs(Args, Exec);
+    case LibcFunc::Llabs:
+      return llabs(Args, Exec);
+    case LibcFunc::AlignedAlloc:
+      return alignedAlloc(Args, Exec);
+    case LibcFunc::PosixMemalign:
+      return posixMemalign(Args, Exec);
+    case LibcFunc::Reallocarray:
+      return reallocarray(Args, Exec);
+    case LibcFunc::CtypeBLoc:
+      return ctypeBLoc(Args, Exec);
+    case LibcFunc::CtypeTolowerLoc:
+      return ctypeTolowerLoc(Args, Exec);
+    case LibcFunc::CtypeToupperLoc:
+      return ctypeToupperLoc(Args, Exec);
+    case LibcFunc::CtypeGetMbCurMax:
+      return ctypeGetMbCurMax(Args, Exec);
+    case LibcFunc::Tolower:
+      return tolower(Args, Exec);
+    case LibcFunc::Toupper:
+      return toupper(Args, Exec);
+    case LibcFunc::Isalpha:
+      return ctypeTest(Args, Exec, CtypeAlphaBit);
+    case LibcFunc::Isdigit:
+      return ctypeTest(Args, Exec, CtypeDigitBit);
+    case LibcFunc::Isspace:
+      return ctypeTest(Args, Exec, CtypeSpaceBit);
+    case LibcFunc::Isupper:
+      return ctypeTest(Args, Exec, CtypeUpperBit);
+    case LibcFunc::Islower:
+      return ctypeTest(Args, Exec, CtypeLowerBit);
+    case LibcFunc::Isalnum:
+      return ctypeTest(Args, Exec, CtypeAlnumBit);
+    case LibcFunc::Isxdigit:
+      return ctypeTest(Args, Exec, CtypeXDigitBit);
+    case LibcFunc::Ispunct:
+      return ctypeTest(Args, Exec, CtypePunctBit);
+    case LibcFunc::Isprint:
+      return ctypeTest(Args, Exec, CtypePrintBit);
+    case LibcFunc::Isgraph:
+      return ctypeTest(Args, Exec, CtypeGraphBit);
+    case LibcFunc::Iscntrl:
+      return ctypeTest(Args, Exec, CtypeCntrlBit);
+    case LibcFunc::Isblank:
+      return ctypeTest(Args, Exec, CtypeBlankBit);
+    case LibcFunc::Isascii:
+      return isascii(Args, Exec);
+    case LibcFunc::Toascii:
+      return toascii(Args, Exec);
+    case LibcFunc::Printf:
+      return printf(Args, Exec);
+    case LibcFunc::Fprintf:
+      return fprintf(Args, Exec);
+    case LibcFunc::Snprintf:
+      return snprintf(Args, Exec);
+    case LibcFunc::Sprintf:
+      return sprintf(Args, Exec);
+    case LibcFunc::Fopen:
+      return fopen(Args, Exec);
+    case LibcFunc::Fclose:
+      return fclose(Args, Exec);
+    case LibcFunc::Fflush:
+      return fflush(Args, Exec);
+    case LibcFunc::Fileno:
+      return fileno(Args, Exec);
+    case LibcFunc::Fread:
+      return fread(Args, Exec);
+    case LibcFunc::Fgets:
+      return fgets(Args, Exec);
+    case LibcFunc::Fgetc:
+      return fgetc(Args, Exec);
+    case LibcFunc::Feof:
+      return feof(Args, Exec);
+    case LibcFunc::Ferror:
+      return ferror(Args, Exec);
+    case LibcFunc::Ungetc:
+      return ungetc(Args, Exec);
+    case LibcFunc::Puts:
+      return puts(Args, Exec);
+    case LibcFunc::Fputc:
+      return fputc(Args, Exec);
+    case LibcFunc::Fputs:
+      return fputs(Args, Exec);
+    case LibcFunc::Fwrite:
+      return fwrite(Args, Exec);
+    case LibcFunc::Putchar:
+      return putchar(Args, Exec);
+    }
+    llvm_unreachable("unhandled libc function");
   }
-  llvm_unreachable("unhandled libc function");
+
+  if (std::optional<AnyValue> Result = callStat(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callDirent(Callee, CB, Args, Exec))
+    return Result;
+  if (std::optional<AnyValue> Result = callMath(Callee, CB, Args, Exec))
+    return Result;
+  return std::nullopt;
 }
 
 } // namespace pllvm::ubi
