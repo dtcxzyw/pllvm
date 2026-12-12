@@ -1,0 +1,181 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: host=1 hostfam=2 hostlen=4 hostaddr=127 host6=1 host6fam=10 host6len=16 host6last=1 hostrev=1
+; CHECK-NEXT: hr=0 hrres=1 hrfam=2 hraddrr=0 hrres2=1 hrfam2=2
+; CHECK-NEXT: serv=1 servport=20480 servproto=1 servbyport=1 srev=0 servent=1 proto=1 protoproto=6 protobynum=1 prev=0 protoent=1
+; CHECK-NEXT: ifidx=1 ifname=1 ifnamestr=1 ifindex=1 ifaddrs=0 ifaddrsname=1
+
+@host = private constant [10 x i8] c"127.0.0.1\00"
+@host6 = private constant [4 x i8] c"::1\00"
+@http = private constant [5 x i8] c"http\00"
+@tcp = private constant [4 x i8] c"tcp\00"
+@lo = private constant [3 x i8] c"lo\00"
+@addr4 = global [4 x i8] zeroinitializer
+@hret = global [32 x i8] zeroinitializer
+@hbuf = global [512 x i8] zeroinitializer
+@hres = global ptr null
+@herr = global i32 0
+@hret2 = global [32 x i8] zeroinitializer
+@hbuf2 = global [512 x i8] zeroinitializer
+@hres2 = global ptr null
+@herr2 = global i32 0
+@namebuf = global [64 x i8] zeroinitializer
+@ifap = global ptr null
+@fmt1 = private constant [100 x i8] c"host=%d hostfam=%d hostlen=%d hostaddr=%d host6=%d host6fam=%d host6len=%d host6last=%d hostrev=%d\0A\00"
+@fmt2 = private constant [56 x i8] c"hr=%d hrres=%d hrfam=%d hraddrr=%d hrres2=%d hrfam2=%d\0A\00"
+@fmt3 = private constant [124 x i8] c"serv=%d servport=%d servproto=%d servbyport=%d srev=%d servent=%d proto=%d protoproto=%d protobynum=%d prev=%d protoent=%d\0A\00"
+@fmt4 = private constant [70 x i8] c"ifidx=%d ifname=%d ifnamestr=%d ifindex=%d ifaddrs=%d ifaddrsname=%d\0A\00"
+
+declare ptr @gethostbyname(ptr)
+declare ptr @gethostbyname2(ptr, i32)
+declare ptr @gethostbyaddr(ptr, i32, i32)
+declare i32 @gethostbyname_r(ptr, ptr, ptr, i64, ptr, ptr)
+declare i32 @gethostbyaddr_r(ptr, i32, i32, ptr, ptr, i64, ptr, ptr)
+declare ptr @getservbyname(ptr, ptr)
+declare ptr @getservbyport(i32, ptr)
+declare ptr @getservent()
+declare void @setservent(i32)
+declare void @endservent()
+declare ptr @getprotobyname(ptr)
+declare ptr @getprotobynumber(i32)
+declare ptr @getprotoent()
+declare void @setprotoent(i32)
+declare void @endprotoent()
+declare i32 @if_nametoindex(ptr)
+declare ptr @if_indextoname(i32, ptr)
+declare ptr @if_nameindex()
+declare void @if_freenameindex(ptr)
+declare i32 @getifaddrs(ptr)
+declare void @freeifaddrs(ptr)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  store i8 127, ptr @addr4, align 1
+  %addr1 = getelementptr i8, ptr @addr4, i64 1
+  store i8 0, ptr %addr1, align 1
+  %addr2 = getelementptr i8, ptr @addr4, i64 2
+  store i8 0, ptr %addr2, align 1
+  %addr3 = getelementptr i8, ptr @addr4, i64 3
+  store i8 1, ptr %addr3, align 1
+
+  %h = call ptr @gethostbyname(ptr @host)
+  %hok = icmp ne ptr %h, null
+  %hoki = zext i1 %hok to i32
+  %hfamp = getelementptr i8, ptr %h, i64 16
+  %hfam = load i32, ptr %hfamp, align 4
+  %hlenp = getelementptr i8, ptr %h, i64 20
+  %hlen = load i32, ptr %hlenp, align 4
+  %halp = getelementptr i8, ptr %h, i64 24
+  %hal = load ptr, ptr %halp, align 8
+  %ha0 = load ptr, ptr %hal, align 8
+  %ha0b = load i8, ptr %ha0, align 1
+  %ha0i = zext i8 %ha0b to i32
+
+  %h6 = call ptr @gethostbyname2(ptr @host6, i32 10)
+  %h6ok = icmp ne ptr %h6, null
+  %h6oki = zext i1 %h6ok to i32
+  %h6famp = getelementptr i8, ptr %h6, i64 16
+  %h6fam = load i32, ptr %h6famp, align 4
+  %h6lenp = getelementptr i8, ptr %h6, i64 20
+  %h6len = load i32, ptr %h6lenp, align 4
+  %h6alp = getelementptr i8, ptr %h6, i64 24
+  %h6al = load ptr, ptr %h6alp, align 8
+  %h6a0 = load ptr, ptr %h6al, align 8
+  %h6lastp = getelementptr i8, ptr %h6a0, i64 15
+  %h6lastb = load i8, ptr %h6lastp, align 1
+  %h6lasti = zext i8 %h6lastb to i32
+
+  %hrev = call ptr @gethostbyaddr(ptr @addr4, i32 4, i32 2)
+  %hrevok = icmp ne ptr %hrev, null
+  %hrevoki = zext i1 %hrevok to i32
+  %out1 = call i32 (ptr, ...) @printf(ptr @fmt1, i32 %hoki, i32 %hfam, i32 %hlen, i32 %ha0i, i32 %h6oki, i32 %h6fam, i32 %h6len, i32 %h6lasti, i32 %hrevoki)
+
+  %hr = call i32 @gethostbyname_r(ptr @host, ptr @hret, ptr @hbuf, i64 512, ptr @hres, ptr @herr)
+  %hresv = load ptr, ptr @hres, align 8
+  %hresok = icmp eq ptr %hresv, @hret
+  %hresoki = zext i1 %hresok to i32
+  %hrfamp = getelementptr i8, ptr @hret, i64 16
+  %hrfam = load i32, ptr %hrfamp, align 4
+  %hrar = call i32 @gethostbyaddr_r(ptr @addr4, i32 4, i32 2, ptr @hret2, ptr @hbuf2, i64 512, ptr @hres2, ptr @herr2)
+  %hres2v = load ptr, ptr @hres2, align 8
+  %hres2ok = icmp eq ptr %hres2v, @hret2
+  %hres2oki = zext i1 %hres2ok to i32
+  %hr2famp = getelementptr i8, ptr @hret2, i64 16
+  %hr2fam = load i32, ptr %hr2famp, align 4
+  %out2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %hr, i32 %hresoki, i32 %hrfam, i32 %hrar, i32 %hres2oki, i32 %hr2fam)
+
+  %s = call ptr @getservbyname(ptr @http, ptr @tcp)
+  %sok = icmp ne ptr %s, null
+  %soki = zext i1 %sok to i32
+  %sportp = getelementptr i8, ptr %s, i64 16
+  %sport = load i32, ptr %sportp, align 4
+  %sprotop = getelementptr i8, ptr %s, i64 24
+  %sproto = load ptr, ptr %sprotop, align 8
+  %sprotook = icmp ne ptr %sproto, null
+  %sprotooki = zext i1 %sprotook to i32
+  %sbp = call ptr @getservbyport(i32 20480, ptr @tcp)
+  %sbpok = icmp ne ptr %sbp, null
+  %sbpoki = zext i1 %sbpok to i32
+  %sbpname = load ptr, ptr %sbp, align 8
+  %srev = call i32 @strcmp(ptr %sbpname, ptr @http)
+  call void @setservent(i32 0)
+  %se = call ptr @getservent()
+  %seok = icmp ne ptr %se, null
+  %seoki = zext i1 %seok to i32
+  call void @endservent()
+
+  %p = call ptr @getprotobyname(ptr @tcp)
+  %pok = icmp ne ptr %p, null
+  %poki = zext i1 %pok to i32
+  %pprotop = getelementptr i8, ptr %p, i64 16
+  %pproto = load i32, ptr %pprotop, align 4
+  %pb = call ptr @getprotobynumber(i32 6)
+  %pbok = icmp ne ptr %pb, null
+  %pboki = zext i1 %pbok to i32
+  %pbprotop = getelementptr i8, ptr %pb, i64 16
+  %pbproto = load i32, ptr %pbprotop, align 4
+  %pbprev = icmp ne i32 %pbproto, 6
+  %pbprevi = zext i1 %pbprev to i32
+  call void @setprotoent(i32 0)
+  %pe = call ptr @getprotoent()
+  %peok = icmp ne ptr %pe, null
+  %peoki = zext i1 %peok to i32
+  call void @endprotoent()
+  %out3 = call i32 (ptr, ...) @printf(ptr @fmt3, i32 %soki, i32 %sport, i32 %sprotooki, i32 %sbpoki, i32 %srev, i32 %seoki, i32 %poki, i32 %pproto, i32 %pboki, i32 %pbprevi, i32 %peoki)
+
+  %idx = call i32 @if_nametoindex(ptr @lo)
+  %idxok = icmp ugt i32 %idx, 0
+  %idxoki = zext i1 %idxok to i32
+  %iname = call ptr @if_indextoname(i32 %idx, ptr @namebuf)
+  %inameok = icmp ne ptr %iname, null
+  %inameoki = zext i1 %inameok to i32
+  %inameb = load i8, ptr @namebuf, align 1
+  %inamestr = icmp ne i8 %inameb, 0
+  %inamestri = zext i1 %inamestr to i32
+  %ni = call ptr @if_nameindex()
+  %niok = icmp ne ptr %ni, null
+  %nioki = zext i1 %niok to i32
+  %niidxp = getelementptr i8, ptr %ni, i64 0
+  %niidx = load i32, ptr %niidxp, align 4
+  %niidxok = icmp ne i32 %niidx, 0
+  %niidxoki = zext i1 %niidxok to i32
+  %ninamep = getelementptr i8, ptr %ni, i64 8
+  %niname = load ptr, ptr %ninamep, align 8
+  %ninameok = icmp ne ptr %niname, null
+  %ninameoki = zext i1 %ninameok to i32
+  %ifidx = and i32 %niidxoki, %ninameoki
+  call void @if_freenameindex(ptr %ni)
+  %gi = call i32 @getifaddrs(ptr @ifap)
+  %ifapv = load ptr, ptr @ifap, align 8
+  %ifapok = icmp ne ptr %ifapv, null
+  %ifapoki = zext i1 %ifapok to i32
+  %ifnamep = getelementptr i8, ptr %ifapv, i64 8
+  %ifname = load ptr, ptr %ifnamep, align 8
+  %ifnameb = load i8, ptr %ifname, align 1
+  %ifnameok = icmp ne i8 %ifnameb, 0
+  %ifnameoki = zext i1 %ifnameok to i32
+  call void @freeifaddrs(ptr %ifapv)
+  %out4 = call i32 (ptr, ...) @printf(ptr @fmt4, i32 %idxoki, i32 %inameoki, i32 %inamestri, i32 %ifidx, i32 %gi, i32 %ifnameoki)
+  ret i32 0
+}

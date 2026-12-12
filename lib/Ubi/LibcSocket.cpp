@@ -14,12 +14,15 @@
 #include "llvm/TargetParser/Triple.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <limits>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <optional>
@@ -39,6 +42,7 @@ using llvm::MutableArrayRef;
 using llvm::StringRef;
 using llvm::Type;
 using llvm::ubi::AnyValue;
+using llvm::ubi::Context;
 using llvm::ubi::ExecutorBase;
 using llvm::ubi::MemAllocKind;
 using llvm::ubi::MemInitKind;
@@ -71,6 +75,27 @@ enum class SocketCall {
   GetAddrInfo,
   FreeAddrInfo,
   GaiStrError,
+  GetHostByName,
+  GetHostByName2,
+  GetHostByAddr,
+  GetHostByNameR,
+  GetHostByAddrR,
+  GetServByName,
+  GetServByPort,
+  GetServEnt,
+  SetServEnt,
+  EndServEnt,
+  GetProtoByName,
+  GetProtoByNumber,
+  GetProtoEnt,
+  SetProtoEnt,
+  EndProtoEnt,
+  IfNameToIndex,
+  IfIndexToName,
+  IfNameIndex,
+  IfFreeNameIndex,
+  GetIfAddrs,
+  FreeIfAddrs,
 };
 
 enum class GaiError {
@@ -113,6 +138,68 @@ struct AddrInfoLayout {
   uint64_t NextOffset;
   unsigned AddrLenSize;
   uint64_t Size;
+};
+
+struct HostEntLayout {
+  uint64_t NameOffset;
+  uint64_t AliasesOffset;
+  uint64_t AddrTypeOffset;
+  uint64_t LengthOffset;
+  uint64_t AddrListOffset;
+  uint64_t Size;
+};
+
+struct ServEntLayout {
+  uint64_t NameOffset;
+  uint64_t AliasesOffset;
+  uint64_t PortOffset;
+  uint64_t ProtoOffset;
+  uint64_t Size;
+};
+
+struct ProtoEntLayout {
+  uint64_t NameOffset;
+  uint64_t AliasesOffset;
+  uint64_t ProtoOffset;
+  uint64_t Size;
+};
+
+struct IfNameIndexLayout {
+  uint64_t IndexOffset;
+  uint64_t NameOffset;
+  uint64_t Size;
+};
+
+struct IfAddrsLayout {
+  uint64_t NextOffset;
+  uint64_t NameOffset;
+  uint64_t FlagsOffset;
+  uint64_t AddrOffset;
+  uint64_t NetmaskOffset;
+  uint64_t IfuOffset;
+  uint64_t DataOffset;
+  uint64_t Size;
+};
+
+struct HostentData {
+  std::string Name;
+  std::vector<std::string> Aliases;
+  std::vector<std::vector<uint8_t>> Addresses;
+  int GuestAddrType = 0;
+  int Length = 0;
+};
+
+struct ServentData {
+  std::string Name;
+  std::vector<std::string> Aliases;
+  std::string Proto;
+  int Port = 0;
+};
+
+struct ProtoentData {
+  std::string Name;
+  std::vector<std::string> Aliases;
+  int Proto = 0;
 };
 
 } // namespace
@@ -162,6 +249,59 @@ static AddrInfoLayout getAddrInfoLayout(TargetOS OS, uint64_t PtrSize,
   }
   L.NextOffset = PtrOffset + 2 * PtrSize;
   L.Size = llvm::alignTo(L.NextOffset + PtrSize, PtrAlign);
+  return L;
+}
+
+static HostEntLayout getHostEntLayout(uint64_t PtrSize, uint64_t PtrAlign) {
+  HostEntLayout L{};
+  L.NameOffset = 0;
+  L.AliasesOffset = PtrSize;
+  L.AddrTypeOffset = 2 * PtrSize;
+  L.LengthOffset = L.AddrTypeOffset + 4;
+  L.AddrListOffset = llvm::alignTo(L.LengthOffset + 4, PtrAlign);
+  L.Size = llvm::alignTo(L.AddrListOffset + PtrSize, PtrAlign);
+  return L;
+}
+
+static ServEntLayout getServEntLayout(uint64_t PtrSize, uint64_t PtrAlign) {
+  ServEntLayout L{};
+  L.NameOffset = 0;
+  L.AliasesOffset = PtrSize;
+  L.PortOffset = 2 * PtrSize;
+  L.ProtoOffset = llvm::alignTo(L.PortOffset + 4, PtrAlign);
+  L.Size = llvm::alignTo(L.ProtoOffset + PtrSize, PtrAlign);
+  return L;
+}
+
+static ProtoEntLayout getProtoEntLayout(uint64_t PtrSize, uint64_t PtrAlign) {
+  ProtoEntLayout L{};
+  L.NameOffset = 0;
+  L.AliasesOffset = PtrSize;
+  L.ProtoOffset = 2 * PtrSize;
+  L.Size = llvm::alignTo(L.ProtoOffset + 4, PtrAlign);
+  return L;
+}
+
+static IfNameIndexLayout getIfNameIndexLayout(uint64_t PtrSize,
+                                              uint64_t PtrAlign) {
+  IfNameIndexLayout L{};
+  L.IndexOffset = 0;
+  L.NameOffset = llvm::alignTo(4, PtrAlign);
+  L.Size = llvm::alignTo(L.NameOffset + PtrSize, PtrAlign);
+  return L;
+}
+
+static IfAddrsLayout getIfAddrsLayout(uint64_t PtrSize, uint64_t PtrAlign) {
+  IfAddrsLayout L{};
+  L.NextOffset = 0;
+  L.NameOffset = PtrSize;
+  L.FlagsOffset = 2 * PtrSize;
+  uint64_t Offset = llvm::alignTo(L.FlagsOffset + 4, PtrAlign);
+  L.AddrOffset = Offset;
+  L.NetmaskOffset = Offset + PtrSize;
+  L.IfuOffset = Offset + 2 * PtrSize;
+  L.DataOffset = Offset + 3 * PtrSize;
+  L.Size = llvm::alignTo(Offset + 4 * PtrSize, PtrAlign);
   return L;
 }
 
@@ -265,6 +405,17 @@ static void writeU32(MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
     for (unsigned I = 0; I != 4; ++I)
       Bytes[Offset + I] = static_cast<uint8_t>(Value >> (8 * (3 - I)));
   }
+}
+
+static uint16_t byteSwap16(uint16_t Value) {
+  return static_cast<uint16_t>((Value >> 8) | (Value << 8));
+}
+
+static AnyValue addToPointerOffset(const AnyValue &Ptr, uint64_t Offset) {
+  const auto &Pointer = Ptr.asPointer();
+  APInt Address =
+      Pointer.address() + APInt(Pointer.address().getBitWidth(), Offset);
+  return AnyValue(Pointer.getWithNewAddr(Address));
 }
 
 static uint64_t readGuestFamily(ArrayRef<uint8_t> Bytes,
@@ -435,6 +586,613 @@ static bool hostToGuestSockAddr(const sockaddr *Host, socklen_t HostLength,
   }
   }
   llvm_unreachable("unhandled address family");
+}
+
+static socklen_t getHostSockAddrLength(const sockaddr *Host) {
+  switch (Host->sa_family) {
+  case AF_UNSPEC:
+    return sizeof(sa_family_t);
+  case AF_UNIX:
+    return sizeof(sockaddr_un);
+  case AF_INET:
+    return sizeof(sockaddr_in);
+  case AF_INET6:
+    return sizeof(sockaddr_in6);
+  default:
+    return 0;
+  }
+}
+
+static IntrusiveRefCntPtr<MemoryObject>
+allocateGuestString(Context &Ctx, StringRef Name, StringRef Value) {
+  auto Obj = Ctx.allocate(Value.size() + 1, 1, Name, 0, MemInitKind::Zeroed,
+                          MemAllocKind::Malloc);
+  if (!Obj)
+    return IntrusiveRefCntPtr<MemoryObject>();
+  Ctx.storeRawBytes(*Obj, 0, Value.data(), Value.size());
+  return Obj;
+}
+
+static std::optional<HostentData> copyHostent(const hostent *Host,
+                                              TargetOS OS) {
+  if (!Host || !Host->h_name)
+    return std::nullopt;
+  std::optional<AddressFamily> Family = getHostAddressFamily(Host->h_addrtype);
+  if (!Family)
+    return std::nullopt;
+
+  HostentData Data;
+  Data.Name = Host->h_name;
+  Data.GuestAddrType = getGuestFamilyValue(OS, *Family);
+  Data.Length = Host->h_length;
+  if (Data.Length <= 0)
+    return std::nullopt;
+  if (Host->h_aliases)
+    for (char **Alias = Host->h_aliases; *Alias; ++Alias)
+      Data.Aliases.emplace_back(*Alias);
+  if (Host->h_addr_list)
+    for (char **Address = Host->h_addr_list; *Address; ++Address) {
+      const auto *Bytes = reinterpret_cast<const uint8_t *>(*Address);
+      Data.Addresses.emplace_back(Bytes, Bytes + Data.Length);
+    }
+  return Data;
+}
+
+static std::optional<ServentData> copyServent(const servent *Host,
+                                              bool TargetLittleEndian) {
+  if (!Host || !Host->s_name)
+    return std::nullopt;
+  ServentData Data;
+  Data.Name = Host->s_name;
+  if (Host->s_aliases)
+    for (char **Alias = Host->s_aliases; *Alias; ++Alias)
+      Data.Aliases.emplace_back(*Alias);
+  if (Host->s_proto)
+    Data.Proto = Host->s_proto;
+  uint16_t Port = ntohs(static_cast<uint16_t>(Host->s_port));
+  Data.Port = TargetLittleEndian ? byteSwap16(Port) : Port;
+  return Data;
+}
+
+static std::optional<ProtoentData> copyProtoent(const protoent *Host) {
+  if (!Host || !Host->p_name)
+    return std::nullopt;
+  ProtoentData Data;
+  Data.Name = Host->p_name;
+  if (Host->p_aliases)
+    for (char **Alias = Host->p_aliases; *Alias; ++Alias)
+      Data.Aliases.emplace_back(*Alias);
+  Data.Proto = Host->p_proto;
+  return Data;
+}
+
+static int hostentErrorToErrno(int Error) {
+  if (Error == HOST_NOT_FOUND)
+    return ENOENT;
+  if (Error == TRY_AGAIN)
+    return EAGAIN;
+  if (Error == NO_RECOVERY)
+    return EIO;
+#ifdef NO_DATA
+  if (Error == NO_DATA)
+    return ENODATA;
+#endif
+  return EIO;
+}
+
+static IntrusiveRefCntPtr<MemoryObject>
+buildGuestHostent(Context &Ctx, const HostentData &Data,
+                  const HostEntLayout &Layout, uint64_t PtrSize,
+                  uint64_t PtrAlign, unsigned IntBits, Type *IntTy,
+                  Type *PtrTy) {
+  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 16> Allocations;
+  auto Cleanup = [&]() {
+    for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
+      Ctx.free(*Obj);
+    Allocations.clear();
+  };
+  auto Allocate = [&](uint64_t Size, uint64_t Align,
+                      StringRef Name) -> IntrusiveRefCntPtr<MemoryObject> {
+    auto Obj = Ctx.allocate(Size, Align, Name, 0, MemInitKind::Zeroed,
+                            MemAllocKind::Malloc);
+    if (Obj)
+      Allocations.push_back(Obj);
+    return Obj;
+  };
+
+  auto NameObj = allocateGuestString(Ctx, "gethostbyname name", Data.Name);
+  if (!NameObj)
+    return IntrusiveRefCntPtr<MemoryObject>();
+  Allocations.push_back(NameObj);
+
+  auto AliasesObj = Allocate((Data.Aliases.size() + 1) * PtrSize, PtrAlign,
+                             "gethostbyname aliases");
+  if (!AliasesObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  for (uint64_t I = 0; I != Data.Aliases.size(); ++I) {
+    auto Alias =
+        allocateGuestString(Ctx, "gethostbyname alias", Data.Aliases[I]);
+    if (!Alias) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+    Allocations.push_back(Alias);
+    Ctx.store(*AliasesObj, I * PtrSize,
+              AnyValue(Ctx.deriveFromMemoryObject(Alias)), PtrTy);
+  }
+
+  auto AddressesObj = Allocate((Data.Addresses.size() + 1) * PtrSize, PtrAlign,
+                               "gethostbyname addresses");
+  if (!AddressesObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  for (uint64_t I = 0; I != Data.Addresses.size(); ++I) {
+    auto Address = Allocate(std::max<uint64_t>(Data.Length, 1), 1,
+                            "gethostbyname address");
+    if (!Address) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+    Ctx.storeRawBytes(*Address, 0, Data.Addresses[I].data(), Data.Length);
+    Ctx.store(*AddressesObj, I * PtrSize,
+              AnyValue(Ctx.deriveFromMemoryObject(Address)), PtrTy);
+  }
+
+  auto HostObj = Allocate(Layout.Size, PtrAlign, "gethostbyname");
+  if (!HostObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  Ctx.store(*HostObj, Layout.NameOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(NameObj)), PtrTy);
+  Ctx.store(*HostObj, Layout.AliasesOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(AliasesObj)), PtrTy);
+  Ctx.store(*HostObj, Layout.AddrTypeOffset,
+            AnyValue(APInt(IntBits, static_cast<uint64_t>(Data.GuestAddrType),
+                           /*isSigned=*/true)),
+            IntTy);
+  Ctx.store(*HostObj, Layout.LengthOffset,
+            AnyValue(APInt(IntBits, static_cast<uint64_t>(Data.Length),
+                           /*isSigned=*/true)),
+            IntTy);
+  Ctx.store(*HostObj, Layout.AddrListOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(AddressesObj)), PtrTy);
+  return HostObj;
+}
+
+static IntrusiveRefCntPtr<MemoryObject>
+buildGuestServent(Context &Ctx, const ServentData &Data,
+                  const ServEntLayout &Layout, uint64_t PtrSize,
+                  uint64_t PtrAlign, unsigned IntBits, Type *IntTy,
+                  Type *PtrTy) {
+  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
+  auto Cleanup = [&]() {
+    for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
+      Ctx.free(*Obj);
+    Allocations.clear();
+  };
+  auto Allocate = [&](uint64_t Size, uint64_t Align,
+                      StringRef Name) -> IntrusiveRefCntPtr<MemoryObject> {
+    auto Obj = Ctx.allocate(Size, Align, Name, 0, MemInitKind::Zeroed,
+                            MemAllocKind::Malloc);
+    if (Obj)
+      Allocations.push_back(Obj);
+    return Obj;
+  };
+
+  auto NameObj = allocateGuestString(Ctx, "getservbyname name", Data.Name);
+  if (!NameObj)
+    return IntrusiveRefCntPtr<MemoryObject>();
+  Allocations.push_back(NameObj);
+
+  auto AliasesObj = Allocate((Data.Aliases.size() + 1) * PtrSize, PtrAlign,
+                             "getservbyname aliases");
+  if (!AliasesObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  for (uint64_t I = 0; I != Data.Aliases.size(); ++I) {
+    auto Alias =
+        allocateGuestString(Ctx, "getservbyname alias", Data.Aliases[I]);
+    if (!Alias) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+    Allocations.push_back(Alias);
+    Ctx.store(*AliasesObj, I * PtrSize,
+              AnyValue(Ctx.deriveFromMemoryObject(Alias)), PtrTy);
+  }
+
+  auto ProtoObj = allocateGuestString(Ctx, "getservbyname proto", Data.Proto);
+  if (!ProtoObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  Allocations.push_back(ProtoObj);
+
+  auto ServObj = Allocate(Layout.Size, PtrAlign, "getservbyname");
+  if (!ServObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  Ctx.store(*ServObj, Layout.NameOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(NameObj)), PtrTy);
+  Ctx.store(*ServObj, Layout.AliasesOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(AliasesObj)), PtrTy);
+  Ctx.store(*ServObj, Layout.PortOffset,
+            AnyValue(APInt(IntBits, static_cast<uint64_t>(Data.Port),
+                           /*isSigned=*/true)),
+            IntTy);
+  Ctx.store(*ServObj, Layout.ProtoOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(ProtoObj)), PtrTy);
+  return ServObj;
+}
+
+static IntrusiveRefCntPtr<MemoryObject>
+buildGuestProtoent(Context &Ctx, const ProtoentData &Data,
+                   const ProtoEntLayout &Layout, uint64_t PtrSize,
+                   uint64_t PtrAlign, unsigned IntBits, Type *IntTy,
+                   Type *PtrTy) {
+  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
+  auto Cleanup = [&]() {
+    for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
+      Ctx.free(*Obj);
+    Allocations.clear();
+  };
+  auto Allocate = [&](uint64_t Size, uint64_t Align,
+                      StringRef Name) -> IntrusiveRefCntPtr<MemoryObject> {
+    auto Obj = Ctx.allocate(Size, Align, Name, 0, MemInitKind::Zeroed,
+                            MemAllocKind::Malloc);
+    if (Obj)
+      Allocations.push_back(Obj);
+    return Obj;
+  };
+
+  auto NameObj = allocateGuestString(Ctx, "getprotobyname name", Data.Name);
+  if (!NameObj)
+    return IntrusiveRefCntPtr<MemoryObject>();
+  Allocations.push_back(NameObj);
+
+  auto AliasesObj = Allocate((Data.Aliases.size() + 1) * PtrSize, PtrAlign,
+                             "getprotobyname aliases");
+  if (!AliasesObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  for (uint64_t I = 0; I != Data.Aliases.size(); ++I) {
+    auto Alias =
+        allocateGuestString(Ctx, "getprotobyname alias", Data.Aliases[I]);
+    if (!Alias) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+    Allocations.push_back(Alias);
+    Ctx.store(*AliasesObj, I * PtrSize,
+              AnyValue(Ctx.deriveFromMemoryObject(Alias)), PtrTy);
+  }
+
+  auto ProtoObj = Allocate(Layout.Size, PtrAlign, "getprotobyname");
+  if (!ProtoObj) {
+    Cleanup();
+    return IntrusiveRefCntPtr<MemoryObject>();
+  }
+  Ctx.store(*ProtoObj, Layout.NameOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(NameObj)), PtrTy);
+  Ctx.store(*ProtoObj, Layout.AliasesOffset,
+            AnyValue(Ctx.deriveFromMemoryObject(AliasesObj)), PtrTy);
+  Ctx.store(*ProtoObj, Layout.ProtoOffset,
+            AnyValue(APInt(IntBits, static_cast<uint64_t>(Data.Proto),
+                           /*isSigned=*/true)),
+            IntTy);
+  return ProtoObj;
+}
+
+static IntrusiveRefCntPtr<MemoryObject>
+buildGuestIfNameIndex(Context &Ctx, const struct if_nameindex *Host,
+                      const IfNameIndexLayout &Layout, uint64_t PtrAlign,
+                      unsigned IntBits, Type *IntTy, Type *PtrTy) {
+  uint64_t Count = 0;
+  while (Host[Count].if_index != 0 || Host[Count].if_name)
+    ++Count;
+
+  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 16> Allocations;
+  auto Cleanup = [&]() {
+    for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
+      Ctx.free(*Obj);
+    Allocations.clear();
+  };
+
+  auto ArrayObj =
+      Ctx.allocate((Count + 1) * Layout.Size, PtrAlign, "if_nameindex", 0,
+                   MemInitKind::Zeroed, MemAllocKind::Malloc);
+  if (!ArrayObj)
+    return IntrusiveRefCntPtr<MemoryObject>();
+  Allocations.push_back(ArrayObj);
+
+  for (uint64_t I = 0; I != Count; ++I) {
+    auto Name = allocateGuestString(Ctx, "if_nameindex name",
+                                    StringRef(Host[I].if_name));
+    if (!Name) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+    Allocations.push_back(Name);
+    Ctx.store(*ArrayObj, I * Layout.Size + Layout.IndexOffset,
+              AnyValue(APInt(IntBits, Host[I].if_index)), IntTy);
+    Ctx.store(*ArrayObj, I * Layout.Size + Layout.NameOffset,
+              AnyValue(Ctx.deriveFromMemoryObject(Name)), PtrTy);
+  }
+  return ArrayObj;
+}
+
+static IntrusiveRefCntPtr<MemoryObject>
+buildGuestIfAddrs(Context &Ctx, const ifaddrs *Host,
+                  const IfAddrsLayout &Layout, const SockAddrLayout &SockLayout,
+                  TargetOS OS, bool GuestLittleEndian, uint64_t PtrAlign,
+                  unsigned IntBits, Type *IntTy, Type *PtrTy) {
+  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 32> Allocations;
+  auto Cleanup = [&]() {
+    for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
+      Ctx.free(*Obj);
+    Allocations.clear();
+  };
+  auto Allocate = [&](uint64_t Size, uint64_t Align,
+                      StringRef Name) -> IntrusiveRefCntPtr<MemoryObject> {
+    auto Obj = Ctx.allocate(Size, Align, Name, 0, MemInitKind::Zeroed,
+                            MemAllocKind::Malloc);
+    if (Obj)
+      Allocations.push_back(Obj);
+    return Obj;
+  };
+
+  IntrusiveRefCntPtr<MemoryObject> PreviousNode;
+  IntrusiveRefCntPtr<MemoryObject> Root;
+  for (const ifaddrs *Current = Host; Current; Current = Current->ifa_next) {
+    auto Node = Allocate(Layout.Size, PtrAlign, "getifaddrs");
+    if (!Node) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+
+    auto Name = allocateGuestString(Ctx, "getifaddrs name",
+                                    Current->ifa_name ? Current->ifa_name : "");
+    if (!Name) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+    Allocations.push_back(Name);
+    Ctx.store(*Node, Layout.NameOffset,
+              AnyValue(Ctx.deriveFromMemoryObject(Name)), PtrTy);
+    Ctx.store(*Node, Layout.FlagsOffset,
+              AnyValue(APInt(IntBits, Current->ifa_flags)), IntTy);
+
+    auto AddSockAddr = [&](const sockaddr *Address,
+                           uint64_t FieldOffset) -> bool {
+      if (!Address)
+        return true;
+      socklen_t HostLength = getHostSockAddrLength(Address);
+      if (HostLength == 0)
+        return true;
+      std::vector<uint8_t> GuestBytes;
+      uint32_t GuestLength = 0;
+      int Error = 0;
+      if (!hostToGuestSockAddr(Address, HostLength, OS, SockLayout,
+                               GuestLittleEndian, GuestBytes, GuestLength,
+                               Error))
+        return true;
+      auto Obj = Allocate(std::max<uint32_t>(GuestLength, 1), 1,
+                          "getifaddrs sockaddr");
+      if (!Obj)
+        return false;
+      Ctx.storeRawBytes(*Obj, 0, GuestBytes.data(), GuestLength);
+      Ctx.store(*Node, FieldOffset, AnyValue(Ctx.deriveFromMemoryObject(Obj)),
+                PtrTy);
+      return true;
+    };
+
+    if (!AddSockAddr(Current->ifa_addr, Layout.AddrOffset) ||
+        !AddSockAddr(Current->ifa_netmask, Layout.NetmaskOffset) ||
+        !AddSockAddr(Current->ifa_ifu.ifu_broadaddr, Layout.IfuOffset)) {
+      Cleanup();
+      return IntrusiveRefCntPtr<MemoryObject>();
+    }
+
+    if (PreviousNode)
+      Ctx.store(*PreviousNode, Layout.NextOffset,
+                AnyValue(Ctx.deriveFromMemoryObject(Node)), PtrTy);
+    else
+      Root = Node;
+    PreviousNode = Node;
+  }
+  return Root;
+}
+
+static bool freeGuestAllocation(Context &Ctx, ExecutorBase &Exec,
+                                const AnyValue &Ptr, StringRef What) {
+  const auto &Pointer = Ptr.asPointer();
+  if (Pointer.isNullPtr(0, Ctx.getDataLayout()))
+    return true;
+  MemoryObject *Obj = Ctx.checkProvenance(
+      Pointer, [](const llvm::ubi::Provenance &) { return true; });
+  if (!Obj || Pointer.address() != Obj->getAddress() ||
+      !Obj->isHeapAllocated() || Obj->getState() == MemoryObjectState::Freed) {
+    Exec.reportImmediateUB() << "invalid " << What << " pointer.";
+    return false;
+  }
+  if (!Ctx.free(*Obj)) {
+    Exec.reportImmediateUB() << "failed to free " << What << ".";
+    return false;
+  }
+  return true;
+}
+
+static bool freeGuestIfNameIndex(Context &Ctx, ExecutorBase &Exec,
+                                 const AnyValue &Ptr,
+                                 const IfNameIndexLayout &Layout, Type *PtrTy) {
+  const auto &Pointer = Ptr.asPointer();
+  if (Pointer.isNullPtr(0, Ctx.getDataLayout()))
+    return true;
+  MemoryObject *Array = Ctx.checkProvenance(
+      Pointer, [](const llvm::ubi::Provenance &) { return true; });
+  if (!Array || Pointer.address() != Array->getAddress() ||
+      !Array->isHeapAllocated() ||
+      Array->getState() == MemoryObjectState::Freed) {
+    Exec.reportImmediateUB() << "if_freenameindex: invalid pointer.";
+    return false;
+  }
+
+  uint64_t Count = Array->getSize() / Layout.Size;
+  for (uint64_t I = 0; I != Count; ++I) {
+    uint64_t Offset = I * Layout.Size;
+    AnyValue Name = Ctx.load(*Array, Offset + Layout.NameOffset, PtrTy);
+    if (!freeGuestAllocation(Ctx, Exec, Name, "if_nameindex name")) {
+      Exec.reportImmediateUB() << "if_freenameindex: invalid name.";
+      return false;
+    }
+  }
+  if (!Ctx.free(*Array)) {
+    Exec.reportImmediateUB() << "if_freenameindex: failed to free array.";
+    return false;
+  }
+  return true;
+}
+
+static bool freeGuestIfAddrs(Context &Ctx, ExecutorBase &Exec,
+                             const AnyValue &Ptr, const IfAddrsLayout &Layout,
+                             Type *PtrTy) {
+  AnyValue Current = Ptr;
+  while (!Current.asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    const auto &Pointer = Current.asPointer();
+    MemoryObject *Node = Ctx.checkProvenance(
+        Pointer, [](const llvm::ubi::Provenance &) { return true; });
+    if (!Node || Pointer.address() != Node->getAddress() ||
+        !Node->isHeapAllocated() ||
+        Node->getState() == MemoryObjectState::Freed) {
+      Exec.reportImmediateUB() << "freeifaddrs: invalid ifaddrs pointer.";
+      return false;
+    }
+    AnyValue Name = Ctx.load(*Node, Layout.NameOffset, PtrTy);
+    AnyValue Addr = Ctx.load(*Node, Layout.AddrOffset, PtrTy);
+    AnyValue Netmask = Ctx.load(*Node, Layout.NetmaskOffset, PtrTy);
+    AnyValue Ifu = Ctx.load(*Node, Layout.IfuOffset, PtrTy);
+    AnyValue Next = Ctx.load(*Node, Layout.NextOffset, PtrTy);
+    if (!freeGuestAllocation(Ctx, Exec, Name, "ifaddrs name") ||
+        !freeGuestAllocation(Ctx, Exec, Addr, "ifaddrs address") ||
+        !freeGuestAllocation(Ctx, Exec, Netmask, "ifaddrs netmask") ||
+        !freeGuestAllocation(Ctx, Exec, Ifu, "ifaddrs broadcast address"))
+      return false;
+    if (!Ctx.free(*Node)) {
+      Exec.reportImmediateUB() << "freeifaddrs: failed to free node.";
+      return false;
+    }
+    Current = Next;
+  }
+  return true;
+}
+
+static int packGuestHostent(Context &Ctx, ExecutorBase &Exec,
+                            const HostentData &Data,
+                            const HostEntLayout &Layout, const AnyValue &Ret,
+                            const AnyValue &Buf, uint64_t BufLen,
+                            const AnyValue &Result, const AnyValue &HErrno,
+                            uint64_t PtrSize, uint64_t PtrAlign,
+                            unsigned IntBits, Type *IntTy, Type *PtrTy) {
+  uint64_t Offset = 0;
+  uint64_t NameOffset = Offset;
+  Offset += Data.Name.size() + 1;
+
+  std::vector<uint64_t> AliasOffsets;
+  AliasOffsets.reserve(Data.Aliases.size());
+  for (const std::string &Alias : Data.Aliases) {
+    AliasOffsets.push_back(Offset);
+    Offset += Alias.size() + 1;
+  }
+
+  std::vector<uint64_t> AddressOffsets;
+  AddressOffsets.reserve(Data.Addresses.size());
+  for (const std::vector<uint8_t> &Address : Data.Addresses) {
+    AddressOffsets.push_back(Offset);
+    Offset += Address.size();
+  }
+
+  Offset = llvm::alignTo(Offset, PtrAlign);
+  uint64_t AliasesArrayOffset = Offset;
+  Offset += (Data.Aliases.size() + 1) * PtrSize;
+  Offset = llvm::alignTo(Offset, PtrAlign);
+  uint64_t AddressesArrayOffset = Offset;
+  Offset += (Data.Addresses.size() + 1) * PtrSize;
+  uint64_t Required = Offset;
+
+  if (Required > BufLen)
+    return ERANGE;
+
+  auto [BufObj, BufOffset] =
+      Exec.verifyMemAccess(Buf.asPointer(), Required, llvm::Align(1),
+                           /*IsStore=*/true);
+  if (!BufObj)
+    return -1;
+
+  Ctx.storeRawBytes(*BufObj, BufOffset + NameOffset, Data.Name.c_str(),
+                    Data.Name.size() + 1);
+  for (uint64_t I = 0; I != Data.Aliases.size(); ++I)
+    Ctx.storeRawBytes(*BufObj, BufOffset + AliasOffsets[I],
+                      Data.Aliases[I].c_str(), Data.Aliases[I].size() + 1);
+  for (uint64_t I = 0; I != Data.Addresses.size(); ++I)
+    Ctx.storeRawBytes(*BufObj, BufOffset + AddressOffsets[I],
+                      Data.Addresses[I].data(), Data.Addresses[I].size());
+
+  AnyValue NullPointer = AnyValue::getNullValue(Ctx, PtrTy);
+  for (uint64_t I = 0; I != Data.Aliases.size(); ++I)
+    Ctx.store(*BufObj, BufOffset + AliasesArrayOffset + I * PtrSize,
+              addToPointerOffset(Buf, AliasOffsets[I]), PtrTy);
+  Ctx.store(*BufObj,
+            BufOffset + AliasesArrayOffset + Data.Aliases.size() * PtrSize,
+            NullPointer, PtrTy);
+  for (uint64_t I = 0; I != Data.Addresses.size(); ++I)
+    Ctx.store(*BufObj, BufOffset + AddressesArrayOffset + I * PtrSize,
+              addToPointerOffset(Buf, AddressOffsets[I]), PtrTy);
+  Ctx.store(*BufObj,
+            BufOffset + AddressesArrayOffset + Data.Addresses.size() * PtrSize,
+            NullPointer, PtrTy);
+
+  auto [RetObj, RetOffset] =
+      Exec.verifyMemAccess(Ret.asPointer(), Layout.Size, llvm::Align(1),
+                           /*IsStore=*/true);
+  if (!RetObj)
+    return -1;
+  Ctx.store(*RetObj, RetOffset + Layout.NameOffset,
+            addToPointerOffset(Buf, NameOffset), PtrTy);
+  Ctx.store(*RetObj, RetOffset + Layout.AliasesOffset,
+            addToPointerOffset(Buf, AliasesArrayOffset), PtrTy);
+  Ctx.store(*RetObj, RetOffset + Layout.AddrTypeOffset,
+            AnyValue(APInt(IntBits, static_cast<uint64_t>(Data.GuestAddrType),
+                           /*isSigned=*/true)),
+            IntTy);
+  Ctx.store(*RetObj, RetOffset + Layout.LengthOffset,
+            AnyValue(APInt(IntBits, static_cast<uint64_t>(Data.Length),
+                           /*isSigned=*/true)),
+            IntTy);
+  Ctx.store(*RetObj, RetOffset + Layout.AddrListOffset,
+            addToPointerOffset(Buf, AddressesArrayOffset), PtrTy);
+
+  auto [ResultObj, ResultOffset] =
+      Exec.verifyMemAccess(Result.asPointer(), PtrSize, llvm::Align(1),
+                           /*IsStore=*/true);
+  if (!ResultObj)
+    return -1;
+  Ctx.store(*ResultObj, ResultOffset, Ret, PtrTy);
+  if (!HErrno.asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    auto [ErrnoObj, ErrnoOffset] =
+        Exec.verifyMemAccess(HErrno.asPointer(), 4, llvm::Align(1),
+                             /*IsStore=*/true);
+    if (!ErrnoObj)
+      return -1;
+    Ctx.store(*ErrnoObj, ErrnoOffset, AnyValue(APInt(IntBits, 0)), IntTy);
+  }
+  return 0;
 }
 
 static bool translateSocketOption(TargetOS OS, int Level, int Option,
@@ -864,6 +1622,63 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     Call = SocketCall::FreeAddrInfo;
   else if (Name == "gai_strerror" && MatchesSignature(CType::Ptr, {CType::Int}))
     Call = SocketCall::GaiStrError;
+  else if (Name == "gethostbyname" &&
+           MatchesSignature(CType::Ptr, {CType::Ptr}))
+    Call = SocketCall::GetHostByName;
+  else if (Name == "gethostbyname2" &&
+           MatchesSignature(CType::Ptr, {CType::Ptr, CType::Int}))
+    Call = SocketCall::GetHostByName2;
+  else if (Name == "gethostbyaddr" &&
+           MatchesSignature(CType::Ptr, {CType::Ptr, CType::Int, CType::Int}))
+    Call = SocketCall::GetHostByAddr;
+  else if (Name == "gethostbyname_r" &&
+           MatchesSignature(CType::Int, {CType::Ptr, CType::Ptr, CType::Ptr,
+                                         CType::SizeT, CType::Ptr, CType::Ptr}))
+    Call = SocketCall::GetHostByNameR;
+  else if (Name == "gethostbyaddr_r" &&
+           MatchesSignature(CType::Int,
+                            {CType::Ptr, CType::Int, CType::Int, CType::Ptr,
+                             CType::Ptr, CType::SizeT, CType::Ptr, CType::Ptr}))
+    Call = SocketCall::GetHostByAddrR;
+  else if (Name == "getservbyname" &&
+           MatchesSignature(CType::Ptr, {CType::Ptr, CType::Ptr}))
+    Call = SocketCall::GetServByName;
+  else if (Name == "getservbyport" &&
+           MatchesSignature(CType::Ptr, {CType::Int, CType::Ptr}))
+    Call = SocketCall::GetServByPort;
+  else if (Name == "getservent" && MatchesSignature(CType::Ptr, {}))
+    Call = SocketCall::GetServEnt;
+  else if (Name == "setservent" && MatchesSignature(CType::Void, {CType::Int}))
+    Call = SocketCall::SetServEnt;
+  else if (Name == "endservent" && MatchesSignature(CType::Void, {}))
+    Call = SocketCall::EndServEnt;
+  else if (Name == "getprotobyname" &&
+           MatchesSignature(CType::Ptr, {CType::Ptr}))
+    Call = SocketCall::GetProtoByName;
+  else if (Name == "getprotobynumber" &&
+           MatchesSignature(CType::Ptr, {CType::Int}))
+    Call = SocketCall::GetProtoByNumber;
+  else if (Name == "getprotoent" && MatchesSignature(CType::Ptr, {}))
+    Call = SocketCall::GetProtoEnt;
+  else if (Name == "setprotoent" && MatchesSignature(CType::Void, {CType::Int}))
+    Call = SocketCall::SetProtoEnt;
+  else if (Name == "endprotoent" && MatchesSignature(CType::Void, {}))
+    Call = SocketCall::EndProtoEnt;
+  else if (Name == "if_nametoindex" &&
+           MatchesSignature(CType::Int, {CType::Ptr}))
+    Call = SocketCall::IfNameToIndex;
+  else if (Name == "if_indextoname" &&
+           MatchesSignature(CType::Ptr, {CType::Int, CType::Ptr}))
+    Call = SocketCall::IfIndexToName;
+  else if (Name == "if_nameindex" && MatchesSignature(CType::Ptr, {}))
+    Call = SocketCall::IfNameIndex;
+  else if (Name == "if_freenameindex" &&
+           MatchesSignature(CType::Void, {CType::Ptr}))
+    Call = SocketCall::IfFreeNameIndex;
+  else if (Name == "getifaddrs" && MatchesSignature(CType::Int, {CType::Ptr}))
+    Call = SocketCall::GetIfAddrs;
+  else if (Name == "freeifaddrs" && MatchesSignature(CType::Void, {CType::Ptr}))
+    Call = SocketCall::FreeIfAddrs;
 
   if (!Call)
     return std::nullopt;
@@ -886,6 +1701,12 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
   SockAddrLayout SockLayout = getSockAddrLayout(OS);
   AddrInfoLayout InfoLayout =
       getAddrInfoLayout(OS, PtrInfo->Size, PtrInfo->Align);
+  HostEntLayout HostLayout = getHostEntLayout(PtrInfo->Size, PtrInfo->Align);
+  ServEntLayout ServLayout = getServEntLayout(PtrInfo->Size, PtrInfo->Align);
+  ProtoEntLayout ProtoLayout = getProtoEntLayout(PtrInfo->Size, PtrInfo->Align);
+  IfNameIndexLayout IfNameLayout =
+      getIfNameIndexLayout(PtrInfo->Size, PtrInfo->Align);
+  IfAddrsLayout IfAddrs = getIfAddrsLayout(PtrInfo->Size, PtrInfo->Align);
   bool GuestLE = ABI->isLittleEndian();
   const llvm::DataLayout &DL = Ctx.getDataLayout();
   unsigned IntBits = static_cast<unsigned>(IntInfo->Size * 8);
@@ -1020,6 +1841,60 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       return false;
     }
     return true;
+  };
+  auto ValidateWritable = [&](const AnyValue &Ptr, uint64_t Size) {
+    if (IsNull(Ptr))
+      return false;
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Ptr.asPointer(), Size, llvm::Align(1),
+                             /*IsStore=*/true);
+    (void)Offset;
+    return Obj != nullptr;
+  };
+  auto StoreNullResult = [&](const AnyValue &ResultPtr) {
+    Exec.store(ResultPtr, llvm::Align(1), AnyValue::getNullValue(Ctx, PtrTy),
+               PtrTy);
+  };
+  auto StoreHErrno = [&](const AnyValue &HErrnoPtr, int Value) {
+    if (IsNull(HErrnoPtr))
+      return;
+    Exec.store(HErrnoPtr, llvm::Align(1),
+               AnyValue(APInt(IntBits, static_cast<uint64_t>(Value),
+                              /*isSigned=*/true)),
+               IntTy);
+  };
+  auto RunHostentR = [&](const hostent *Host, int HostError,
+                         const AnyValue &RetPtr, const AnyValue &BufPtr,
+                         uint64_t BufLen, const AnyValue &ResultPtr,
+                         const AnyValue &HErrnoPtr) -> std::optional<AnyValue> {
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(hostentErrorToErrno(HostError));
+      StoreNullResult(ResultPtr);
+      StoreHErrno(HErrnoPtr, HostError);
+      return IntValue(0);
+    }
+    std::optional<HostentData> Data = copyHostent(Host, OS);
+    if (!Data) {
+      StoreNullResult(ResultPtr);
+      StoreHErrno(HErrnoPtr, NO_RECOVERY);
+      setErrno(EAFNOSUPPORT);
+      return IntValue(0);
+    }
+    int Status = packGuestHostent(Ctx, Exec, *Data, HostLayout, RetPtr, BufPtr,
+                                  BufLen, ResultPtr, HErrnoPtr, PtrSize,
+                                  PtrAlign, IntBits, IntTy, PtrTy);
+    if (Status == 0)
+      return IntValue(0);
+    if (Status == ERANGE) {
+      StoreNullResult(ResultPtr);
+      StoreHErrno(HErrnoPtr, ERANGE);
+      setErrno(ERANGE);
+      return IntValue(ERANGE);
+    }
+    return AnyValue::poison();
   };
 
   switch (*Call) {
@@ -1673,6 +2548,427 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       return nullPointer();
     }
     return AnyValue(Ctx.deriveFromMemoryObject(*Str));
+  }
+  case SocketCall::GetHostByName:
+  case SocketCall::GetHostByName2: {
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+
+    int HostFamily = AF_INET;
+    if (*Call == SocketCall::GetHostByName2) {
+      int GuestFamily = static_cast<int>(Args[1].asInteger().getSExtValue());
+      std::optional<AddressFamily> Family =
+          getGuestAddressFamily(OS, GuestFamily);
+      if (!Family) {
+        setErrno(EAFNOSUPPORT);
+        return nullPointer();
+      }
+      HostFamily = getHostFamily(*Family);
+    }
+
+    errno = 0;
+    hostent *Host = *Call == SocketCall::GetHostByName
+                        ? ::gethostbyname(Name->c_str())
+                        : ::gethostbyname2(Name->c_str(), HostFamily);
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(hostentErrorToErrno(h_errno));
+      return nullPointer();
+    }
+    std::optional<HostentData> Data = copyHostent(Host, OS);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestHostent(Ctx, *Data, HostLayout, PtrSize, PtrAlign,
+                                 IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::GetHostByAddr: {
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    uint64_t Length = Args[1].asInteger().getZExtValue();
+    if (Length > 128) {
+      setErrno(EINVAL);
+      return nullPointer();
+    }
+    auto Bytes = loadBytes(Args[0], Length, Exec);
+    if (!Bytes)
+      return AnyValue::poison();
+    int GuestFamily = static_cast<int>(Args[2].asInteger().getSExtValue());
+    std::optional<AddressFamily> Family =
+        getGuestAddressFamily(OS, GuestFamily);
+    if (!Family) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+
+    errno = 0;
+    hostent *Host = ::gethostbyaddr(
+        Bytes->data(), static_cast<socklen_t>(Length), getHostFamily(*Family));
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(hostentErrorToErrno(h_errno));
+      return nullPointer();
+    }
+    std::optional<HostentData> Data = copyHostent(Host, OS);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestHostent(Ctx, *Data, HostLayout, PtrSize, PtrAlign,
+                                 IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::GetHostByNameR: {
+    if (IsNull(Args[1]) || IsNull(Args[4]))
+      return AnyValue::poison();
+    if (!ValidateWritable(Args[1], HostLayout.Size) ||
+        !ValidateWritable(Args[4], PtrSize) ||
+        (!IsNull(Args[5]) && !ValidateWritable(Args[5], 4)))
+      return AnyValue::poison();
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+
+    uint64_t BufLen = Args[3].asInteger().getZExtValue();
+    errno = 0;
+    hostent *Host = ::gethostbyname(Name->c_str());
+    int HostError = h_errno;
+    return RunHostentR(Host, HostError, Args[1], Args[2], BufLen, Args[4],
+                       Args[5]);
+  }
+  case SocketCall::GetHostByAddrR: {
+    if (IsNull(Args[3]) || IsNull(Args[6]))
+      return AnyValue::poison();
+    if (!ValidateWritable(Args[3], HostLayout.Size) ||
+        !ValidateWritable(Args[6], PtrSize) ||
+        (!IsNull(Args[7]) && !ValidateWritable(Args[7], 4)))
+      return AnyValue::poison();
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    uint64_t Length = Args[1].asInteger().getZExtValue();
+    if (Length > 128) {
+      setErrno(EINVAL);
+      return IntValue(EINVAL);
+    }
+    auto Bytes = loadBytes(Args[0], Length, Exec);
+    if (!Bytes)
+      return AnyValue::poison();
+    int GuestFamily = static_cast<int>(Args[2].asInteger().getSExtValue());
+    std::optional<AddressFamily> Family =
+        getGuestAddressFamily(OS, GuestFamily);
+    if (!Family) {
+      StoreNullResult(Args[6]);
+      StoreHErrno(Args[7], NO_RECOVERY);
+      setErrno(EAFNOSUPPORT);
+      return IntValue(0);
+    }
+
+    uint64_t BufLen = Args[5].asInteger().getZExtValue();
+    errno = 0;
+    hostent *Host = ::gethostbyaddr(
+        Bytes->data(), static_cast<socklen_t>(Length), getHostFamily(*Family));
+    int HostError = h_errno;
+    return RunHostentR(Host, HostError, Args[3], Args[4], BufLen, Args[6],
+                       Args[7]);
+  }
+  case SocketCall::GetServByName: {
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+    std::string ProtoStorage;
+    const char *Proto = nullptr;
+    if (!IsNull(Args[1])) {
+      auto Value = Exec.readCString(Args[1].asPointer());
+      if (!Value)
+        return AnyValue::poison();
+      ProtoStorage = std::move(*Value);
+      Proto = ProtoStorage.c_str();
+    }
+
+    errno = 0;
+    servent *Host = ::getservbyname(Name->c_str(), Proto);
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(ENOENT);
+      return nullPointer();
+    }
+    std::optional<ServentData> Data = copyServent(Host, GuestLE);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestServent(Ctx, *Data, ServLayout, PtrSize, PtrAlign,
+                                 IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::GetServByPort: {
+    uint16_t NetworkPort =
+        static_cast<uint16_t>(Args[0].asInteger().getZExtValue());
+    uint16_t Port = GuestLE ? byteSwap16(NetworkPort) : NetworkPort;
+    std::string ProtoStorage;
+    const char *Proto = nullptr;
+    if (!IsNull(Args[1])) {
+      auto Value = Exec.readCString(Args[1].asPointer());
+      if (!Value)
+        return AnyValue::poison();
+      ProtoStorage = std::move(*Value);
+      Proto = ProtoStorage.c_str();
+    }
+
+    errno = 0;
+    servent *Host = ::getservbyport(static_cast<int>(htons(Port)), Proto);
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(ENOENT);
+      return nullPointer();
+    }
+    std::optional<ServentData> Data = copyServent(Host, GuestLE);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestServent(Ctx, *Data, ServLayout, PtrSize, PtrAlign,
+                                 IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::GetServEnt: {
+    errno = 0;
+    servent *Host = ::getservent();
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      return nullPointer();
+    }
+    std::optional<ServentData> Data = copyServent(Host, GuestLE);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestServent(Ctx, *Data, ServLayout, PtrSize, PtrAlign,
+                                 IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::SetServEnt: {
+    ::setservent(static_cast<int>(Args[0].asInteger().getSExtValue()));
+    return AnyValue();
+  }
+  case SocketCall::EndServEnt: {
+    ::endservent();
+    return AnyValue();
+  }
+  case SocketCall::GetProtoByName: {
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+
+    errno = 0;
+    protoent *Host = ::getprotobyname(Name->c_str());
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(ENOENT);
+      return nullPointer();
+    }
+    std::optional<ProtoentData> Data = copyProtoent(Host);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestProtoent(Ctx, *Data, ProtoLayout, PtrSize, PtrAlign,
+                                  IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::GetProtoByNumber: {
+    int Proto = static_cast<int>(Args[0].asInteger().getSExtValue());
+    errno = 0;
+    protoent *Host = ::getprotobynumber(Proto);
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      else
+        setErrno(ENOENT);
+      return nullPointer();
+    }
+    std::optional<ProtoentData> Data = copyProtoent(Host);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestProtoent(Ctx, *Data, ProtoLayout, PtrSize, PtrAlign,
+                                  IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::GetProtoEnt: {
+    errno = 0;
+    protoent *Host = ::getprotoent();
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      return nullPointer();
+    }
+    std::optional<ProtoentData> Data = copyProtoent(Host);
+    if (!Data) {
+      setErrno(EAFNOSUPPORT);
+      return nullPointer();
+    }
+    auto Obj = buildGuestProtoent(Ctx, *Data, ProtoLayout, PtrSize, PtrAlign,
+                                  IntBits, IntTy, PtrTy);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::SetProtoEnt: {
+    ::setprotoent(static_cast<int>(Args[0].asInteger().getSExtValue()));
+    return AnyValue();
+  }
+  case SocketCall::EndProtoEnt: {
+    ::endprotoent();
+    return AnyValue();
+  }
+  case SocketCall::IfNameToIndex: {
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    auto Name = Exec.readCString(Args[0].asPointer());
+    if (!Name)
+      return AnyValue::poison();
+    errno = 0;
+    unsigned int Index = ::if_nametoindex(Name->c_str());
+    if (Index == 0) {
+      if (errno != 0)
+        setErrno(errno);
+      return IntValue(0);
+    }
+    return IntValue(Index);
+  }
+  case SocketCall::IfIndexToName: {
+    if (IsNull(Args[1]))
+      return AnyValue::poison();
+    unsigned int Index =
+        static_cast<unsigned int>(Args[0].asInteger().getZExtValue());
+    char Name[IF_NAMESIZE];
+    errno = 0;
+    if (!::if_indextoname(Index, Name)) {
+      if (errno != 0)
+        setErrno(errno);
+      return nullPointer();
+    }
+    size_t Length = std::strlen(Name) + 1;
+    if (!storeBytes(
+            Args[1],
+            ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(Name), Length),
+            Exec))
+      return AnyValue::poison();
+    return Args[1];
+  }
+  case SocketCall::IfNameIndex: {
+    errno = 0;
+    struct if_nameindex *Host = ::if_nameindex();
+    if (!Host) {
+      if (errno != 0)
+        setErrno(errno);
+      return nullPointer();
+    }
+    auto Obj = buildGuestIfNameIndex(Ctx, Host, IfNameLayout, PtrAlign, IntBits,
+                                     IntTy, PtrTy);
+    ::if_freenameindex(Host);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(std::move(Obj)));
+  }
+  case SocketCall::IfFreeNameIndex: {
+    if (!freeGuestIfNameIndex(Ctx, Exec, Args[0], IfNameLayout, PtrTy))
+      return AnyValue::poison();
+    return AnyValue();
+  }
+  case SocketCall::GetIfAddrs: {
+    if (IsNull(Args[0]))
+      return AnyValue::poison();
+    auto [ResultObj, ResultOffset] =
+        Exec.verifyMemAccess(Args[0].asPointer(), PtrSize, llvm::Align(1),
+                             /*IsStore=*/true);
+    if (!ResultObj)
+      return AnyValue::poison();
+    Ctx.store(*ResultObj, ResultOffset, AnyValue::getNullValue(Ctx, PtrTy),
+              PtrTy);
+
+    errno = 0;
+    ifaddrs *Host = nullptr;
+    if (::getifaddrs(&Host) != 0) {
+      if (errno != 0)
+        setErrno(errno);
+      return IntValue(-1);
+    }
+    bool HadHost = Host != nullptr;
+    auto Root = buildGuestIfAddrs(Ctx, Host, IfAddrs, SockLayout, OS, GuestLE,
+                                  PtrAlign, IntBits, IntTy, PtrTy);
+    ::freeifaddrs(Host);
+    if (!Root) {
+      if (HadHost) {
+        setErrno(ErrnoNoMem);
+        return IntValue(-1);
+      }
+      return IntValue(0);
+    }
+    Ctx.store(*ResultObj, ResultOffset,
+              AnyValue(Ctx.deriveFromMemoryObject(Root)), PtrTy);
+    return IntValue(0);
+  }
+  case SocketCall::FreeIfAddrs: {
+    if (!freeGuestIfAddrs(Ctx, Exec, Args[0], IfAddrs, PtrTy))
+      return AnyValue::poison();
+    return AnyValue();
   }
   }
   llvm_unreachable("unhandled socket call");
