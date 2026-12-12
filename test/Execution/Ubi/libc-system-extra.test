@@ -1,0 +1,167 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: sh -c '%pllvm --ubi --ubi-entry abort_main %s -- 2> %t.err; test $? -eq 134'
+; RUN: FileCheck %s --check-prefix=ABORT < %t.err
+; RUN: %not %pllvm --ubi --ubi-entry invalid_main %s -- 2>&1 | %FileCheck %s --check-prefix=INVALID
+
+; CHECK: fcntl-getfd=1
+; CHECK-NEXT: fcntl-setfd=0
+; CHECK-NEXT: fcntl-getfl=1
+; CHECK-NEXT: fcntl-dup=1
+; CHECK-NEXT: fcntl-dup-cloexec=1
+; CHECK-NEXT: fcntl-unsupported=-1 errno=22
+; CHECK-NEXT: sysconf-pagesize=1
+; CHECK-NEXT: uname=0
+; CHECK-NEXT: uname-sysname=1
+; CHECK-NEXT: uname-nodename=1
+; CHECK-NEXT: uname-release=1
+; CHECK-NEXT: uname-version=1
+; CHECK-NEXT: uname-machine=1
+; CHECK-NEXT: uname-domainname=1
+; ABORT: assertion-test.c:7: abort_main: Assertion `0 == 1' failed.
+; INVALID: UB: Invalid memory access via a pointer with nullary provenance.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@linux_name = private constant [6 x i8] c"Linux\00"
+@assert_expr = private constant [7 x i8] c"0 == 1\00"
+@assert_file = private constant [17 x i8] c"assertion-test.c\00"
+@assert_func = private constant [11 x i8] c"abort_main\00"
+
+@fcntl_getfd_fmt = private constant [16 x i8] c"fcntl-getfd=%d\0A\00"
+@fcntl_setfd_fmt = private constant [16 x i8] c"fcntl-setfd=%d\0A\00"
+@fcntl_getfl_fmt = private constant [16 x i8] c"fcntl-getfl=%d\0A\00"
+@fcntl_dup_fmt = private constant [14 x i8] c"fcntl-dup=%d\0A\00"
+@fcntl_dup_cloexec_fmt = private constant [22 x i8] c"fcntl-dup-cloexec=%d\0A\00"
+@fcntl_unsupported_fmt = private constant [31 x i8] c"fcntl-unsupported=%d errno=%d\0A\00"
+@sysconf_pagesize_fmt = private constant [21 x i8] c"sysconf-pagesize=%d\0A\00"
+@uname_fmt = private constant [10 x i8] c"uname=%d\0A\00"
+@uname_sysname_fmt = private constant [18 x i8] c"uname-sysname=%d\0A\00"
+@uname_nodename_fmt = private constant [19 x i8] c"uname-nodename=%d\0A\00"
+@uname_release_fmt = private constant [18 x i8] c"uname-release=%d\0A\00"
+@uname_version_fmt = private constant [18 x i8] c"uname-version=%d\0A\00"
+@uname_machine_fmt = private constant [18 x i8] c"uname-machine=%d\0A\00"
+@uname_domainname_fmt = private constant [21 x i8] c"uname-domainname=%d\0A\00"
+
+; Linux struct utsname is six 65-byte fields.
+@uts = global [390 x i8] zeroinitializer, align 8
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @fcntl(i32, i32, ...)
+declare i32 @close(i32)
+declare i64 @sysconf(i32)
+declare i32 @uname(ptr)
+declare i64 @strlen(ptr)
+declare i32 @strcmp(ptr, ptr)
+declare void @__assert_fail(ptr, ptr, i32, ptr)
+
+define i32 @main() {
+entry:
+  ; F_GETFD and F_SETFL operate on the guest's mapped standard output.
+  %fd = call i32 (i32, i32, ...) @fcntl(i32 1, i32 1)
+  %fd_ok = icmp sge i32 %fd, 0
+  %fd_i = zext i1 %fd_ok to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fcntl_getfd_fmt, i32 %fd_i)
+
+  %setfd = call i32 (i32, i32, ...) @fcntl(i32 1, i32 2, i32 0)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fcntl_setfd_fmt, i32 %setfd)
+
+  %getfl = call i32 (i32, i32, ...) @fcntl(i32 1, i32 3)
+  %getfl_ok = icmp sge i32 %getfl, 0
+  %getfl_i = zext i1 %getfl_ok to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fcntl_getfl_fmt, i32 %getfl_i)
+
+  ; F_DUPFD registers the duplicated host descriptor under a guest fd.
+  %dup = call i32 (i32, i32, ...) @fcntl(i32 1, i32 0, i32 0)
+  %dup_valid = icmp sge i32 %dup, 3
+  %dup_dfd = call i32 (i32, i32, ...) @fcntl(i32 %dup, i32 1)
+  %dup_dfd_ok = icmp sge i32 %dup_dfd, 0
+  %dup_fl = call i32 (i32, i32, ...) @fcntl(i32 %dup, i32 3)
+  %dup_fl_ok = icmp eq i32 %dup_fl, %getfl
+  %dup_ok1 = and i1 %dup_valid, %dup_dfd_ok
+  %dup_ok = and i1 %dup_ok1, %dup_fl_ok
+  %dup_i = zext i1 %dup_ok to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fcntl_dup_fmt, i32 %dup_i)
+  %dup_close = call i32 @close(i32 %dup)
+
+  ; F_DUPFD_CLOEXEC sets FD_CLOEXEC on the duplicate.
+  %dup2 = call i32 (i32, i32, ...) @fcntl(i32 1, i32 1030, i32 0)
+  %dup2_valid = icmp sge i32 %dup2, 3
+  %dup2_fd = call i32 (i32, i32, ...) @fcntl(i32 %dup2, i32 1)
+  %dup2_cloexec = and i32 %dup2_fd, 1
+  %dup2_close_ok = icmp eq i32 %dup2_cloexec, 1
+  %dup2_ok = and i1 %dup2_valid, %dup2_close_ok
+  %dup2_i = zext i1 %dup2_ok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fcntl_dup_cloexec_fmt, i32 %dup2_i)
+  %dup2_close = call i32 @close(i32 %dup2)
+
+  ; Unsupported commands fail with EINVAL.
+  %errno_ptr = call ptr @__errno_location()
+  store i32 0, ptr %errno_ptr, align 4
+  %bad = call i32 (i32, i32, ...) @fcntl(i32 1, i32 9999)
+  %bad_errno = load i32, ptr %errno_ptr, align 4
+  %p6 = call i32 (ptr, ...) @printf(ptr @fcntl_unsupported_fmt, i32 %bad,
+                                    i32 %bad_errno)
+
+  ; _SC_PAGESIZE is Linux name 30.
+  %pagesize = call i64 @sysconf(i32 30)
+  %pagesize_ok = icmp sgt i64 %pagesize, 0
+  %pagesize_i = zext i1 %pagesize_ok to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @sysconf_pagesize_fmt,
+                                    i32 %pagesize_i)
+
+  ; uname fills all six fields of the Linux struct.
+  %ur = call i32 @uname(ptr @uts)
+  %p8 = call i32 (ptr, ...) @printf(ptr @uname_fmt, i32 %ur)
+
+  %sysname = getelementptr [390 x i8], ptr @uts, i64 0, i64 0
+  %sysname_cmp = call i32 @strcmp(ptr %sysname, ptr @linux_name)
+  %sysname_ok = icmp eq i32 %sysname_cmp, 0
+  %sysname_i = zext i1 %sysname_ok to i32
+  %p9 = call i32 (ptr, ...) @printf(ptr @uname_sysname_fmt, i32 %sysname_i)
+
+  %nodename = getelementptr [390 x i8], ptr @uts, i64 0, i64 65
+  %nodename_len = call i64 @strlen(ptr %nodename)
+  %nodename_ok = icmp sgt i64 %nodename_len, 0
+  %nodename_i = zext i1 %nodename_ok to i32
+  %p10 = call i32 (ptr, ...) @printf(ptr @uname_nodename_fmt, i32 %nodename_i)
+
+  %release = getelementptr [390 x i8], ptr @uts, i64 0, i64 130
+  %release_len = call i64 @strlen(ptr %release)
+  %release_ok = icmp sgt i64 %release_len, 0
+  %release_i = zext i1 %release_ok to i32
+  %p11 = call i32 (ptr, ...) @printf(ptr @uname_release_fmt, i32 %release_i)
+
+  %version = getelementptr [390 x i8], ptr @uts, i64 0, i64 195
+  %version_len = call i64 @strlen(ptr %version)
+  %version_ok = icmp sgt i64 %version_len, 0
+  %version_i = zext i1 %version_ok to i32
+  %p12 = call i32 (ptr, ...) @printf(ptr @uname_version_fmt, i32 %version_i)
+
+  %machine = getelementptr [390 x i8], ptr @uts, i64 0, i64 260
+  %machine_len = call i64 @strlen(ptr %machine)
+  %machine_ok = icmp sgt i64 %machine_len, 0
+  %machine_i = zext i1 %machine_ok to i32
+  %p13 = call i32 (ptr, ...) @printf(ptr @uname_machine_fmt, i32 %machine_i)
+
+  %domainname = getelementptr [390 x i8], ptr @uts, i64 0, i64 325
+  %domainname_len = call i64 @strlen(ptr %domainname)
+  %domainname_ok = icmp sgt i64 %domainname_len, 0
+  %domainname_i = zext i1 %domainname_ok to i32
+  %p14 = call i32 (ptr, ...) @printf(ptr @uname_domainname_fmt,
+                                     i32 %domainname_i)
+  ret i32 0
+}
+
+define void @abort_main() {
+entry:
+  call void @__assert_fail(ptr @assert_expr, ptr @assert_file, i32 7,
+                           ptr @assert_func)
+  unreachable
+}
+
+define i32 @invalid_main() {
+entry:
+  %r = call i32 @uname(ptr null)
+  ret i32 0
+}
