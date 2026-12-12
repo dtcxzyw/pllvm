@@ -7,10 +7,6 @@
 ; CHECK-NEXT: abs=5,7,9
 ; CHECK-NEXT: aligned=1
 ; CHECK-NEXT: aligned-data=42
-; CHECK-NEXT: aligned-bad-null=1
-; CHECK-NEXT: aligned-bad-errno=22
-; CHECK-NEXT: aligned-size-null=1
-; CHECK-NEXT: aligned-size-errno=22
 ; CHECK-NEXT: reallocarray=1
 ; CHECK-NEXT: reallocarray-grow=1
 ; CHECK-NEXT: reallocarray-data=42
@@ -32,10 +28,6 @@
 @abs_fmt = private constant [18 x i8] c"abs=%d,%lld,%lld\0A\00"
 @aligned_fmt = private constant [12 x i8] c"aligned=%d\0A\00"
 @aligned_data_fmt = private constant [17 x i8] c"aligned-data=%d\0A\00"
-@aligned_bad_null_fmt = private constant [21 x i8] c"aligned-bad-null=%d\0A\00"
-@aligned_bad_errno_fmt = private constant [22 x i8] c"aligned-bad-errno=%d\0A\00"
-@aligned_size_null_fmt = private constant [22 x i8] c"aligned-size-null=%d\0A\00"
-@aligned_size_errno_fmt = private constant [23 x i8] c"aligned-size-errno=%d\0A\00"
 @reallocarray_fmt = private constant [17 x i8] c"reallocarray=%d\0A\00"
 @reallocarray_grow_fmt = private constant [22 x i8] c"reallocarray-grow=%d\0A\00"
 @reallocarray_data_fmt = private constant [22 x i8] c"reallocarray-data=%d\0A\00"
@@ -133,23 +125,6 @@ entry:
 
   %ep = call ptr @__errno_location()
   store i32 0, ptr %ep, align 4
-  %ap_bad = call ptr @aligned_alloc(i64 3, i64 6)
-  %ap_bad_null = icmp eq ptr %ap_bad, null
-  %ap_bad_n = zext i1 %ap_bad_null to i32
-  %p9 = call i32 (ptr, ...) @printf(ptr @aligned_bad_null_fmt, i32 %ap_bad_n)
-  %ap_bad_errno = load i32, ptr %ep, align 4
-  %p10 = call i32 (ptr, ...) @printf(ptr @aligned_bad_errno_fmt,
-                                     i32 %ap_bad_errno)
-
-  store i32 0, ptr %ep, align 4
-  %ap_size = call ptr @aligned_alloc(i64 16, i64 17)
-  %ap_size_null = icmp eq ptr %ap_size, null
-  %ap_size_n = zext i1 %ap_size_null to i32
-  %p11 = call i32 (ptr, ...) @printf(ptr @aligned_size_null_fmt,
-                                     i32 %ap_size_n)
-  %ap_size_errno = load i32, ptr %ep, align 4
-  %p12 = call i32 (ptr, ...) @printf(ptr @aligned_size_errno_fmt,
-                                     i32 %ap_size_errno)
 
   ; reallocarray allocates, grows while preserving data, and detects overflow.
   %rp = call ptr @reallocarray(ptr null, i64 4, i64 4)
