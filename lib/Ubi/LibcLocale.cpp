@@ -24,23 +24,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::IntrusiveRefCntPtr;
-using llvm::PointerType;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
-using llvm::ubi::MemoryObjectState;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -77,13 +62,13 @@ struct IconvHandle {
 
 struct State {
   LocaleState Locale;
-  llvm::DenseMap<uint64_t, IconvHandle> Iconvs;
+  DenseMap<uint64_t, IconvHandle> Iconvs;
 };
 
 } // namespace
 
 static State &getState(Context &Ctx) {
-  static llvm::DenseMap<const Context *, State> States;
+  static DenseMap<const Context *, State> States;
   return States[&Ctx];
 }
 
@@ -98,8 +83,8 @@ static IconvHandle *getIconvHandle(Context &Ctx, State &S, const AnyValue &Arg,
     return nullptr;
   }
 
-  MemoryObject *Obj = Ctx.checkProvenance(
-      Ptr, [](const llvm::ubi::Provenance &) { return true; });
+  MemoryObject *Obj =
+      Ctx.checkProvenance(Ptr, [](const Provenance &) { return true; });
   if (!Obj || Ptr.address() != Obj->getAddress() ||
       Obj != It->second.Token.get() || Obj->getName() != "iconv_open" ||
       !Obj->isHeapAllocated() || Obj->getState() != MemoryObjectState::Alive) {
@@ -138,7 +123,7 @@ static bool matchesSignature(const TargetABI &ABI, FunctionType *FT,
     return false;
   if (FT->isVarArg() || FT->getNumParams() != Params.size())
     return false;
-  for (auto [I, Param] : llvm::enumerate(Params))
+  for (auto [I, Param] : enumerate(Params))
     if (!ABI.matches(Param, FT->getParamType(I)))
       return false;
   return true;
@@ -146,7 +131,7 @@ static bool matchesSignature(const TargetABI &ABI, FunctionType *FT,
 
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -159,17 +144,16 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
 
 static AnyValue allOnesPointer(const Context &Ctx) {
   unsigned Bits = Ctx.getDataLayout().getPointerSizeInBits(0);
-  return AnyValue(llvm::ubi::Pointer(APInt::getAllOnes(Bits)));
+  return AnyValue(Pointer(APInt::getAllOnes(Bits)));
 }
 
 static bool isInvalidIconv(iconv_t Cd) {
   return Cd == reinterpret_cast<iconv_t>(static_cast<intptr_t>(-1));
 }
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
-                 llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                 llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
+                                         ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec) {
   StringRef Name = Callee.getName();
   FunctionType *FT = CB.getFunctionType();
 
@@ -231,7 +215,7 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
       uint64_t PtrSize = PtrInfo->Size;
       uint64_t PtrAlign = PtrInfo->Align;
       uint64_t CharsOffset = 10 * PtrSize;
-      uint64_t Size = llvm::alignTo(CharsOffset + 8 + 6, PtrAlign);
+      uint64_t Size = alignTo(CharsOffset + 8 + 6, PtrAlign);
 
       auto Obj = Ctx.allocate(Size, PtrAlign, "localeconv", 0,
                               MemInitKind::Zeroed, MemAllocKind::Global);
@@ -244,7 +228,7 @@ Libc::callLocale(llvm::Function &Callee, llvm::CallBase &CB,
       Type *I8Ty = Type::getInt8Ty(Ctx.getContext());
       MemoryObject *Pointers[] = {DecimalPoint, Empty, Empty, Empty, Empty,
                                   Empty,        Empty, Empty, Empty, Empty};
-      for (auto [I, Field] : llvm::enumerate(Pointers))
+      for (auto [I, Field] : enumerate(Pointers))
         Ctx.store(*Obj, I * PtrSize,
                   AnyValue(Ctx.deriveFromMemoryObject(
                       IntrusiveRefCntPtr<MemoryObject>(Field))),

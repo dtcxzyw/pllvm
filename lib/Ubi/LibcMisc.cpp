@@ -25,21 +25,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
-using llvm::ubi::MemoryObjectState;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -237,7 +224,7 @@ static bool matchesProto(const TargetABI &ABI, const MiscProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -335,15 +322,15 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
   if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
     return Poison;
 
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  const DataLayout &DL = Ctx.getDataLayout();
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   Align PtrAlign(DL.getPointerABIAlignment(0));
   uint64_t PtrSize = DL.getPointerSize(0);
 
   auto MakeString = [&](StringRef Name, StringRef Value) -> AnyValue {
     auto Obj = allocateString(Name, Value);
     if (!Obj) {
-      llvm::consumeError(Obj.takeError());
+      consumeError(Obj.takeError());
       setErrno(ErrnoNoMem);
       return nullPointer();
     }
@@ -544,7 +531,7 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
         return AnyValue(Ctx.deriveFromMemoryObject(It->second));
       auto Obj = allocateString("strerror_r", Message);
       if (!Obj) {
-        llvm::consumeError(Obj.takeError());
+        consumeError(Obj.takeError());
         setErrno(ErrnoNoMem);
         return nullPointer();
       }
@@ -880,7 +867,7 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
                              /*IsStore=*/true);
     if (!Obj)
       return AnyValue::poison();
-    for (auto [I, EntryOffset] : llvm::enumerate(Offsets))
+    for (auto [I, EntryOffset] : enumerate(Offsets))
       Ctx.store(*Obj, Offset + I * PtrSize,
                 addToPointer(Args[0].asPointer(), EntryOffset), PtrTy);
     Ctx.store(*Obj, Offset + Offsets.size() * PtrSize, nullPointer(), PtrTy);

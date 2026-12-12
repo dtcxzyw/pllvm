@@ -20,12 +20,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::StringRef;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::ProgramExitInfo;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -47,9 +43,9 @@ constexpr uint64_t UtsSize = UtsFieldSize * UtsFieldCount;
 
 } // namespace
 
-static void copyUtsField(llvm::MutableArrayRef<uint8_t> Buffer, uint64_t Offset,
+static void copyUtsField(MutableArrayRef<uint8_t> Buffer, uint64_t Offset,
                          const char *Value) {
-  llvm::MutableArrayRef<uint8_t> Field = Buffer.slice(Offset, UtsFieldSize);
+  MutableArrayRef<uint8_t> Field = Buffer.slice(Offset, UtsFieldSize);
   StringRef Str(Value, ::strnlen(Value, Field.size()));
   std::memcpy(Field.data(), Str.data(), Str.size());
 }
@@ -169,7 +165,7 @@ std::optional<AnyValue> Libc::uname(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
 
   auto [Obj, Offset] =
-      Exec.verifyMemAccess(Args[0].asPointer(), UtsSize, llvm::Align(1), true);
+      Exec.verifyMemAccess(Args[0].asPointer(), UtsSize, Align(1), true);
   if (!Obj)
     return AnyValue::poison();
 

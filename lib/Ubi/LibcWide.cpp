@@ -26,17 +26,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::PointerType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -243,7 +234,7 @@ static bool matchesProto(const TargetABI &ABI, const WideProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -257,9 +248,8 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
 /// Reads the guest pointer stored in the pointer-sized slot \p Slot. Returns
 /// std::nullopt after reporting UB if the slot cannot be read or does not hold
 /// a fully initialized pointer.
-static std::optional<AnyValue> loadPointerSlot(const AnyValue &Slot,
-                                               llvm::ubi::Context &Ctx,
-                                               ExecutorBase &Exec) {
+static std::optional<AnyValue>
+loadPointerSlot(const AnyValue &Slot, Context &Ctx, ExecutorBase &Exec) {
   const auto &Ptr = Slot.asPointer();
   auto Access = Exec.verifyMemAccess(
       Ptr, Ctx.getDataLayout().getPointerSize(0),
@@ -283,7 +273,7 @@ static std::optional<AnyValue> loadPointerSlot(const AnyValue &Slot,
 /// Stores \p Value into the pointer-sized slot \p Slot. Returns false after
 /// reporting UB if the slot is not writable.
 static bool storePointerSlot(const AnyValue &Slot, const AnyValue &Value,
-                             llvm::ubi::Context &Ctx, ExecutorBase &Exec) {
+                             Context &Ctx, ExecutorBase &Exec) {
   const auto &Ptr = Slot.asPointer();
   auto Access = Exec.verifyMemAccess(
       Ptr, Ctx.getDataLayout().getPointerSize(0),
@@ -406,12 +396,12 @@ static std::optional<WideTmLayout> getWideTmLayout(const TargetABI &ABI) {
 }
 
 /// Loads a guest struct tm for wcsftime, including the optional timezone.
-static std::optional<WideGuestTm> loadWideGuestTm(llvm::ubi::Context &Ctx,
+static std::optional<WideGuestTm> loadWideGuestTm(Context &Ctx,
                                                   ExecutorBase &Exec,
                                                   const AnyValue &Ptr,
                                                   const WideTmLayout &Layout) {
   auto [Obj, Offset] = Exec.verifyMemAccess(Ptr.asPointer(), Layout.Record.Size,
-                                            llvm::Align(Layout.Record.Align),
+                                            Align(Layout.Record.Align),
                                             /*IsStore=*/false);
   if (!Obj)
     return std::nullopt;
@@ -513,7 +503,7 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     return AnyValue::poison();
   }
 
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
+  const DataLayout &DL = Ctx.getDataLayout();
   const bool LittleEndian = DL.isLittleEndian();
 
   auto MakeSizeT = [&](uint64_t Value) {
@@ -660,7 +650,7 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     unsigned Bits = static_cast<unsigned>(Info->Size * 8);
     if (Signed) {
       int64_t Value = static_cast<int64_t>(Raw);
-      if (!llvm::isIntN(Bits, Value)) {
+      if (!isIntN(Bits, Value)) {
         Overflow = true;
         if (Bits == 64) {
           Value = Value < 0 ? INT64_MIN : INT64_MAX;
@@ -734,7 +724,7 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
 
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     bool Write = !IsNull(Args[0]);
-    const llvm::ubi::Pointer &Src = Source->asPointer();
+    const Pointer &Src = Source->asPointer();
 
     uint64_t Count = 0;
     if (!Write) {
@@ -779,7 +769,7 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
 
     uint64_t Limit = Args[2].asInteger().getZExtValue();
     bool Write = !IsNull(Args[0]);
-    const llvm::ubi::Pointer &Src = Source->asPointer();
+    const Pointer &Src = Source->asPointer();
 
     if (!Write) {
       uint64_t Count = 0;
@@ -912,7 +902,7 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     auto Bytes = loadBytes(Args[0], MbStateSize, Exec);
     if (!Bytes)
       return AnyValue::poison();
-    bool Initial = llvm::all_of(*Bytes, [](uint8_t Byte) { return Byte == 0; });
+    bool Initial = all_of(*Bytes, [](uint8_t Byte) { return Byte == 0; });
     return MakeInt(Initial ? 1 : 0);
   }
 
@@ -1116,7 +1106,7 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
     if (Needle.empty())
       return Args[0];
 
-    auto It = llvm::search(Haystack, Needle);
+    auto It = search(Haystack, Needle);
     if (It == Haystack.end())
       return nullPointer();
     return addToPointer(Args[0].asPointer(),

@@ -19,17 +19,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APFloat;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -108,7 +99,7 @@ static bool storeIntegerOutput(const TargetABI &ABI, ExecutorBase &Exec,
     return false;
   }
   auto [Obj, Offset] = Exec.verifyMemAccess(
-      Ptr.asPointer(), Info->Size, llvm::Align(Info->Align), /*IsStore=*/true);
+      Ptr.asPointer(), Info->Size, Align(Info->Align), /*IsStore=*/true);
   if (!Obj)
     return false;
 
@@ -130,7 +121,7 @@ static bool storeFloatingOutput(const TargetABI &ABI, ExecutorBase &Exec,
     return false;
   }
   auto [Obj, Offset] = Exec.verifyMemAccess(
-      Ptr.asPointer(), Info->Size, llvm::Align(Info->Align), /*IsStore=*/true);
+      Ptr.asPointer(), Info->Size, Align(Info->Align), /*IsStore=*/true);
   if (!Obj)
     return false;
 
@@ -280,14 +271,12 @@ static MathOutcome callSincos(const TargetABI &ABI, ArrayRef<AnyValue> Args,
   }
 
   // Validate both outputs before writing either one.
-  auto [SinObj, SinOffset] =
-      Exec.verifyMemAccess(Args[1].asPointer(), Info->Size,
-                           llvm::Align(Info->Align), /*IsStore=*/true);
+  auto [SinObj, SinOffset] = Exec.verifyMemAccess(
+      Args[1].asPointer(), Info->Size, Align(Info->Align), /*IsStore=*/true);
   if (!SinObj)
     return {AnyValue::poison(), 0};
-  auto [CosObj, CosOffset] =
-      Exec.verifyMemAccess(Args[2].asPointer(), Info->Size,
-                           llvm::Align(Info->Align), /*IsStore=*/true);
+  auto [CosObj, CosOffset] = Exec.verifyMemAccess(
+      Args[2].asPointer(), Info->Size, Align(Info->Align), /*IsStore=*/true);
   if (!CosObj)
     return {AnyValue::poison(), 0};
 

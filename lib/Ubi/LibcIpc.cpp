@@ -33,21 +33,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::IntrusiveRefCntPtr;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 #if defined(__linux__)
 
@@ -219,15 +206,15 @@ struct MqHandle {
 };
 
 struct IpcState {
-  llvm::DenseMap<uint64_t, SemHandle> Sems;
-  llvm::DenseMap<int, MqHandle> Queues;
+  DenseMap<uint64_t, SemHandle> Sems;
+  DenseMap<int, MqHandle> Queues;
   int NextMqd = 1;
 };
 
 } // namespace
 
-static llvm::DenseMap<const Libc *, IpcState> &ipcStates() {
-  static llvm::DenseMap<const Libc *, IpcState> States;
+static DenseMap<const Libc *, IpcState> &ipcStates() {
+  static DenseMap<const Libc *, IpcState> States;
   return States;
 }
 
@@ -238,7 +225,7 @@ static bool matchesIpcProto(const TargetABI &ABI, const IpcProto &Proto,
   if (FT->isVarArg() != Proto.VarArg ||
       FT->getNumParams() != Proto.Params.size())
     return false;
-  for (auto [I, Param] : llvm::enumerate(Proto.Params))
+  for (auto [I, Param] : enumerate(Proto.Params))
     if (!ABI.matches(Param, FT->getParamType(I)))
       return false;
   return true;
@@ -247,7 +234,7 @@ static bool matchesIpcProto(const TargetABI &ABI, const IpcProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -263,11 +250,10 @@ static AnyValue intResult(unsigned Bits, int64_t Value) {
 }
 
 static AnyValue guestNullPointer(Context &Ctx) {
-  return AnyValue::getNullValue(Ctx,
-                                llvm::PointerType::get(Ctx.getContext(), 0));
+  return AnyValue::getNullValue(Ctx, PointerType::get(Ctx.getContext(), 0));
 }
 
-static void storeUInt(llvm::MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
+static void storeUInt(MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
                       uint64_t Size, uint64_t Value, bool LittleEndian) {
   for (uint64_t I = 0; I != Size; ++I) {
     unsigned Shift = LittleEndian ? I * 8 : (Size - 1 - I) * 8;
@@ -290,8 +276,8 @@ static std::optional<int64_t> loadTargetSigned(Context &Ctx, ExecutorBase &Exec,
                                                StringRef Field) {
   unsigned Bits = static_cast<unsigned>(Size * 8);
   bool Undef = false;
-  AnyValue Value = Ctx.load(
-      Obj, Offset, llvm::Type::getIntNTy(Ctx.getContext(), Bits), &Undef);
+  AnyValue Value =
+      Ctx.load(Obj, Offset, Type::getIntNTy(Ctx.getContext(), Bits), &Undef);
   if (Undef || Value.isPoison() || !Value.isInteger()) {
     Exec.reportImmediateUB()
         << Caller << ": uninitialized " << Field << " field.";
@@ -302,29 +288,29 @@ static std::optional<int64_t> loadTargetSigned(Context &Ctx, ExecutorBase &Exec,
 
 /// Returns the fields of the target's struct timespec, including the explicit
 /// padding used when time_t is wider than long.
-static std::optional<llvm::SmallVector<CType, 3>>
-timespecFields(const TargetABI &ABI, CType TimeT) {
+static std::optional<SmallVector<CType, 3>> timespecFields(const TargetABI &ABI,
+                                                           CType TimeT) {
   std::optional<CTypeInfo> TimeInfo = ABI.getCType(TimeT);
   std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
   if (!TimeInfo || !LongInfo)
     return std::nullopt;
   if (TimeInfo->Size == LongInfo->Size)
-    return llvm::SmallVector<CType, 3>{TimeT, CType::Long};
+    return SmallVector<CType, 3>{TimeT, CType::Long};
   if (TimeInfo->Size != 8 || LongInfo->Size != 4)
     return std::nullopt;
   std::optional<CTypeInfo> PadInfo = ABI.getCType(CType::Int);
   if (!PadInfo || PadInfo->Size != 4)
     return std::nullopt;
   if (ABI.isLittleEndian())
-    return llvm::SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
-  return llvm::SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
+    return SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
+  return SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
 }
 
 static std::optional<GuestTimespecLayout>
 guestTimespecLayout(const TargetABI &ABI) {
   std::optional<CTypeInfo> TimeInfo = ABI.getCType(CType::TimeT);
   std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
-  std::optional<llvm::SmallVector<CType, 3>> Fields =
+  std::optional<SmallVector<CType, 3>> Fields =
       timespecFields(ABI, CType::TimeT);
   if (!TimeInfo || !LongInfo || !Fields)
     return std::nullopt;
@@ -380,7 +366,7 @@ guestMqAttrLayout(const TargetABI &ABI) {
   if (!LongInfo)
     return std::nullopt;
 
-  llvm::SmallVector<CType, 8> Fields(8, CType::Long);
+  SmallVector<CType, 8> Fields(8, CType::Long);
   std::optional<CStructLayout> Record = ABI.layout(Fields);
   if (!Record)
     return std::nullopt;
@@ -476,10 +462,9 @@ static int registerMq(IpcState &State, mqd_t Host) {
 
 #endif // defined(__linux__)
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callIpc(llvm::Function &Callee, llvm::CallBase &CB,
-              llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-              llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callIpc(Function &Callee, CallBase &CB,
+                                      ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
 #if !defined(__linux__)
   (void)Callee;
   (void)CB;

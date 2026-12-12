@@ -18,13 +18,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringRef;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -100,7 +95,7 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
   return std::nullopt;
 }
 
-std::optional<AnyValue> Libc::callMemory(Function &Callee, llvm::CallBase &CB,
+std::optional<AnyValue> Libc::callMemory(Function &Callee, CallBase &CB,
                                          ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
   if (!ABI)
@@ -128,7 +123,7 @@ std::optional<AnyValue> Libc::callMemory(Function &Callee, llvm::CallBase &CB,
     if (!checkNoOverlap(Src.asPointer(), Length, Dest.asPointer(), Length,
                         "memcpy", "source", "destination", Exec))
       return AnyValue::poison();
-    Exec.executeMemTransfer(Dest, Src, Args[2], llvm::Intrinsic::memcpy,
+    Exec.executeMemTransfer(Dest, Src, Args[2], Intrinsic::memcpy,
                             /*IsLibCall=*/true);
     return Dest;
   }
@@ -138,7 +133,7 @@ std::optional<AnyValue> Libc::callMemory(Function &Callee, llvm::CallBase &CB,
     if (!checkNonNullPointer(Dest, "memmove", "destination", Exec, Ctx) ||
         !checkNonNullPointer(Src, "memmove", "source", Exec, Ctx))
       return AnyValue::poison();
-    Exec.executeMemTransfer(Dest, Src, Args[2], llvm::Intrinsic::memmove,
+    Exec.executeMemTransfer(Dest, Src, Args[2], Intrinsic::memmove,
                             /*IsLibCall=*/true);
     return Dest;
   }
@@ -160,7 +155,7 @@ std::optional<AnyValue> Libc::callMemory(Function &Callee, llvm::CallBase &CB,
     if (!checkNoOverlap(Src.asPointer(), Length, Dest.asPointer(), Length,
                         "mempcpy", "source", "destination", Exec))
       return AnyValue::poison();
-    Exec.executeMemTransfer(Dest, Src, Args[2], llvm::Intrinsic::memcpy,
+    Exec.executeMemTransfer(Dest, Src, Args[2], Intrinsic::memcpy,
                             /*IsLibCall=*/true);
     return addToPointer(Dest.asPointer(), Length);
   }
@@ -174,7 +169,7 @@ std::optional<AnyValue> Libc::callMemory(Function &Callee, llvm::CallBase &CB,
     if (!checkNoOverlap(Src.asPointer(), Length, Dest.asPointer(), Length,
                         "bcopy", "source", "destination", Exec))
       return AnyValue::poison();
-    Exec.executeMemTransfer(Dest, Src, Args[2], llvm::Intrinsic::memcpy,
+    Exec.executeMemTransfer(Dest, Src, Args[2], Intrinsic::memcpy,
                             /*IsLibCall=*/true);
     return AnyValue();
   }
@@ -214,8 +209,7 @@ std::optional<AnyValue> Libc::callMemory(Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
 
     APInt CopySize(Args[3].asInteger().getBitWidth(), CopyLength);
-    Exec.executeMemTransfer(Dest, Src, AnyValue(CopySize),
-                            llvm::Intrinsic::memcpy,
+    Exec.executeMemTransfer(Dest, Src, AnyValue(CopySize), Intrinsic::memcpy,
                             /*IsLibCall=*/true);
     if (Found)
       return addToPointer(Dest.asPointer(), CopyLength);

@@ -37,12 +37,14 @@
 
 namespace pllvm::ubi {
 
+using namespace llvm;
+using namespace llvm::ubi;
+
 #if defined(_WIN32)
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callUnistd(llvm::Function &Callee, llvm::CallBase &CB,
-                 llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                 llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
+                                         ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec) {
   (void)Callee;
   (void)CB;
   (void)Args;
@@ -51,19 +53,6 @@ Libc::callUnistd(llvm::Function &Callee, llvm::CallBase &CB,
 }
 
 #else
-
-using llvm::Align;
-using llvm::APFloat;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
 
 namespace {
 
@@ -180,7 +169,7 @@ static bool matchesProto(const TargetABI &ABI, const UnistdProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -275,7 +264,7 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
   if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
     return Poison;
 
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
+  const DataLayout &DL = Ctx.getDataLayout();
   auto IntResult = [&](int64_t Value) {
     return AnyValue(
         APInt(Exec.getIntSize(), static_cast<uint64_t>(Value), true));
@@ -293,7 +282,7 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
   auto MakeString = [&](StringRef Origin, StringRef Value) -> AnyValue {
     auto Obj = allocateString(Origin, Value);
     if (!Obj) {
-      llvm::consumeError(Obj.takeError());
+      consumeError(Obj.takeError());
       setErrno(ErrnoNoMem);
       return nullPointer();
     }

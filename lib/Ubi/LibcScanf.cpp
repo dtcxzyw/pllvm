@@ -38,21 +38,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APFloat;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::PointerType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::Pointer;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -183,7 +170,7 @@ static bool matchesProto(const TargetABI &ABI, const ScanfProto &Proto,
 /// Enforce the libcall-wide no-poison rule.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -479,7 +466,7 @@ static bool parseScanset(StringRef Format, size_t &I,
 }
 
 static std::optional<IntTarget> getIntTarget(const TargetABI &ABI,
-                                             const llvm::DataLayout &DL,
+                                             const DataLayout &DL,
                                              LengthModifier Len, bool Signed) {
   auto FromCType = [&](CType Type) -> std::optional<IntTarget> {
     std::optional<CTypeInfo> Info = ABI.getCType(Type);
@@ -573,7 +560,7 @@ static bool storeFloat(Context &Ctx, ExecutorBase &Exec, const AnyValue &Dest,
 
 static bool storePointer(Context &Ctx, ExecutorBase &Exec, const AnyValue &Dest,
                          uint64_t Value) {
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
+  const DataLayout &DL = Ctx.getDataLayout();
   unsigned Bits = DL.getPointerSizeInBits(0);
   uint64_t Size = DL.getPointerSize(0);
   auto [Obj, Offset] = Exec.verifyMemAccess(Dest.asPointer(), Size,

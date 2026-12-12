@@ -23,6 +23,8 @@ class Module;
 
 namespace pllvm::ubi {
 
+using namespace llvm;
+
 /// Size and alignment of a C type in the guest ABI, in bytes.
 struct CTypeInfo {
   uint64_t Size = 0;
@@ -37,7 +39,7 @@ struct CFieldLayout {
 struct CStructLayout {
   uint64_t Size = 0;
   uint64_t Align = 1;
-  llvm::SmallVector<CFieldLayout, 4> Fields;
+  SmallVector<CFieldLayout, 4> Fields;
 };
 
 /// Resolves C types and C record layouts for the guest target.
@@ -48,18 +50,18 @@ struct CStructLayout {
 /// caller falls back to the interpreter's unsupported-instruction path.
 class TargetABI {
 public:
-  static std::optional<TargetABI> create(const llvm::Module &M);
+  static std::optional<TargetABI> create(const Module &M);
 
   std::optional<CTypeInfo> getCType(CType T) const;
-  std::optional<CStructLayout> layout(llvm::ArrayRef<CType> Fields) const;
-  bool matches(CType T, llvm::Type *Ty) const;
+  std::optional<CStructLayout> layout(ArrayRef<CType> Fields) const;
+  bool matches(CType T, Type *Ty) const;
   bool isLittleEndian() const;
 
 private:
-  TargetABI(llvm::DataLayout DL, std::shared_ptr<const clang::TargetInfo> TI,
+  TargetABI(DataLayout DL, std::shared_ptr<const clang::TargetInfo> TI,
             std::optional<CType> TimeT);
 
-  llvm::DataLayout DL;
+  DataLayout DL;
   std::shared_ptr<const clang::TargetInfo> TI;
   std::optional<CType> TimeT;
 };

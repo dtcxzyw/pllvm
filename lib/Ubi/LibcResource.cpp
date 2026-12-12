@@ -28,19 +28,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Triple;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -187,7 +176,7 @@ static bool matchesResourceProto(const TargetABI &ABI,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -198,11 +187,11 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
   return std::nullopt;
 }
 
-static std::optional<Triple>
-getLinuxTarget(llvm::ubi::Context &Ctx, StringRef Name, ExecutorBase &Exec) {
+static std::optional<Triple> getLinuxTarget(Context &Ctx, StringRef Name,
+                                            ExecutorBase &Exec) {
   Triple Target = Ctx.getTargetTriple();
   if (Target.getArch() == Triple::UnknownArch)
-    Target = Triple(llvm::sys::getDefaultTargetTriple());
+    Target = Triple(sys::getDefaultTargetTriple());
   if (!Target.isOSLinux() || Target.isAndroid() ||
       Target.getEnvironment() == Triple::GNUX32) {
     Exec.reportError() << Name << ": unsupported target ABI for "
@@ -233,18 +222,16 @@ static std::optional<CType> getFsCountType(const TargetABI &ABI,
   return std::nullopt;
 }
 
-static void storeInteger(llvm::ubi::Context &Ctx, MemoryObject &Obj,
-                         uint64_t Offset, unsigned Bits, uint64_t Value,
-                         bool IsSigned) {
+static void storeInteger(Context &Ctx, MemoryObject &Obj, uint64_t Offset,
+                         unsigned Bits, uint64_t Value, bool IsSigned) {
   Ctx.store(Obj, Offset,
             AnyValue(APInt(Bits, Value, IsSigned, /*implicitTrunc=*/true)),
             Type::getIntNTy(Ctx.getContext(), Bits));
 }
 
-static std::optional<uint64_t> loadInteger(llvm::ubi::Context &Ctx,
-                                           MemoryObject &Obj, uint64_t Offset,
-                                           unsigned Bits, StringRef Caller,
-                                           StringRef Field,
+static std::optional<uint64_t> loadInteger(Context &Ctx, MemoryObject &Obj,
+                                           uint64_t Offset, unsigned Bits,
+                                           StringRef Caller, StringRef Field,
                                            ExecutorBase &Exec) {
   bool Undef = false;
   AnyValue Value =
@@ -257,8 +244,8 @@ static std::optional<uint64_t> loadInteger(llvm::ubi::Context &Ctx,
   return Value.asInteger().getZExtValue();
 }
 
-static void zeroObject(llvm::ubi::Context &Ctx, MemoryObject &Obj,
-                       uint64_t Offset, uint64_t Size) {
+static void zeroObject(Context &Ctx, MemoryObject &Obj, uint64_t Offset,
+                       uint64_t Size) {
   std::vector<uint8_t> Zero(Size, 0);
   Ctx.storeRawBytes(Obj, Offset, Zero.data(), Zero.size());
 }
@@ -378,7 +365,7 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
     if (!checkNonNullPointer(Args[1], Proto->Name, "rusage", Exec, Ctx))
       return AnyValue::poison();
 
-    llvm::SmallVector<CType, RusageFieldCount> Fields;
+    SmallVector<CType, RusageFieldCount> Fields;
     Fields.push_back(CType::TimeT);
     Fields.push_back(CType::Long);
     Fields.push_back(CType::TimeT);
@@ -408,8 +395,7 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
 
     int64_t UtimeSec = static_cast<int64_t>(Host.ru_utime.tv_sec);
     int64_t StimeSec = static_cast<int64_t>(Host.ru_stime.tv_sec);
-    if (!llvm::isIntN(*TimeBits, UtimeSec) ||
-        !llvm::isIntN(*TimeBits, StimeSec)) {
+    if (!isIntN(*TimeBits, UtimeSec) || !isIntN(*TimeBits, StimeSec)) {
       setErrno(ErrnoOverflow);
       return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
     }
@@ -460,7 +446,7 @@ std::optional<AnyValue> Libc::callResource(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     }
 
-    llvm::SmallVector<CType, 17> Fields = {
+    SmallVector<CType, 17> Fields = {
         CType::Long, CType::Long, *FsCount,   *FsCount,    *FsCount,
         *FsCount,    *FsCount,    *FsCount,   CType::Long, CType::Long,
         CType::Long, CType::Int,  CType::Int, CType::Int,  CType::Int,

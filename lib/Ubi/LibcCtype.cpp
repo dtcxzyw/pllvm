@@ -12,15 +12,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::IntrusiveRefCntPtr;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -67,18 +60,18 @@ static uint16_t flagsFor(unsigned char C) {
   return Flags;
 }
 
-llvm::Error Libc::initializeCTypes() {
+Error Libc::initializeCTypes() {
   if (!ABI)
-    return llvm::Error::success();
+    return Error::success();
 
   auto AllocTable =
-      [&](llvm::StringRef Name, uint64_t Size,
-          uint64_t Align) -> llvm::Expected<IntrusiveRefCntPtr<MemoryObject>> {
+      [&](StringRef Name, uint64_t Size,
+          uint64_t Align) -> Expected<IntrusiveRefCntPtr<MemoryObject>> {
     auto Obj = Ctx.allocate(Size, Align, Name, 0, MemInitKind::Zeroed,
                             MemAllocKind::Global, /*IsIRGlobalValue=*/true);
     if (!Obj)
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "failed to allocate ctype table");
+      return createStringError(inconvertibleErrorCode(),
+                               "failed to allocate ctype table");
     return Obj;
   };
 
@@ -120,16 +113,16 @@ llvm::Error Libc::initializeCTypes() {
               Type::getInt32Ty(Ctx.getContext()));
   }
 
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   uint64_t PtrSize = Ctx.getDataLayout().getPointerSize(0);
   uint64_t PtrAlign = Ctx.getDataLayout().getPointerABIAlignment(0).value();
-  auto AllocLoc = [&](llvm::StringRef Name)
-      -> llvm::Expected<IntrusiveRefCntPtr<MemoryObject>> {
+  auto AllocLoc =
+      [&](StringRef Name) -> Expected<IntrusiveRefCntPtr<MemoryObject>> {
     auto Obj = Ctx.allocate(PtrSize, PtrAlign, Name, 0, MemInitKind::Zeroed,
                             MemAllocKind::Global, /*IsIRGlobalValue=*/true);
     if (!Obj)
-      return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                     "failed to allocate ctype location");
+      return createStringError(inconvertibleErrorCode(),
+                               "failed to allocate ctype location");
     return Obj;
   };
 
@@ -155,7 +148,7 @@ llvm::Error Libc::initializeCTypes() {
   StoreLoc(CtypeBLoc, CtypeBTable, 128 * 2);
   StoreLoc(CtypeLowerLoc, CtypeLowerTable, 128 * 4);
   StoreLoc(CtypeUpperLoc, CtypeUpperTable, 128 * 4);
-  return llvm::Error::success();
+  return Error::success();
 }
 
 std::optional<AnyValue> Libc::ctypeBLoc(ArrayRef<AnyValue> Args,

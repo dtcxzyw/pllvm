@@ -15,11 +15,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::PointerType;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 static bool isDelimiterByte(const std::string &Delimiters, uint8_t Byte) {
   return Delimiters.find(static_cast<char>(Byte)) != std::string::npos;
@@ -34,9 +31,8 @@ static unsigned char asciiToLower(unsigned char C) {
 /// Reads the guest pointer stored in the pointer-sized slot \p Slot. Returns
 /// std::nullopt after reporting UB if the slot cannot be read or does not hold
 /// a fully initialized pointer.
-static std::optional<AnyValue> loadPointerSlot(const AnyValue &Slot,
-                                               llvm::ubi::Context &Ctx,
-                                               ExecutorBase &Exec) {
+static std::optional<AnyValue>
+loadPointerSlot(const AnyValue &Slot, Context &Ctx, ExecutorBase &Exec) {
   const auto &Ptr = Slot.asPointer();
   auto Access = Exec.verifyMemAccess(
       Ptr, Ctx.getDataLayout().getPointerSize(0),
@@ -60,7 +56,7 @@ static std::optional<AnyValue> loadPointerSlot(const AnyValue &Slot,
 /// Stores \p Value into the pointer-sized slot \p Slot. Returns false after
 /// reporting UB if the slot is not writable.
 static bool storePointerSlot(const AnyValue &Slot, const AnyValue &Value,
-                             llvm::ubi::Context &Ctx, ExecutorBase &Exec) {
+                             Context &Ctx, ExecutorBase &Exec) {
   const auto &Ptr = Slot.asPointer();
   auto Access = Exec.verifyMemAccess(
       Ptr, Ctx.getDataLayout().getPointerSize(0),
@@ -349,7 +345,7 @@ std::optional<AnyValue> Libc::strdup(ArrayRef<AnyValue> Args,
 
   auto Obj = allocateString("strdup", *Str);
   if (!Obj) {
-    llvm::consumeError(Obj.takeError());
+    consumeError(Obj.takeError());
     setErrno(ErrnoNoMem);
     return nullPointer();
   }
@@ -417,7 +413,7 @@ std::optional<AnyValue> Libc::strndup(ArrayRef<AnyValue> Args,
   std::string Value(Bytes->begin(), Bytes->end());
   auto Obj = allocateString("strndup", Value);
   if (!Obj) {
-    llvm::consumeError(Obj.takeError());
+    consumeError(Obj.takeError());
     setErrno(ErrnoNoMem);
     return nullPointer();
   }
@@ -434,7 +430,7 @@ std::optional<AnyValue> Libc::strtok(ArrayRef<AnyValue> Args,
   if (!checkNonNullPointer(Args[1], "strtok", "delimiters", Exec, Ctx))
     return AnyValue::poison();
 
-  llvm::ubi::Pointer Start = Args[0].asPointer();
+  Pointer Start = Args[0].asPointer();
   if (Start.isNullPtr(0, Ctx.getDataLayout())) {
     if (!StrtokNext) {
       Exec.reportImmediateUB()
@@ -489,7 +485,7 @@ std::optional<AnyValue> Libc::strtokR(ArrayRef<AnyValue> Args,
       !checkNonNullPointer(Args[2], "strtok_r", "saveptr", Exec, Ctx))
     return AnyValue::poison();
 
-  llvm::ubi::Pointer Start = Args[0].asPointer();
+  Pointer Start = Args[0].asPointer();
   if (Start.isNullPtr(0, Ctx.getDataLayout())) {
     auto Saved = loadPointerSlot(Args[2], Ctx, Exec);
     if (!Saved)
@@ -644,7 +640,7 @@ std::optional<AnyValue> Libc::strsep(ArrayRef<AnyValue> Args,
   if (!Slot)
     return AnyValue::poison();
 
-  const llvm::ubi::Pointer &Start = Slot->asPointer();
+  const Pointer &Start = Slot->asPointer();
   if (Start.isNullPtr(0, Ctx.getDataLayout()))
     return nullPointer();
 

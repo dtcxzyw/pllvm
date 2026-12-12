@@ -22,7 +22,7 @@ static std::optional<TargetABI> makeABI(StringRef TripleName,
                                         StringRef DataLayout) {
   LLVMContext Ctx;
   Module M("target-abi-test", Ctx);
-  M.setTargetTriple(llvm::Triple(TripleName));
+  M.setTargetTriple(Triple(TripleName));
   M.setDataLayout(DataLayout);
   return TargetABI::create(M);
 }

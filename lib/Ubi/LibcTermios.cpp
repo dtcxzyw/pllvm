@@ -27,14 +27,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringRef;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -140,9 +134,9 @@ getGuestTermiosLayout(const TargetABI &ABI) {
   Layout.LFlag = Layout.CFlag + Int->Size;
   Layout.Line = Layout.LFlag + Int->Size;
   Layout.CC = Layout.Line + 1;
-  Layout.ISpeed = llvm::alignTo(Layout.CC + GuestTermiosNCCS, Int->Align);
+  Layout.ISpeed = alignTo(Layout.CC + GuestTermiosNCCS, Int->Align);
   Layout.OSpeed = Layout.ISpeed + Int->Size;
-  Layout.Size = llvm::alignTo(Layout.OSpeed + Int->Size, Layout.Align);
+  Layout.Size = alignTo(Layout.OSpeed + Int->Size, Layout.Align);
 
   // Besides the total size, pin the offsets that the Linux libc ABI defines
   // for the line discipline byte and the speed fields.
@@ -169,7 +163,7 @@ static uint32_t readU32(ArrayRef<uint8_t> Bytes, uint64_t Offset,
          static_cast<uint32_t>(Bytes[Offset + 3]);
 }
 
-static void writeU32(llvm::MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
+static void writeU32(MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
                      uint32_t Value, bool LittleEndian) {
   if (LittleEndian) {
     Bytes[Offset] = static_cast<uint8_t>(Value);
@@ -297,9 +291,9 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
 
   // The shim implements the Linux struct termios ABI. Other guest targets have
   // a different layout and would silently misinterpret the guest memory.
-  llvm::Triple T(Ctx.getModule().getTargetTriple());
-  if (T.getArch() == llvm::Triple::UnknownArch)
-    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+  Triple T(Ctx.getModule().getTargetTriple());
+  if (T.getArch() == Triple::UnknownArch)
+    T = Triple(sys::getDefaultTargetTriple());
   if (!T.isOSLinux())
     return std::nullopt;
 
@@ -338,19 +332,19 @@ std::optional<AnyValue> Libc::callTermios(Function &Callee, CallBase &CB,
 
   auto StoreTermios = [&](const AnyValue &Ptr, const GuestTermios &Guest) {
     std::vector<uint8_t> Bytes(L.Size, 0);
-    writeU32(llvm::MutableArrayRef<uint8_t>(Bytes), L.IFlag, Guest.IFlag,
+    writeU32(MutableArrayRef<uint8_t>(Bytes), L.IFlag, Guest.IFlag,
              LittleEndian);
-    writeU32(llvm::MutableArrayRef<uint8_t>(Bytes), L.OFlag, Guest.OFlag,
+    writeU32(MutableArrayRef<uint8_t>(Bytes), L.OFlag, Guest.OFlag,
              LittleEndian);
-    writeU32(llvm::MutableArrayRef<uint8_t>(Bytes), L.CFlag, Guest.CFlag,
+    writeU32(MutableArrayRef<uint8_t>(Bytes), L.CFlag, Guest.CFlag,
              LittleEndian);
-    writeU32(llvm::MutableArrayRef<uint8_t>(Bytes), L.LFlag, Guest.LFlag,
+    writeU32(MutableArrayRef<uint8_t>(Bytes), L.LFlag, Guest.LFlag,
              LittleEndian);
     Bytes[L.Line] = Guest.Line;
     std::memcpy(Bytes.data() + L.CC, Guest.CC.data(), GuestTermiosNCCS);
-    writeU32(llvm::MutableArrayRef<uint8_t>(Bytes), L.ISpeed, Guest.ISpeed,
+    writeU32(MutableArrayRef<uint8_t>(Bytes), L.ISpeed, Guest.ISpeed,
              LittleEndian);
-    writeU32(llvm::MutableArrayRef<uint8_t>(Bytes), L.OSpeed, Guest.OSpeed,
+    writeU32(MutableArrayRef<uint8_t>(Bytes), L.OSpeed, Guest.OSpeed,
              LittleEndian);
     return storeBytes(Ptr, Bytes, Exec);
   };

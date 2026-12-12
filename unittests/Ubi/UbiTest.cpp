@@ -15,18 +15,19 @@
 #include <vector>
 
 using namespace pllvm::ubi;
+using namespace llvm;
+using namespace llvm::ubi;
 
-static std::unique_ptr<llvm::Module> parse(llvm::LLVMContext &Ctx,
-                                           llvm::StringRef Source) {
-  llvm::SMDiagnostic Err;
-  auto M = llvm::parseAssemblyString(Source, Err, Ctx);
+static std::unique_ptr<Module> parse(LLVMContext &Ctx, StringRef Source) {
+  SMDiagnostic Err;
+  auto M = parseAssemblyString(Source, Err, Ctx);
   if (!M)
-    Err.print("UbiTest", llvm::errs());
+    Err.print("UbiTest", errs());
   return M;
 }
 
 TEST(Ubi, RunsMainWithArgumentsAndClock) {
-  llvm::LLVMContext Ctx;
+  LLVMContext Ctx;
   auto M = parse(Ctx, R"(
     %timespec = type { i64, i64 }
     @fmt = private constant [17 x i8] c"argc=%d time=%d\0A\00"
@@ -46,9 +47,9 @@ TEST(Ubi, RunsMainWithArgumentsAndClock) {
   ASSERT_TRUE(M);
 
   std::string Out;
-  llvm::raw_string_ostream OS(Out);
+  raw_string_ostream OS(Out);
   std::string Err;
-  llvm::raw_string_ostream ES(Err);
+  raw_string_ostream ES(Err);
   DeterministicHostEnvironment Env;
   Options Opts;
   Opts.Deterministic = true;
@@ -57,16 +58,15 @@ TEST(Ubi, RunsMainWithArgumentsAndClock) {
   testing::internal::CaptureStdout();
   auto Result = runModule(*M, Args, Opts, Env, OS, ES);
   std::string Captured = testing::internal::GetCapturedStdout();
-  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(static_cast<bool>(Result)) << toString(Result.takeError());
   EXPECT_EQ(Result->ExitCode, 7);
-  EXPECT_EQ(Result->Exit.Kind,
-            llvm::ubi::ProgramExitInfo::ProgramExitKind::Returned);
+  EXPECT_EQ(Result->Exit.Kind, ProgramExitInfo::ProgramExitKind::Returned);
   EXPECT_EQ(Captured, "argc=3 time=0\n");
   EXPECT_TRUE(Err.empty());
 }
 
 TEST(Ubi, FormatsPrintfConversions) {
-  llvm::LLVMContext Ctx;
+  LLVMContext Ctx;
   auto M = parse(Ctx, R"(
     @fmt = private constant [26 x i8] c"[%s] %d %u %x %c %.2f %%\0A\00"
     @msg = private constant [3 x i8] c"hi\00"
@@ -81,9 +81,9 @@ TEST(Ubi, FormatsPrintfConversions) {
   ASSERT_TRUE(M);
 
   std::string Out;
-  llvm::raw_string_ostream OS(Out);
+  raw_string_ostream OS(Out);
   std::string Err;
-  llvm::raw_string_ostream ES(Err);
+  raw_string_ostream ES(Err);
   DeterministicHostEnvironment Env;
   Options Opts;
   Opts.Deterministic = true;
@@ -91,13 +91,13 @@ TEST(Ubi, FormatsPrintfConversions) {
   testing::internal::CaptureStdout();
   auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
   std::string Captured = testing::internal::GetCapturedStdout();
-  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(static_cast<bool>(Result)) << toString(Result.takeError());
   EXPECT_EQ(Captured, "[hi] -7 42 ff A 1.50 %\n");
   EXPECT_TRUE(Err.empty());
 }
 
 TEST(Ubi, WritesThroughStdioGlobals) {
-  llvm::LLVMContext Ctx;
+  LLVMContext Ctx;
   auto M = parse(Ctx, R"(
     @stdout = external global ptr
     @stderr = external global ptr
@@ -117,9 +117,9 @@ TEST(Ubi, WritesThroughStdioGlobals) {
   ASSERT_TRUE(M);
 
   std::string Out;
-  llvm::raw_string_ostream OS(Out);
+  raw_string_ostream OS(Out);
   std::string Err;
-  llvm::raw_string_ostream ES(Err);
+  raw_string_ostream ES(Err);
   DeterministicHostEnvironment Env;
   Options Opts;
   Opts.Deterministic = true;
@@ -129,7 +129,7 @@ TEST(Ubi, WritesThroughStdioGlobals) {
   auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
   std::string CapturedOut = testing::internal::GetCapturedStdout();
   std::string CapturedErr = testing::internal::GetCapturedStderr();
-  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(static_cast<bool>(Result)) << toString(Result.takeError());
   EXPECT_EQ(Result->ExitCode, 0);
   EXPECT_EQ(CapturedOut, "out=7\n");
   EXPECT_EQ(CapturedErr, "to-stderr\n");
@@ -151,7 +151,7 @@ private:
 } // namespace
 
 TEST(Ubi, ClockGetTimeReportsOverflowWithoutWrapping) {
-  llvm::LLVMContext Ctx;
+  LLVMContext Ctx;
   auto M = parse(Ctx, R"(
     target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128"
     target triple = "i386-unknown-linux-gnu"
@@ -167,21 +167,21 @@ TEST(Ubi, ClockGetTimeReportsOverflowWithoutWrapping) {
 
   std::string Out;
   std::string Err;
-  llvm::raw_string_ostream OS(Out);
-  llvm::raw_string_ostream ES(Err);
+  raw_string_ostream OS(Out);
+  raw_string_ostream ES(Err);
   FixedHostEnvironment Env(std::chrono::seconds(uint64_t{1} << 31));
   Options Opts;
   Opts.Deterministic = true;
 
   auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
-  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(static_cast<bool>(Result)) << toString(Result.takeError());
   ASSERT_TRUE(Result->ReturnValue.isInteger());
   EXPECT_EQ(Result->ReturnValue.asInteger().getSExtValue(), -1);
   EXPECT_TRUE(Err.empty());
 }
 
 TEST(Ubi, ClockGetTimeOverflowSetsErrno) {
-  llvm::LLVMContext Ctx;
+  LLVMContext Ctx;
   auto M = parse(Ctx, R"(
     target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128"
     target triple = "i386-unknown-linux-gnu"
@@ -200,32 +200,32 @@ TEST(Ubi, ClockGetTimeOverflowSetsErrno) {
 
   std::string Out;
   std::string Err;
-  llvm::raw_string_ostream OS(Out);
-  llvm::raw_string_ostream ES(Err);
+  raw_string_ostream OS(Out);
+  raw_string_ostream ES(Err);
   FixedHostEnvironment Env(std::chrono::seconds(uint64_t{1} << 31));
   Options Opts;
   Opts.Deterministic = true;
 
   auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
-  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(static_cast<bool>(Result)) << toString(Result.takeError());
   ASSERT_TRUE(Result->ReturnValue.isInteger());
   EXPECT_EQ(Result->ReturnValue.asInteger().getSExtValue(), 75);
   EXPECT_TRUE(Err.empty());
 }
 
 TEST(Ubi, RejectsUnknownEntry) {
-  llvm::LLVMContext Ctx;
+  LLVMContext Ctx;
   auto M = parse(Ctx, "define i32 @main() { ret i32 0 }");
   ASSERT_TRUE(M);
 
   std::string Out;
   std::string Err;
-  llvm::raw_string_ostream OS(Out);
-  llvm::raw_string_ostream ES(Err);
+  raw_string_ostream OS(Out);
+  raw_string_ostream ES(Err);
   DeterministicHostEnvironment Env;
   Options Opts;
   Opts.Entry = "missing";
   auto Result = runModule(*M, {}, Opts, Env, OS, ES);
   EXPECT_FALSE(static_cast<bool>(Result));
-  llvm::consumeError(Result.takeError());
+  consumeError(Result.takeError());
 }

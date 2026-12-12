@@ -24,14 +24,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -233,31 +227,30 @@ static bool validateLayout(const StatLayout &Layout, const TargetABI &ABI) {
          Long->Size * 8 == Layout.LongBits && Time->Size * 8 == Layout.TimeBits;
 }
 
-static const StatLayout *selectLayout(StringRef Name, const llvm::Module &M,
+static const StatLayout *selectLayout(StringRef Name, const Module &M,
                                       const TargetABI &ABI,
                                       ExecutorBase &Exec) {
-  llvm::Triple T(M.getTargetTriple());
-  if (T.getArch() == llvm::Triple::UnknownArch)
-    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+  Triple T(M.getTargetTriple());
+  if (T.getArch() == Triple::UnknownArch)
+    T = Triple(sys::getDefaultTargetTriple());
 
   const StatLayout *Layout = nullptr;
-  if (T.isOSLinux() && !T.isAndroid() &&
-      T.getEnvironment() != llvm::Triple::GNUX32) {
+  if (T.isOSLinux() && !T.isAndroid() && T.getEnvironment() != Triple::GNUX32) {
     switch (T.getArch()) {
-    case llvm::Triple::x86_64:
+    case Triple::x86_64:
       Layout = &X8664Layout;
       break;
-    case llvm::Triple::x86:
+    case Triple::x86:
       Layout = T.isMusl() ? &I386MuslLayout : &I386GlibcLayout;
       break;
-    case llvm::Triple::aarch64:
-    case llvm::Triple::aarch64_be:
+    case Triple::aarch64:
+    case Triple::aarch64_be:
       Layout = &AArch64Layout;
       break;
-    case llvm::Triple::riscv64:
+    case Triple::riscv64:
       Layout = &AArch64Layout;
       break;
-    case llvm::Triple::ppc:
+    case Triple::ppc:
       Layout = T.isMusl() ? &PowerPCMuslLayout : &PowerPCGlibcLayout;
       break;
     default:
@@ -277,7 +270,7 @@ static const StatLayout *selectLayout(StringRef Name, const llvm::Module &M,
 /// the check that Libc::call performs for TableGen entries.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -393,27 +386,27 @@ static bool statFieldOverflows(const StatFieldSlot &Slot,
                                const StatValues &Values) {
   switch (Slot.Field) {
   case StatField::Ino:
-    return !llvm::isUIntN(Slot.Bits, Values.Ino);
+    return !isUIntN(Slot.Bits, Values.Ino);
   case StatField::Nlink:
-    return !llvm::isUIntN(Slot.Bits, Values.Nlink);
+    return !isUIntN(Slot.Bits, Values.Nlink);
   case StatField::Size:
-    return !llvm::isIntN(Slot.Bits, Values.Size);
+    return !isIntN(Slot.Bits, Values.Size);
   case StatField::Blksize:
-    return !llvm::isIntN(Slot.Bits, Values.Blksize);
+    return !isIntN(Slot.Bits, Values.Blksize);
   case StatField::Blocks:
-    return !llvm::isIntN(Slot.Bits, Values.Blocks);
+    return !isIntN(Slot.Bits, Values.Blocks);
   case StatField::ATimSec:
-    return !llvm::isIntN(Slot.Bits, Values.ATimSec);
+    return !isIntN(Slot.Bits, Values.ATimSec);
   case StatField::ATimNsec:
-    return !llvm::isIntN(Slot.Bits, Values.ATimNsec);
+    return !isIntN(Slot.Bits, Values.ATimNsec);
   case StatField::MTimSec:
-    return !llvm::isIntN(Slot.Bits, Values.MTimSec);
+    return !isIntN(Slot.Bits, Values.MTimSec);
   case StatField::MTimNsec:
-    return !llvm::isIntN(Slot.Bits, Values.MTimNsec);
+    return !isIntN(Slot.Bits, Values.MTimNsec);
   case StatField::CTimSec:
-    return !llvm::isIntN(Slot.Bits, Values.CTimSec);
+    return !isIntN(Slot.Bits, Values.CTimSec);
   case StatField::CTimNsec:
-    return !llvm::isIntN(Slot.Bits, Values.CTimNsec);
+    return !isIntN(Slot.Bits, Values.CTimNsec);
   case StatField::Dev:
   case StatField::InoTruncated:
   case StatField::Mode:
@@ -431,10 +424,9 @@ static bool statFieldOverflows(const StatFieldSlot &Slot,
   llvm_unreachable("unhandled stat field");
 }
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callStat(llvm::Function &Callee, llvm::CallBase &CB,
-               llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-               llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callStat(Function &Callee, CallBase &CB,
+                                       ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
   StringRef Name = Callee.getName();
   std::optional<StatFunc> Func = lookupStatFunc(Name);
   if (!Func)
@@ -469,7 +461,7 @@ Libc::callStat(llvm::Function &Callee, llvm::CallBase &CB,
   if (!checkNonNullPointer(Args[OutArg], Name, "buffer", Exec, Ctx))
     return AnyValue::poison();
   auto [Obj, Offset] = Exec.verifyMemAccess(
-      Args[OutArg].asPointer(), Layout->Size, llvm::Align(Layout->Align), true);
+      Args[OutArg].asPointer(), Layout->Size, Align(Layout->Align), true);
   if (!Obj)
     return AnyValue::poison();
 

@@ -55,7 +55,7 @@ static std::string getCTypeName(const Record *R, StringRef Field) {
 static std::vector<const Record *> getSortedDefs(const RecordKeeper &RK,
                                                  StringRef Class) {
   std::vector<const Record *> Defs = RK.getAllDerivedDefinitions(Class);
-  llvm::sort(Defs, [](const Record *A, const Record *B) {
+  sort(Defs, [](const Record *A, const Record *B) {
     return A->getName() < B->getName();
   });
   return Defs;
@@ -103,7 +103,7 @@ static void emitTable(raw_ostream &OS, ArrayRef<LibcDef> Defs) {
   for (const LibcDef &Def : Defs) {
     OS << "static constexpr std::array<CType, " << Def.Params.size() << "> "
        << Def.EnumName << "Params = {";
-    for (auto [I, Param] : llvm::enumerate(Def.Params)) {
+    for (auto [I, Param] : enumerate(Def.Params)) {
       if (I)
         OS << ", ";
       OS << "CType::" << Param;

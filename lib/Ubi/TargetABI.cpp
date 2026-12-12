@@ -18,14 +18,12 @@
 
 namespace pllvm::ubi {
 
+using namespace llvm;
+
 using clang::IgnoringDiagConsumer;
 using clang::LangAS;
 using clang::TargetInfo;
 using clang::TargetOptions;
-using llvm::ArrayRef;
-using llvm::DataLayout;
-using llvm::Module;
-using llvm::Triple;
 
 /// libc time_t is not a compiler builtin. Resolve the libc ABI variants we
 /// know explicitly and leave the rest unsupported instead of guessing.
@@ -60,7 +58,7 @@ TargetABI::TargetABI(DataLayout DL, std::shared_ptr<const TargetInfo> TI,
 std::optional<TargetABI> TargetABI::create(const Module &M) {
   Triple T(M.getTargetTriple());
   if (T.getArch() == Triple::UnknownArch)
-    T = Triple(llvm::sys::getDefaultTargetTriple());
+    T = Triple(sys::getDefaultTargetTriple());
 
   clang::DiagnosticOptions DiagOpts;
   clang::DiagnosticsEngine Diags(new clang::DiagnosticIDs(), DiagOpts,
@@ -118,7 +116,7 @@ std::optional<CTypeInfo> TargetABI::getCType(CType T) const {
   llvm_unreachable("unknown C type");
 }
 
-bool TargetABI::matches(CType T, llvm::Type *Ty) const {
+bool TargetABI::matches(CType T, Type *Ty) const {
   switch (T) {
   case CType::Void:
     return Ty->isVoidTy();
@@ -142,19 +140,19 @@ bool TargetABI::matches(CType T, llvm::Type *Ty) const {
 std::optional<CStructLayout> TargetABI::layout(ArrayRef<CType> Fields) const {
   uint64_t Offset = 0;
   uint64_t Align = 1;
-  llvm::SmallVector<CFieldLayout, 4> Result;
+  SmallVector<CFieldLayout, 4> Result;
   for (CType T : Fields) {
     if (T == CType::Void)
       return std::nullopt;
     std::optional<CTypeInfo> Info = getCType(T);
     if (!Info || Info->Align == 0)
       return std::nullopt;
-    Offset = llvm::alignTo(Offset, Info->Align);
+    Offset = alignTo(Offset, Info->Align);
     Result.push_back({T, Offset});
     Offset += Info->Size;
     Align = std::max(Align, Info->Align);
   }
-  return CStructLayout{llvm::alignTo(Offset, Align), Align, std::move(Result)};
+  return CStructLayout{alignTo(Offset, Align), Align, std::move(Result)};
 }
 
 bool TargetABI::isLittleEndian() const { return DL.isLittleEndian(); }

@@ -6,19 +6,16 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::StringRef;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::Pointer;
+using namespace llvm;
+using namespace llvm::ubi;
 
-bool isNullPointer(const AnyValue &Value, const llvm::ubi::Context &Ctx) {
+bool isNullPointer(const AnyValue &Value, const Context &Ctx) {
   return Value.asPointer().isNullPtr(0, Ctx.getDataLayout());
 }
 
 bool checkNonNullPointer(const AnyValue &Value, StringRef Function,
                          StringRef Argument, ExecutorBase &Exec,
-                         const llvm::ubi::Context &Ctx) {
+                         const Context &Ctx) {
   if (!Value.isPointer()) {
     Exec.reportImmediateUB()
         << Function << ": " << Argument << " is not a pointer.";

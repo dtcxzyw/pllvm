@@ -37,17 +37,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::SmallVector;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -105,7 +96,7 @@ static bool matchesSignature(const TargetABI &ABI, FunctionType *FT,
 
 static bool checkNonNullArray(const AnyValue &Value, StringRef Function,
                               StringRef Description, ExecutorBase &Exec,
-                              const llvm::ubi::Context &Ctx) {
+                              const Context &Ctx) {
   if (!Value.isPointer()) {
     Exec.reportImmediateUB()
         << Function << ": " << Description << " is not a pointer.";
@@ -152,10 +143,9 @@ static long maxIovCount() {
 #endif
 }
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
-              llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-              llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callUio(Function &Callee, CallBase &CB,
+                                      ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
   if (!ABI)
     return std::nullopt;
 
@@ -219,7 +209,7 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
   if (!Kind)
     return std::nullopt;
 
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -293,7 +283,7 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
     if (!ArrayObj)
       return AnyValue::poison();
 
-    Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+    Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
     Type *SizeTy = Type::getIntNTy(Ctx.getContext(),
                                    static_cast<unsigned>(SizeInfo->Size * 8));
 

@@ -18,18 +18,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::GlobalVariable;
-using llvm::PointerType;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MaterializedConstant;
-using llvm::ubi::Pointer;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -43,7 +33,7 @@ struct LongLookup {
   enum class Status { NotFound, Found, Ambiguous };
   Status Result = Status::NotFound;
   uint64_t Index = 0;
-  llvm::SmallVector<std::string, 4> Candidates;
+  SmallVector<std::string, 4> Candidates;
 };
 
 /// Holds the state shared by getopt, getopt_long, and getopt_long_only.
@@ -58,7 +48,7 @@ public:
                 StringRef Function, bool HasLong, bool LongOnly)
       : Ctx(Ctx), Exec(Exec), Next(Next), Function(Function), HasLong(HasLong),
         LongOnly(LongOnly) {
-    const llvm::DataLayout &DL = Ctx.getDataLayout();
+    const DataLayout &DL = Ctx.getDataLayout();
     PtrSize = DL.getPointerSize(0);
     PtrAlign = DL.getPointerABIAlignment(0);
     PtrTy = PointerType::get(Ctx.getContext(), 0);
@@ -66,9 +56,9 @@ public:
     IntAlign = DL.getABITypeAlign(IntTy);
     if (HasLong) {
       Type *Fields[] = {PtrTy, IntTy, PtrTy, IntTy};
-      auto *OptionTy = llvm::StructType::get(Ctx.getContext(),
-                                             llvm::ArrayRef<Type *>(Fields));
-      const llvm::StructLayout *Layout = DL.getStructLayout(OptionTy);
+      auto *OptionTy =
+          StructType::get(Ctx.getContext(), ArrayRef<Type *>(Fields));
+      const StructLayout *Layout = DL.getStructLayout(OptionTy);
       NameOffset = Layout->getElementOffset(0);
       HasArgOffset = Layout->getElementOffset(1);
       FlagOffset = Layout->getElementOffset(2);
@@ -670,8 +660,8 @@ private:
   /// stable reordering an incremental getopt performs as it scans. Returns the
   /// number of option elements and whether a "--" terminator was present.
   void normalizeArgv(uint64_t &OptionCount, bool &HasTerminator) {
-    llvm::SmallVector<AnyValue, 16> OptionItems;
-    llvm::SmallVector<AnyValue, 16> OperandItems;
+    SmallVector<AnyValue, 16> OptionItems;
+    SmallVector<AnyValue, 16> OperandItems;
     std::optional<AnyValue> Terminator;
 
     uint64_t Index = 1;

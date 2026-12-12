@@ -24,111 +24,81 @@
 
 namespace pllvm::ubi {
 
+using namespace llvm;
+using namespace llvm::ubi;
+
 /// Implements the system-library calls needed by the interpreter.
 ///
 /// A call that is not handled here returns std::nullopt and stays available
-/// to the built-in llvm::ubi::Library fallback.
+/// to the interpreter's built-in Library fallback.
 class Libc {
 public:
-  Libc(HostEnvironment &Env, llvm::ubi::Context &Ctx);
+  Libc(HostEnvironment &Env, Context &Ctx);
 
   /// Seeds the libc globals that the guest module declares, such as stdout and
   /// stderr. Call this after Context::initGlobalValues().
-  llvm::Error initializeGlobals();
+  Error initializeGlobals();
 
-  std::optional<llvm::ubi::AnyValue>
-  call(llvm::Function &Callee, llvm::CallBase &CB,
-       llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> call(Function &Callee, CallBase &CB,
+                               ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
 private:
-  std::optional<llvm::ubi::AnyValue>
-  callStat(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callDirent(llvm::Function &Callee, llvm::CallBase &CB,
-             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callMath(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callPoll(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callSocket(llvm::Function &Callee, llvm::CallBase &CB,
-             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callTermios(llvm::Function &Callee, llvm::CallBase &CB,
-              llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-              llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callLocale(llvm::Function &Callee, llvm::CallBase &CB,
-             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callRegex(llvm::Function &Callee, llvm::CallBase &CB,
-            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callResource(llvm::Function &Callee, llvm::CallBase &CB,
-               llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-               llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callMisc(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callUser(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callSyslog(llvm::Function &Callee, llvm::CallBase &CB,
-             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callEvent(llvm::Function &Callee, llvm::CallBase &CB,
-            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callUio(llvm::Function &Callee, llvm::CallBase &CB,
-          llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callInet(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callStdioVa(llvm::Function &Callee, llvm::CallBase &CB,
-              llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-              llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callUnistd(llvm::Function &Callee, llvm::CallBase &CB,
-             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callScanf(llvm::Function &Callee, llvm::CallBase &CB,
-            llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callWide(llvm::Function &Callee, llvm::CallBase &CB,
-           llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callErr(llvm::Function &Callee, llvm::CallBase &CB,
-          llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callIpc(llvm::Function &Callee, llvm::CallBase &CB,
-          llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  callMemory(llvm::Function &Callee, llvm::CallBase &CB,
-             llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> callStat(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callDirent(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> callMath(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callPoll(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callSocket(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> callTermios(Function &Callee, CallBase &CB,
+                                      ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec);
+  std::optional<AnyValue> callLocale(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> callRegex(Function &Callee, CallBase &CB,
+                                    ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> callResource(Function &Callee, CallBase &CB,
+                                       ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec);
+  std::optional<AnyValue> callMisc(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callUser(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callSyslog(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> callEvent(Function &Callee, CallBase &CB,
+                                    ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> callUio(Function &Callee, CallBase &CB,
+                                  ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callInet(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callStdioVa(Function &Callee, CallBase &CB,
+                                      ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec);
+  std::optional<AnyValue> callUnistd(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> callScanf(Function &Callee, CallBase &CB,
+                                    ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> callWide(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callErr(Function &Callee, CallBase &CB,
+                                  ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callIpc(Function &Callee, CallBase &CB,
+                                  ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> callMemory(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
@@ -148,461 +118,203 @@ private:
   static constexpr uint16_t CtypePunctBit = 0x0004;
   static constexpr uint16_t CtypeAlnumBit = 0x0008;
 
-  std::optional<llvm::ubi::AnyValue>
-  clockGetTime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-               llvm::ubi::ExecutorBase &Exec, bool Time64);
+  std::optional<AnyValue> clockGetTime(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec, bool Time64);
 
-  std::optional<llvm::ubi::AnyValue>
-  printf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fprintf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  puts(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fputc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fputs(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fwrite(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  putchar(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> printf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> puts(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fputc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fputs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fwrite(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> putchar(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
-  std::optional<llvm::ubi::AnyValue>
-  errnoLocation(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strerror(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  perror(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> errnoLocation(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec);
+  std::optional<AnyValue> strerror(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> perror(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
-  std::optional<llvm::ubi::AnyValue>
-  strlen(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strnlen(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strcmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strncmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strcpy(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strncpy(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strcat(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strncat(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strchr(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strrchr(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strstr(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  memcmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  memchr(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strdup(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strspn(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strcspn(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strpbrk(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strndup(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strcoll(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtok(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtokR(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strcasecmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strncasecmp(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-              llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  memmem(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  memrchr(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strsep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  realloc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> strlen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strnlen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strcmp(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strncmp(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strcpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strncpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strcat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strncat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strrchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strstr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> memcmp(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> memchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strdup(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strspn(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strcspn(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strpbrk(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strndup(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strcoll(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtok(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtokR(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strcasecmp(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> strncasecmp(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec);
+  std::optional<AnyValue> memmem(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> memrchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strsep(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> realloc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
-  std::optional<llvm::ubi::AnyValue>
-  clock(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  time(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  gettimeofday(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-               llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  nanosleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  sleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  usleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  clockGetRes(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-              llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  times(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  clockGetCpuClockId(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                     llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  localtime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  gmtime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  localtimeR(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  gmtimeR(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  mktime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  timegm(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strftime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  difftime(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  clockNanosleep(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                 llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> clock(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> time(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> gettimeofday(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec);
+  std::optional<AnyValue> nanosleep(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> sleep(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> usleep(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> clockGetRes(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec);
+  std::optional<AnyValue> times(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> clockGetCpuClockId(ArrayRef<AnyValue> Args,
+                                             ExecutorBase &Exec);
+  std::optional<AnyValue> localtime(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> gmtime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> localtimeR(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> gmtimeR(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> mktime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> timegm(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strftime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> difftime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> clockNanosleep(ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec);
 
-  std::optional<llvm::ubi::AnyValue>
-  strtol(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtoul(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtoll(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtoull(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtod(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  strtof(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  atoi(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  atol(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  rand(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  srand(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  random(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  srandom(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  abs(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  labs(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  llabs(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  alignedAlloc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-               llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  posixMemalign(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  reallocarray(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-               llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getopt(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getoptLong(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getoptLongOnly(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                 llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fcntl(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  sysconf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  uname(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  assertFail(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-             llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  snprintf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  sprintf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fopen(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fclose(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fflush(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fileno(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fread(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fgets(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fgetc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  feof(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ferror(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ungetc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fseek(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ftell(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  rewind(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  setvbuf(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  freopen(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getline(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getdelim(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getenv(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  setenv(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  unsetenv(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  open(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  close(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  read(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  write(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  lseek(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  access(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  unlink(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  rename(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getcwd(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  chdir(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getpid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  isatty(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  dup(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ctypeBLoc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ctypeTolowerLoc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                  llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ctypeToupperLoc(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                  llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ctypeGetMbCurMax(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                   llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  tolower(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  toupper(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ctypeTest(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec, uint16_t Mask);
-  std::optional<llvm::ubi::AnyValue>
-  isascii(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  toascii(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  mkdir(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  rmdir(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  chmod(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fchmod(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  umask(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getuid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  geteuid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getgid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getegid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  getppid(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  dup2(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  pipe(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  fsync(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-        llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  ftruncate(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-            llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  truncate(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  readlink(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-           llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  symlink(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-          llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  link(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec);
-  std::optional<llvm::ubi::AnyValue>
-  remove(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-         llvm::ubi::ExecutorBase &Exec);
+  std::optional<AnyValue> strtol(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtoul(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtoll(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtoull(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtod(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strtof(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> atoi(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> atol(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> rand(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> srand(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> random(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> srandom(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> abs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> labs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> llabs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> alignedAlloc(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec);
+  std::optional<AnyValue> posixMemalign(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec);
+  std::optional<AnyValue> reallocarray(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec);
+  std::optional<AnyValue> getopt(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getoptLong(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> getoptLongOnly(ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec);
+  std::optional<AnyValue> fcntl(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> sysconf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> uname(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> assertFail(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
+  std::optional<AnyValue> snprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> sprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fclose(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fflush(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fileno(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fread(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fgets(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fgetc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> feof(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ferror(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ungetc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ftell(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> rewind(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> setvbuf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> freopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getline(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getdelim(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getenv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> setenv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> unsetenv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> open(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> close(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> read(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> write(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> lseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> rename(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getcwd(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> chdir(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getpid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> isatty(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> dup(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ctypeBLoc(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> ctypeTolowerLoc(ArrayRef<AnyValue> Args,
+                                          ExecutorBase &Exec);
+  std::optional<AnyValue> ctypeToupperLoc(ArrayRef<AnyValue> Args,
+                                          ExecutorBase &Exec);
+  std::optional<AnyValue> ctypeGetMbCurMax(ArrayRef<AnyValue> Args,
+                                           ExecutorBase &Exec);
+  std::optional<AnyValue> tolower(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> toupper(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ctypeTest(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                    uint16_t Mask);
+  std::optional<AnyValue> isascii(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> toascii(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> mkdir(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> rmdir(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> chmod(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fchmod(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> umask(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getuid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> geteuid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getgid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getegid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> getppid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> dup2(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> pipe(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fsync(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ftruncate(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
+  std::optional<AnyValue> truncate(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> readlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> symlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> link(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> remove(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
   /// Formats Args[FormatArg..] into \p Output. Returns the number of bytes
   /// written, or std::nullopt after reporting malformed input.
-  std::optional<int> formatMessage(llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                                   unsigned FormatArg,
-                                   llvm::ubi::ExecutorBase &Exec,
-                                   std::string &Output);
+  std::optional<int> formatMessage(ArrayRef<AnyValue> Args, unsigned FormatArg,
+                                   ExecutorBase &Exec, std::string &Output);
 
-  std::optional<llvm::ubi::AnyValue>
-  strto(llvm::ArrayRef<llvm::ubi::AnyValue> Args, llvm::ubi::ExecutorBase &Exec,
-        bool Signed, bool LongLong);
+  std::optional<AnyValue> strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                bool Signed, bool LongLong);
 
-  std::FILE *getFile(const llvm::ubi::AnyValue &Arg,
-                     llvm::ubi::ExecutorBase &Exec);
-  llvm::ubi::MemoryObject *getFileObject(const llvm::ubi::AnyValue &Arg,
-                                         llvm::ubi::ExecutorBase &Exec);
-  std::optional<int> getHostFd(int GuestFd, llvm::ubi::ExecutorBase &Exec);
+  std::FILE *getFile(const AnyValue &Arg, ExecutorBase &Exec);
+  MemoryObject *getFileObject(const AnyValue &Arg, ExecutorBase &Exec);
+  std::optional<int> getHostFd(int GuestFd, ExecutorBase &Exec);
   int registerFd(int HostFd);
 
-  std::optional<uint8_t> loadByte(const llvm::ubi::AnyValue &Ptr,
-                                  llvm::ubi::ExecutorBase &Exec);
-  std::optional<std::vector<uint8_t>> loadBytes(const llvm::ubi::AnyValue &Ptr,
-                                                uint64_t Size,
-                                                llvm::ubi::ExecutorBase &Exec);
-  bool storeBytes(const llvm::ubi::AnyValue &Ptr, llvm::ArrayRef<uint8_t> Bytes,
-                  llvm::ubi::ExecutorBase &Exec);
+  std::optional<uint8_t> loadByte(const AnyValue &Ptr, ExecutorBase &Exec);
   std::optional<std::vector<uint8_t>>
-  readStringUpTo(const llvm::ubi::AnyValue &Ptr, uint64_t Max, bool &Terminated,
-                 llvm::ubi::ExecutorBase &Exec);
-  llvm::ubi::AnyValue addToPointer(const llvm::ubi::Pointer &Ptr,
-                                   uint64_t Offset) const;
-  llvm::ubi::AnyValue nullPointer() const;
+  loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec);
+  bool storeBytes(const AnyValue &Ptr, ArrayRef<uint8_t> Bytes,
+                  ExecutorBase &Exec);
+  std::optional<std::vector<uint8_t>> readStringUpTo(const AnyValue &Ptr,
+                                                     uint64_t Max,
+                                                     bool &Terminated,
+                                                     ExecutorBase &Exec);
+  AnyValue addToPointer(const Pointer &Ptr, uint64_t Offset) const;
+  AnyValue nullPointer() const;
 
   unsigned getSizeTBits() const;
   unsigned getSSizeTBits() const;
@@ -610,54 +322,48 @@ private:
   uint64_t getMaxAlign() const;
   int getErrno() const;
   void setErrno(int Value);
-  llvm::Expected<llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject>>
-  allocateString(llvm::StringRef Name, llvm::StringRef Value);
+  Expected<IntrusiveRefCntPtr<MemoryObject>> allocateString(StringRef Name,
+                                                            StringRef Value);
 
-  llvm::Expected<llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject>>
-  allocateStream(llvm::StringRef Name, std::FILE *File);
-  llvm::Expected<llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject>>
-  allocateFile(llvm::StringRef Name, std::FILE *File);
+  Expected<IntrusiveRefCntPtr<MemoryObject>> allocateStream(StringRef Name,
+                                                            std::FILE *File);
+  Expected<IntrusiveRefCntPtr<MemoryObject>> allocateFile(StringRef Name,
+                                                          std::FILE *File);
 
-  llvm::Error
-  seedGlobal(llvm::StringRef Name,
-             const llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> &Obj);
-  llvm::Error seedGlobalValue(llvm::StringRef Name,
-                              const llvm::ubi::AnyValue &Value, llvm::Type *Ty);
-  llvm::Error seedIntegerGlobal(llvm::StringRef Name, int64_t Value);
-  llvm::Error seedPointerGlobal(llvm::StringRef Name,
-                                const llvm::ubi::AnyValue &Value);
-  llvm::Error rebuildEnvironment();
-  llvm::Error initializeCTypes();
+  Error seedGlobal(StringRef Name, const IntrusiveRefCntPtr<MemoryObject> &Obj);
+  Error seedGlobalValue(StringRef Name, const AnyValue &Value, Type *Ty);
+  Error seedIntegerGlobal(StringRef Name, int64_t Value);
+  Error seedPointerGlobal(StringRef Name, const AnyValue &Value);
+  Error rebuildEnvironment();
+  Error initializeCTypes();
 
   HostEnvironment &Env;
-  llvm::ubi::Context &Ctx;
+  Context &Ctx;
   std::optional<TargetABI> ABI;
-  llvm::DenseMap<uint64_t, std::FILE *> Files;
-  llvm::DenseMap<int, llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject>>
-      StrErrorCache;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> StdinObj;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> StdoutObj;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> StderrObj;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> ErrnoObj;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> EnvironObj;
+  DenseMap<uint64_t, std::FILE *> Files;
+  DenseMap<int, IntrusiveRefCntPtr<MemoryObject>> StrErrorCache;
+  IntrusiveRefCntPtr<MemoryObject> StdinObj;
+  IntrusiveRefCntPtr<MemoryObject> StdoutObj;
+  IntrusiveRefCntPtr<MemoryObject> StderrObj;
+  IntrusiveRefCntPtr<MemoryObject> ErrnoObj;
+  IntrusiveRefCntPtr<MemoryObject> EnvironObj;
   std::vector<std::string> Environment;
-  std::vector<llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject>>
-      EnvironmentObjects;
-  llvm::DenseMap<int, int> Fds;
+  std::vector<IntrusiveRefCntPtr<MemoryObject>> EnvironmentObjects;
+  DenseMap<int, int> Fds;
   int NextFd = 3;
-  std::optional<llvm::ubi::Pointer> StrtokNext;
-  std::optional<llvm::ubi::Pointer> GetoptNext;
+  std::optional<Pointer> StrtokNext;
+  std::optional<Pointer> GetoptNext;
   uint32_t RandState = 1;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> TmLocalObj;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> TmGmObj;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> DirentBuf;
-  llvm::DenseMap<uint64_t, void *> Dirs;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeBTable;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeLowerTable;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeUpperTable;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeBLoc;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeLowerLoc;
-  llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> CtypeUpperLoc;
+  IntrusiveRefCntPtr<MemoryObject> TmLocalObj;
+  IntrusiveRefCntPtr<MemoryObject> TmGmObj;
+  IntrusiveRefCntPtr<MemoryObject> DirentBuf;
+  DenseMap<uint64_t, void *> Dirs;
+  IntrusiveRefCntPtr<MemoryObject> CtypeBTable;
+  IntrusiveRefCntPtr<MemoryObject> CtypeLowerTable;
+  IntrusiveRefCntPtr<MemoryObject> CtypeUpperTable;
+  IntrusiveRefCntPtr<MemoryObject> CtypeBLoc;
+  IntrusiveRefCntPtr<MemoryObject> CtypeLowerLoc;
+  IntrusiveRefCntPtr<MemoryObject> CtypeUpperLoc;
 };
 
 } // namespace pllvm::ubi

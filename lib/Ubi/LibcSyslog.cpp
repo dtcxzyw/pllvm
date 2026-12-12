@@ -41,20 +41,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Triple;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -175,7 +163,7 @@ static bool matchesSyslogProto(const TargetABI &ABI, const SyslogProto &Proto,
 /// the check that Libc::call performs for TableGen entries.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -186,14 +174,14 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
   return std::nullopt;
 }
 
-static Triple getGuestTriple(const llvm::Module &M) {
+static Triple getGuestTriple(const Module &M) {
   Triple T(M.getTargetTriple());
   if (T.getArch() == Triple::UnknownArch)
-    T = Triple(llvm::sys::getDefaultTargetTriple());
+    T = Triple(sys::getDefaultTargetTriple());
   return T;
 }
 
-static bool isLinuxGuest(const llvm::Module &M) {
+static bool isLinuxGuest(const Module &M) {
   Triple T = getGuestTriple(M);
   return T.isOSLinux() && !T.isAndroid() &&
          T.getEnvironment() != Triple::GNUX32;
@@ -212,14 +200,13 @@ static std::optional<SysinfoLayout> getSysinfoLayout(const TargetABI &ABI) {
     return std::nullopt;
 
   uint64_t ProcsOffset = 10 * LongSize;
-  uint64_t TotalHighOffset =
-      llvm::alignTo(ProcsOffset + 2 * 2, LongInfo->Align);
+  uint64_t TotalHighOffset = alignTo(ProcsOffset + 2 * 2, LongInfo->Align);
   uint64_t MemUnitOffset = TotalHighOffset + 2 * LongSize;
   if (MemUnitOffset % IntInfo->Align != 0)
     return std::nullopt;
 
   return SysinfoLayout{
-      llvm::alignTo(TotalHighOffset + 20, LongInfo->Align),
+      alignTo(TotalHighOffset + 20, LongInfo->Align),
       LongInfo->Align,
       static_cast<unsigned>(LongSize * 8),
       static_cast<unsigned>(IntInfo->Size * 8),
@@ -482,7 +469,7 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
         Values.TotalRam,  Values.FreeRam,   Values.SharedRam,
         Values.BufferRam, Values.TotalSwap, Values.FreeSwap,
     };
-    for (auto [I, Value] : llvm::enumerate(WideValues))
+    for (auto [I, Value] : enumerate(WideValues))
       storeInteger(Ctx, *Obj, Offset + Layout->LoadsOffset + I * LongSize,
                    Layout->LongBits, Value);
     storeInteger(Ctx, *Obj, Offset + Layout->ProcsOffset, 16, Values.Procs);

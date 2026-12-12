@@ -27,22 +27,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::GlobalVariable;
-using llvm::IntrusiveRefCntPtr;
-using llvm::PointerType;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MaterializedConstant;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 static const LibcEntry *lookupLibcEntry(StringRef Name) {
   for (const LibcEntry &Entry : LibcEntries)
@@ -71,7 +57,7 @@ static bool matches(const TargetABI &ABI, const LibcEntry &Entry,
 /// isPoison() and so hand-written IR without noundef cannot reach asInteger().
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -90,25 +76,25 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
 /// so that tv_nsec is at offset 8 on little-endian and offset 12 on
 /// big-endian. The padding field is only there to make the record size and
 /// offsets match the guest ABI; the shim never writes it.
-static std::optional<llvm::SmallVector<CType, 3>>
-timespecFields(const TargetABI &ABI, CType TimeT) {
+static std::optional<SmallVector<CType, 3>> timespecFields(const TargetABI &ABI,
+                                                           CType TimeT) {
   std::optional<CTypeInfo> TimeInfo = ABI.getCType(TimeT);
   std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
   if (!TimeInfo || !LongInfo)
     return std::nullopt;
   if (TimeInfo->Size == LongInfo->Size)
-    return llvm::SmallVector<CType, 3>{TimeT, CType::Long};
+    return SmallVector<CType, 3>{TimeT, CType::Long};
   if (TimeInfo->Size != 8 || LongInfo->Size != 4)
     return std::nullopt;
   std::optional<CTypeInfo> PadInfo = ABI.getCType(CType::Int);
   if (!PadInfo || PadInfo->Size != 4)
     return std::nullopt;
   if (ABI.isLittleEndian())
-    return llvm::SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
-  return llvm::SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
+    return SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
+  return SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
 }
 
-Libc::Libc(HostEnvironment &Env, llvm::ubi::Context &Ctx)
+Libc::Libc(HostEnvironment &Env, Context &Ctx)
     : Env(Env), Ctx(Ctx), ABI(TargetABI::create(Ctx.getModule())) {
   Fds[0] = 0;
   Fds[1] = 1;
@@ -167,7 +153,7 @@ void Libc::setErrno(int Value) {
 
 std::optional<uint8_t> Libc::loadByte(const AnyValue &Ptr, ExecutorBase &Exec) {
   AnyValue Value =
-      Exec.load(Ptr, llvm::Align(1), Type::getInt8Ty(Ctx.getContext()), true);
+      Exec.load(Ptr, Align(1), Type::getInt8Ty(Ctx.getContext()), true);
   if (!Value.isInteger())
     return std::nullopt;
   return static_cast<uint8_t>(Value.asInteger().getZExtValue());
@@ -178,7 +164,7 @@ Libc::loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec) {
   if (Size == 0)
     return std::vector<uint8_t>();
   auto [Obj, Offset] =
-      Exec.verifyMemAccess(Ptr.asPointer(), Size, llvm::Align(1), false);
+      Exec.verifyMemAccess(Ptr.asPointer(), Size, Align(1), false);
   if (!Obj)
     return std::nullopt;
 
@@ -199,7 +185,7 @@ bool Libc::storeBytes(const AnyValue &Ptr, ArrayRef<uint8_t> Bytes,
   if (Bytes.empty())
     return true;
   auto [Obj, Offset] =
-      Exec.verifyMemAccess(Ptr.asPointer(), Bytes.size(), llvm::Align(1), true);
+      Exec.verifyMemAccess(Ptr.asPointer(), Bytes.size(), Align(1), true);
   if (!Obj)
     return false;
   Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), Bytes.size());
@@ -225,8 +211,7 @@ std::optional<std::vector<uint8_t>> Libc::readStringUpTo(const AnyValue &Ptr,
   return Result;
 }
 
-AnyValue Libc::addToPointer(const llvm::ubi::Pointer &Ptr,
-                            uint64_t Offset) const {
+AnyValue Libc::addToPointer(const Pointer &Ptr, uint64_t Offset) const {
   APInt Address = Ptr.address() + APInt(Ptr.address().getBitWidth(), Offset);
   return AnyValue(Ptr.getWithNewAddr(Address));
 }
@@ -235,104 +220,103 @@ AnyValue Libc::nullPointer() const {
   return AnyValue::getNullValue(Ctx, PointerType::get(Ctx.getContext(), 0));
 }
 
-llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
+Expected<IntrusiveRefCntPtr<MemoryObject>>
 Libc::allocateString(StringRef Name, StringRef Value) {
   auto Obj = Ctx.allocate(Value.size() + 1, getMaxAlign(), Name, 0,
                           MemInitKind::Uninitialized, MemAllocKind::Malloc);
   if (!Obj)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "failed to allocate guest string");
+    return createStringError(inconvertibleErrorCode(),
+                             "failed to allocate guest string");
   Ctx.storeRawBytes(*Obj, 0, Value.data(), Value.size());
   Ctx.storeRawBytes(*Obj, Value.size(), "", 1);
   return Obj;
 }
 
-llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
+Expected<IntrusiveRefCntPtr<MemoryObject>>
 Libc::allocateStream(StringRef Name, std::FILE *File) {
   auto Obj = Ctx.allocate(1, 1, Name, 0, MemInitKind::Zeroed,
                           MemAllocKind::Global, /*IsIRGlobalValue=*/true);
   if (!Obj)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "failed to allocate guest stdio handle");
+    return createStringError(inconvertibleErrorCode(),
+                             "failed to allocate guest stdio handle");
   Files[Obj->getAddress()] = File;
   return Obj;
 }
 
-llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
-Libc::allocateFile(StringRef Name, std::FILE *File) {
+Expected<IntrusiveRefCntPtr<MemoryObject>> Libc::allocateFile(StringRef Name,
+                                                              std::FILE *File) {
   auto Obj =
       Ctx.allocate(1, 1, Name, 0, MemInitKind::Zeroed, MemAllocKind::Malloc);
   if (!Obj)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "failed to allocate guest FILE handle");
+    return createStringError(inconvertibleErrorCode(),
+                             "failed to allocate guest FILE handle");
   Files[Obj->getAddress()] = File;
   return Obj;
 }
 
-llvm::Error Libc::seedGlobal(StringRef Name,
-                             const IntrusiveRefCntPtr<MemoryObject> &Obj) {
+Error Libc::seedGlobal(StringRef Name,
+                       const IntrusiveRefCntPtr<MemoryObject> &Obj) {
   return seedGlobalValue(Name, AnyValue(Ctx.deriveFromMemoryObject(Obj)),
                          PointerType::get(Ctx.getContext(), 0));
 }
 
-llvm::Error Libc::seedGlobalValue(StringRef Name, const AnyValue &Value,
-                                  Type *Ty) {
+Error Libc::seedGlobalValue(StringRef Name, const AnyValue &Value, Type *Ty) {
   GlobalVariable *GV = Ctx.getModule().getGlobalVariable(Name);
   if (!GV || !GV->isDeclaration())
-    return llvm::Error::success();
+    return Error::success();
 
   if (GV->getAddressSpace() != 0 || GV->getValueType() != Ty)
-    return llvm::createStringError(
-        llvm::inconvertibleErrorCode(),
-        llvm::Twine("unexpected LLVM type for libc global '") + Name + "'");
+    return createStringError(inconvertibleErrorCode(),
+                             Twine("unexpected LLVM type for libc global '") +
+                                 Name + "'");
 
   const MaterializedConstant *Global = Ctx.getConstantValue(GV);
   if (!Global || !Global->isPointer())
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   llvm::Twine("cannot resolve libc global '") +
-                                       Name + "'");
+    return createStringError(inconvertibleErrorCode(),
+                             Twine("cannot resolve libc global '") + Name +
+                                 "'");
 
   MemoryObject *Slot = Global->asPointer().provenance().getMemoryObject();
   if (!Slot)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   llvm::Twine("libc global '") + Name +
-                                       "' has no memory object");
+    return createStringError(inconvertibleErrorCode(),
+                             Twine("libc global '") + Name +
+                                 "' has no memory object");
 
   Ctx.store(*Slot, 0, Value, Ty);
-  return llvm::Error::success();
+  return Error::success();
 }
 
-llvm::Error Libc::seedIntegerGlobal(StringRef Name, int64_t Value) {
+Error Libc::seedIntegerGlobal(StringRef Name, int64_t Value) {
   if (!ABI)
-    return llvm::Error::success();
+    return Error::success();
   std::optional<CTypeInfo> Info = ABI->getCType(CType::Int);
   if (!Info)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unsupported target ABI for libc integer");
+    return createStringError(inconvertibleErrorCode(),
+                             "unsupported target ABI for libc integer");
   unsigned Bits = static_cast<unsigned>(Info->Size * 8);
   return seedGlobalValue(
       Name, AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true)),
       Type::getIntNTy(Ctx.getContext(), Bits));
 }
 
-llvm::Error Libc::seedPointerGlobal(StringRef Name, const AnyValue &Value) {
+Error Libc::seedPointerGlobal(StringRef Name, const AnyValue &Value) {
   return seedGlobalValue(Name, Value, PointerType::get(Ctx.getContext(), 0));
 }
 
-llvm::Error Libc::initializeGlobals() {
+Error Libc::initializeGlobals() {
   if (!ABI)
-    return llvm::Error::success();
+    return Error::success();
 
   std::optional<CTypeInfo> IntInfo = ABI->getCType(CType::Int);
   if (!IntInfo)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "unsupported target ABI for errno");
+    return createStringError(inconvertibleErrorCode(),
+                             "unsupported target ABI for errno");
   auto ErrnoOrNull = Ctx.allocate(IntInfo->Size, IntInfo->Align, "errno", 0,
                                   MemInitKind::Zeroed, MemAllocKind::Global,
                                   /*IsIRGlobalValue=*/true);
   if (!ErrnoOrNull)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "failed to allocate guest errno");
+    return createStringError(inconvertibleErrorCode(),
+                             "failed to allocate guest errno");
   ErrnoObj = std::move(ErrnoOrNull);
 
   auto StdinOrErr = allocateStream("stdin", stdin);
@@ -351,23 +335,23 @@ llvm::Error Libc::initializeGlobals() {
   StderrObj = std::move(*StderrOrErr);
 
   for (StringRef Name : {"stdin", "__stdinp"})
-    if (llvm::Error E = seedGlobal(Name, StdinObj))
+    if (Error E = seedGlobal(Name, StdinObj))
       return E;
   for (StringRef Name : {"stdout", "__stdoutp"})
-    if (llvm::Error E = seedGlobal(Name, StdoutObj))
+    if (Error E = seedGlobal(Name, StdoutObj))
       return E;
   for (StringRef Name : {"stderr", "__stderrp"})
-    if (llvm::Error E = seedGlobal(Name, StderrObj))
+    if (Error E = seedGlobal(Name, StderrObj))
       return E;
-  if (llvm::Error E = seedPointerGlobal("optarg", nullPointer()))
+  if (Error E = seedPointerGlobal("optarg", nullPointer()))
     return E;
-  if (llvm::Error E = seedIntegerGlobal("optind", 1))
+  if (Error E = seedIntegerGlobal("optind", 1))
     return E;
-  if (llvm::Error E = seedIntegerGlobal("opterr", 1))
+  if (Error E = seedIntegerGlobal("opterr", 1))
     return E;
-  if (llvm::Error E = seedIntegerGlobal("optopt", 0))
+  if (Error E = seedIntegerGlobal("optopt", 0))
     return E;
-  if (llvm::Error E = rebuildEnvironment())
+  if (Error E = rebuildEnvironment())
     return E;
   return initializeCTypes();
 }
@@ -403,9 +387,9 @@ struct FormatIntTarget {
 
 } // namespace
 
-static std::optional<FormatIntTarget>
-getFormatIntTarget(const TargetABI &ABI, const llvm::DataLayout &DL,
-                   StringRef Length) {
+static std::optional<FormatIntTarget> getFormatIntTarget(const TargetABI &ABI,
+                                                         const DataLayout &DL,
+                                                         StringRef Length) {
   auto FromCType = [&](CType Type) -> std::optional<FormatIntTarget> {
     std::optional<CTypeInfo> Info = ABI.getCType(Type);
     if (!Info)
@@ -799,7 +783,7 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
         return std::nullopt;
       Type *Ty = Type::getIntNTy(Ctx.getContext(), Target->Bits);
       auto [Obj, Offset] = Exec.verifyMemAccess(
-          Arg->asPointer(), Target->Bits / 8, llvm::Align(Target->Align),
+          Arg->asPointer(), Target->Bits / 8, Align(Target->Align),
           /*IsStore=*/true);
       if (!Obj)
         return std::nullopt;
@@ -839,13 +823,13 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
       }
       if (Specifier == 'b') {
         uint64_t Width = 0;
-        if (HasWidth && llvm::StringRef(WidthText).getAsInteger(10, Width)) {
+        if (HasWidth && StringRef(WidthText).getAsInteger(10, Width)) {
           Exec.reportImmediateUB() << "printf: field width is too large.";
           return std::nullopt;
         }
         uint64_t Precision = 0;
         if (HasPrecision &&
-            llvm::StringRef(PrecisionText).getAsInteger(10, Precision)) {
+            StringRef(PrecisionText).getAsInteger(10, Precision)) {
           Exec.reportImmediateUB() << "printf: precision is too large.";
           return std::nullopt;
         }
@@ -912,7 +896,7 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
 
     if (IsFloat) {
       if (!Arg->isFloat() ||
-          &Arg->asFloat().getSemantics() != &llvm::APFloat::IEEEdouble()) {
+          &Arg->asFloat().getSemantics() != &APFloat::IEEEdouble()) {
         TypeMismatch(Specifier);
         return std::nullopt;
       }
@@ -996,7 +980,7 @@ std::optional<AnyValue> Libc::snprintf(ArrayRef<AnyValue> Args,
   if (Size != 0) {
     if (!checkNonNullPointer(Args[0], "snprintf", "destination", Exec, Ctx))
       return AnyValue::poison();
-    if (!Exec.verifyMemAccess(Args[0].asPointer(), 1, llvm::Align(1),
+    if (!Exec.verifyMemAccess(Args[0].asPointer(), 1, Align(1),
                               /*IsStore=*/true)
              .first)
       return AnyValue::poison();
@@ -1024,7 +1008,7 @@ std::optional<AnyValue> Libc::sprintf(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "sprintf", "destination", Exec, Ctx))
     return AnyValue::poison();
-  if (!Exec.verifyMemAccess(Args[0].asPointer(), 1, llvm::Align(1),
+  if (!Exec.verifyMemAccess(Args[0].asPointer(), 1, Align(1),
                             /*IsStore=*/true)
            .first)
     return AnyValue::poison();
@@ -1110,7 +1094,7 @@ std::optional<AnyValue> Libc::fwrite(ArrayRef<AnyValue> Args,
 
   uint64_t Bytes = Size * Count;
   const auto &Ptr = Args[0].asPointer();
-  auto [Obj, Offset] = Exec.verifyMemAccess(Ptr, Bytes, llvm::Align(1), false);
+  auto [Obj, Offset] = Exec.verifyMemAccess(Ptr, Bytes, Align(1), false);
   if (!Obj)
     return AnyValue::poison();
 
@@ -1140,8 +1124,7 @@ std::optional<AnyValue> Libc::clockGetTime(ArrayRef<AnyValue> Args,
     return std::nullopt;
 
   CType TimeT = Time64 ? CType::LongLong : CType::TimeT;
-  std::optional<llvm::SmallVector<CType, 3>> Fields =
-      timespecFields(*ABI, TimeT);
+  std::optional<SmallVector<CType, 3>> Fields = timespecFields(*ABI, TimeT);
   if (!Fields) {
     Exec.reportError() << "clock_gettime: unsupported target ABI.";
     return AnyValue::poison();
@@ -1155,7 +1138,7 @@ std::optional<AnyValue> Libc::clockGetTime(ArrayRef<AnyValue> Args,
 
   const auto &Ptr = Args[1].asPointer();
   auto [Obj, Offset] =
-      Exec.verifyMemAccess(Ptr, Layout->Size, llvm::Align(Layout->Align), true);
+      Exec.verifyMemAccess(Ptr, Layout->Size, Align(Layout->Align), true);
   if (!Obj)
     return AnyValue::poison();
 
@@ -1181,7 +1164,7 @@ std::optional<AnyValue> Libc::clockGetTime(ArrayRef<AnyValue> Args,
   unsigned TimeBits = static_cast<unsigned>(TimeInfo->Size * 8);
   unsigned LongBits = static_cast<unsigned>(LongInfo->Size * 8);
   unsigned IntBits = static_cast<unsigned>(IntInfo->Size * 8);
-  if (!llvm::isIntN(TimeBits, SecVal)) {
+  if (!isIntN(TimeBits, SecVal)) {
     // Linux's legacy 32-bit clock_gettime reports EOVERFLOW instead of
     // wrapping.
     setErrno(ErrnoOverflow);

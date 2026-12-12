@@ -25,21 +25,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::PointerType;
-using llvm::SmallVector;
-using llvm::SmallVectorImpl;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -111,7 +98,7 @@ static bool matchesProto(const TargetABI &ABI, const StdioVaProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -129,18 +116,18 @@ static AnyValue addPtr(const AnyValue &Ptr, uint64_t Offset) {
 }
 
 static std::optional<VaListKind> getVaListKind(const Context &Ctx) {
-  llvm::Triple T(Ctx.getTargetTriple());
-  if (T.getArch() == llvm::Triple::UnknownArch)
-    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+  Triple T(Ctx.getTargetTriple());
+  if (T.getArch() == Triple::UnknownArch)
+    T = Triple(sys::getDefaultTargetTriple());
 
   switch (T.getArch()) {
-  case llvm::Triple::x86_64:
+  case Triple::x86_64:
     // Windows has a register-save layout that is incompatible with the
     // System V va_list struct. The x32 ABI also uses a different pointer size.
     if (T.isOSWindows() || Ctx.getDataLayout().getPointerSizeInBits(0) != 64)
       return std::nullopt;
     return VaListKind::X86_64SysV;
-  case llvm::Triple::x86:
+  case Triple::x86:
     if (T.isOSWindows() || Ctx.getDataLayout().getPointerSizeInBits(0) != 32)
       return std::nullopt;
     return VaListKind::I386SysV;
@@ -161,7 +148,7 @@ public:
   /// Reads the x86_64 __va_list_tag pointed to by \p Ap.
   bool initializeX86(const AnyValue &Ap) {
     Context &Ctx = Exec.getContext();
-    llvm::LLVMContext &LLCtx = Ctx.getContext();
+    LLVMContext &LLCtx = Ctx.getContext();
     Type *I32Ty = Type::getInt32Ty(LLCtx);
     Type *PtrTy = PointerType::get(LLCtx, 0);
     Align PtrAlign(Ctx.getDataLayout().getPointerABIAlignment(0));
@@ -202,7 +189,7 @@ public:
 private:
   std::optional<AnyValue> consumeX86(const VaArgType &ArgType) {
     Context &Ctx = Exec.getContext();
-    llvm::LLVMContext &LLCtx = Ctx.getContext();
+    LLVMContext &LLCtx = Ctx.getContext();
 
     Type *ValueTy = nullptr;
     switch (ArgType.Kind) {
@@ -245,7 +232,7 @@ private:
 
   std::optional<AnyValue> consumeX86Overflow(const VaArgType &ArgType) {
     Context &Ctx = Exec.getContext();
-    llvm::LLVMContext &LLCtx = Ctx.getContext();
+    LLVMContext &LLCtx = Ctx.getContext();
 
     Type *ValueTy = nullptr;
     switch (ArgType.Kind) {
@@ -265,7 +252,7 @@ private:
     if (ArgType.Align > 4) {
       const APInt &Address = OverflowArgArea.asPointer().address();
       uint64_t Addr = Address.getZExtValue();
-      uint64_t Aligned = llvm::alignTo(Addr, ArgType.Align);
+      uint64_t Aligned = alignTo(Addr, ArgType.Align);
       if (Aligned != Addr)
         OverflowArgArea = addPtr(OverflowArgArea, Aligned - Addr);
     }
@@ -282,7 +269,7 @@ private:
 
   void storeX86State() {
     Context &Ctx = Exec.getContext();
-    llvm::LLVMContext &LLCtx = Ctx.getContext();
+    LLVMContext &LLCtx = Ctx.getContext();
     Type *I32Ty = Type::getInt32Ty(LLCtx);
     Type *PtrTy = PointerType::get(LLCtx, 0);
     Align PtrAlign(Ctx.getDataLayout().getPointerABIAlignment(0));
@@ -294,7 +281,7 @@ private:
 
   std::optional<AnyValue> consumeI386(const VaArgType &ArgType) {
     Context &Ctx = Exec.getContext();
-    llvm::LLVMContext &LLCtx = Ctx.getContext();
+    LLVMContext &LLCtx = Ctx.getContext();
 
     Type *ValueTy = nullptr;
     switch (ArgType.Kind) {
@@ -314,7 +301,7 @@ private:
     if (Value.isPoison())
       return std::nullopt;
 
-    Cursor = addPtr(Cursor, llvm::alignTo(ArgType.Size, uint64_t(4)));
+    Cursor = addPtr(Cursor, alignTo(ArgType.Size, uint64_t(4)));
     return Value;
   }
 
@@ -468,10 +455,9 @@ static FormatParseStatus parseFormat(StringRef Format, const FormatTypes &Types,
   return FormatParseStatus::Continue;
 }
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callStdioVa(llvm::Function &Callee, llvm::CallBase &CB,
-                  llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                  llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callStdioVa(Function &Callee, CallBase &CB,
+                                          ArrayRef<AnyValue> Args,
+                                          ExecutorBase &Exec) {
   (void)CB;
 
   if (!ABI)

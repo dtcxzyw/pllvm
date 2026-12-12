@@ -19,11 +19,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 std::optional<int> Libc::getHostFd(int GuestFd, ExecutorBase &Exec) {
   (void)Exec;
@@ -99,7 +96,7 @@ std::optional<AnyValue> Libc::read(ArrayRef<AnyValue> Args,
     return AnyValue(APInt(getSSizeTBits(), 0));
   if (!checkNonNullPointer(Args[1], "read", "buffer", Exec, Ctx))
     return AnyValue::poison();
-  if (!Exec.verifyMemAccess(Args[1].asPointer(), Count, llvm::Align(1),
+  if (!Exec.verifyMemAccess(Args[1].asPointer(), Count, Align(1),
                             /*IsStore=*/true)
            .first)
     return AnyValue::poison();
@@ -228,7 +225,7 @@ std::optional<AnyValue> Libc::getcwd(ArrayRef<AnyValue> Args,
     auto Result = allocateString("getcwd", HostPath);
     std::free(HostPath);
     if (!Result) {
-      llvm::consumeError(Result.takeError());
+      consumeError(Result.takeError());
       setErrno(ErrnoNoMem);
       return nullPointer();
     }
@@ -333,9 +330,8 @@ std::optional<AnyValue> Libc::pipe(ArrayRef<AnyValue> Args,
   }
   if (!checkNonNullPointer(Args[0], "pipe", "pipefd", Exec, Ctx))
     return AnyValue::poison();
-  auto [Obj, Offset] =
-      Exec.verifyMemAccess(Args[0].asPointer(), IntInfo->Size * 2,
-                           llvm::Align(IntInfo->Align), true);
+  auto [Obj, Offset] = Exec.verifyMemAccess(
+      Args[0].asPointer(), IntInfo->Size * 2, Align(IntInfo->Align), true);
   if (!Obj)
     return AnyValue::poison();
 

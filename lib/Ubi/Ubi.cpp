@@ -24,28 +24,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::createStringError;
-using llvm::DataLayout;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::inconvertibleErrorCode;
-using llvm::Instruction;
-using llvm::Module;
-using llvm::PointerType;
-using llvm::raw_ostream;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::EventHandler;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::ProgramExitInfo;
+using namespace llvm;
+using namespace llvm::ubi;
 
 std::chrono::nanoseconds
 NativeHostEnvironment::clockGetTime(int ClockId) const {
@@ -107,14 +87,14 @@ private:
 
 } // namespace
 
-static llvm::Expected<AnyValue>
-buildArgv(Context &C, ArrayRef<std::string> Args, unsigned AddressSpace) {
+static Expected<AnyValue> buildArgv(Context &C, ArrayRef<std::string> Args,
+                                    unsigned AddressSpace) {
   const DataLayout &DL = C.getDataLayout();
   Type *PtrTy = PointerType::get(C.getContext(), AddressSpace);
   uint64_t PtrSize = DL.getPointerSize(AddressSpace);
   Align PtrAlign = DL.getPointerABIAlignment(AddressSpace);
 
-  llvm::SmallVector<AnyValue, 8> Strings;
+  SmallVector<AnyValue, 8> Strings;
   Strings.reserve(Args.size());
   for (const std::string &Arg : Args) {
     auto Obj = C.allocate(Arg.size() + 1, 1, "argv", AddressSpace,
@@ -140,8 +120,7 @@ buildArgv(Context &C, ArrayRef<std::string> Args, unsigned AddressSpace) {
   return AnyValue(C.deriveFromMemoryObject(ArrayObj));
 }
 
-static llvm::Expected<AnyValue> buildEmptyEnvp(Context &C,
-                                               unsigned AddressSpace) {
+static Expected<AnyValue> buildEmptyEnvp(Context &C, unsigned AddressSpace) {
   const DataLayout &DL = C.getDataLayout();
   Type *PtrTy = PointerType::get(C.getContext(), AddressSpace);
   uint64_t PtrSize = DL.getPointerSize(AddressSpace);
@@ -156,10 +135,10 @@ static llvm::Expected<AnyValue> buildEmptyEnvp(Context &C,
   return AnyValue(C.deriveFromMemoryObject(ArrayObj));
 }
 
-static llvm::Expected<llvm::SmallVector<AnyValue, 3>>
+static Expected<SmallVector<AnyValue, 3>>
 buildArguments(Context &C, Function &F, ArrayRef<std::string> Args) {
   FunctionType *FT = F.getFunctionType();
-  llvm::SmallVector<AnyValue, 3> CallArgs;
+  SmallVector<AnyValue, 3> CallArgs;
   unsigned NumParams = FT->getNumParams();
 
   if (NumParams == 0)
@@ -214,9 +193,9 @@ static int getExitCode(const ProgramExitInfo &Exit, const AnyValue &RetVal) {
   llvm_unreachable("unknown program exit kind");
 }
 
-llvm::Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
-                                 const Options &Opts, HostEnvironment &Env,
-                                 raw_ostream &Out, raw_ostream &Err) {
+Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
+                           const Options &Opts, HostEnvironment &Env,
+                           raw_ostream &Out, raw_ostream &Err) {
   Function *Entry = M.getFunction(Opts.Entry);
   if (!Entry)
     return createStringError(inconvertibleErrorCode(),
@@ -242,7 +221,7 @@ llvm::Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
     return CallArgsOrErr.takeError();
 
   Libc Runtime(Env, C);
-  if (llvm::Error E = Runtime.initializeGlobals())
+  if (Error E = Runtime.initializeGlobals())
     return E;
   HandlerImpl Handler(Runtime, Out, Err);
   AnyValue RetVal;
@@ -251,9 +230,9 @@ llvm::Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
   return Result(Exit, std::move(RetVal), ExitCode);
 }
 
-llvm::Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
-                                 const Options &Opts, raw_ostream &Out,
-                                 raw_ostream &Err) {
+Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
+                           const Options &Opts, raw_ostream &Out,
+                           raw_ostream &Err) {
   NativeHostEnvironment Env;
   return runModule(M, Args, Opts, Env, Out, Err);
 }

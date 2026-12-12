@@ -33,24 +33,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::IntrusiveRefCntPtr;
-using llvm::PointerType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Triple;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 #if defined(_WIN32)
 
@@ -214,7 +198,7 @@ static bool matchesProto(const TargetABI &ABI, const UserProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -226,7 +210,7 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
 }
 
 static UserState &getUserState(Context &Ctx) {
-  static llvm::DenseMap<const Context *, UserState> States;
+  static DenseMap<const Context *, UserState> States;
   return States[&Ctx];
 }
 
@@ -283,7 +267,7 @@ static GroupBuffer buildGroupBuffer(const HostGroup &Entry, uint64_t PtrSize) {
   Buffer.MemberOffsets.reserve(Entry.Members.size());
   for (const std::string &Member : Entry.Members)
     Buffer.MemberOffsets.push_back(appendString(Buffer.Bytes, Member));
-  uint64_t MembersOffset = llvm::alignTo(Buffer.Bytes.size(), PtrSize);
+  uint64_t MembersOffset = alignTo(Buffer.Bytes.size(), PtrSize);
   Buffer.Bytes.resize(MembersOffset + (Entry.Members.size() + 1) * PtrSize, 0);
   Buffer.Members = MembersOffset;
   return Buffer;
@@ -342,7 +326,7 @@ static void storeGroupMembers(Context &Ctx, MemoryObject &BufferObj,
                               const GroupLayout &Layout,
                               const GroupBuffer &Buffer) {
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
-  for (auto [I, MemberOffset] : llvm::enumerate(Buffer.MemberOffsets))
+  for (auto [I, MemberOffset] : enumerate(Buffer.MemberOffsets))
     Ctx.store(BufferObj, BufferOffset + Buffer.Members + I * Layout.PtrSize,
               addPointerOffset(BufferBase, MemberOffset), PtrTy);
   Ctx.store(BufferObj,
@@ -534,7 +518,7 @@ static AnyValue finishPasswdR(Context &Ctx, ExecutorBase &Exec,
                               const PasswdLayout &Layout, int Status,
                               const HostPasswd &Entry, ArrayRef<AnyValue> Args,
                               StringRef Caller) {
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
+  const DataLayout &DL = Ctx.getDataLayout();
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   if (!checkNonNullPointer(Args[4], Caller, "result", Exec, Ctx) ||
       !checkNonNullPointer(Args[1], Caller, "pwd", Exec, Ctx))
@@ -581,7 +565,7 @@ static AnyValue finishGroupR(Context &Ctx, ExecutorBase &Exec,
                              const GroupLayout &Layout, int Status,
                              const HostGroup &Entry, ArrayRef<AnyValue> Args,
                              StringRef Caller) {
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
+  const DataLayout &DL = Ctx.getDataLayout();
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   if (!checkNonNullPointer(Args[4], Caller, "result", Exec, Ctx) ||
       !checkNonNullPointer(Args[1], Caller, "grp", Exec, Ctx))
@@ -647,7 +631,7 @@ std::optional<AnyValue> Libc::callUser(Function &Callee, CallBase &CB,
 
   Triple Target = Ctx.getTargetTriple();
   if (Target.getArch() == Triple::UnknownArch)
-    Target = Triple(llvm::sys::getDefaultTargetTriple());
+    Target = Triple(sys::getDefaultTargetTriple());
   if (!Target.isOSLinux()) {
     Exec.reportError() << Callee.getName() << ": unsupported target ABI.";
     return AnyValue::poison();

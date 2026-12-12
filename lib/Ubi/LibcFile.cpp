@@ -18,20 +18,14 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 /// Returns true if \p Mode is one of the mode strings accepted by fopen and
 /// freopen on Linux. The first character selects the open mode; the remaining
 /// characters may request binary mode, exclusive creation, close-on-exec, and
 /// the standards-defined update mode.
-static bool isValidStreamMode(llvm::StringRef Mode) {
+static bool isValidStreamMode(StringRef Mode) {
   if (Mode.empty())
     return false;
   if (Mode.front() != 'r' && Mode.front() != 'w' && Mode.front() != 'a')
@@ -74,7 +68,7 @@ std::optional<AnyValue> Libc::fopen(ArrayRef<AnyValue> Args,
 
   auto Token = allocateFile("fopen", File);
   if (!Token) {
-    llvm::consumeError(Token.takeError());
+    consumeError(Token.takeError());
     std::fclose(File);
     setErrno(ErrnoNoMem);
     return nullPointer();
@@ -280,8 +274,7 @@ std::optional<AnyValue> Libc::setvbuf(ArrayRef<AnyValue> Args,
   }
   const auto &Buffer = Args[1].asPointer();
   if (!Buffer.isNullPtr(0, Ctx.getDataLayout()) && Size != 0) {
-    auto [Obj, Offset] =
-        Exec.verifyMemAccess(Buffer, Size, llvm::Align(1), true);
+    auto [Obj, Offset] = Exec.verifyMemAccess(Buffer, Size, Align(1), true);
     if (!Obj)
       return AnyValue::poison();
   }
@@ -359,9 +352,9 @@ std::optional<AnyValue> Libc::getdelim(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
 
   unsigned SizeBits = static_cast<unsigned>(SizeInfo->Size * 8);
-  auto SizeAlign = llvm::Align(SizeInfo->Align);
+  auto SizeAlign = Align(SizeInfo->Align);
   auto PtrAlign = Ctx.getDataLayout().getPointerABIAlignment(0);
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   Type *SizeTy = Type::getIntNTy(Ctx.getContext(), SizeBits);
 
   AnyValue LineVal = Exec.load(Args[0], PtrAlign, PtrTy, true);

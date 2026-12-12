@@ -37,19 +37,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::IntrusiveRefCntPtr;
-using llvm::MutableArrayRef;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
-using llvm::ubi::MemoryObjectState;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -206,10 +195,10 @@ struct ProtoentData {
 
 } // namespace
 
-static TargetOS getTargetOS(const llvm::Module &M) {
-  llvm::Triple T(M.getTargetTriple());
-  if (T.getArch() == llvm::Triple::UnknownArch)
-    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+static TargetOS getTargetOS(const Module &M) {
+  Triple T(M.getTargetTriple());
+  if (T.getArch() == Triple::UnknownArch)
+    T = Triple(sys::getDefaultTargetTriple());
   if (T.isOSDarwin())
     return TargetOS::Darwin;
   if (T.isOSWindows())
@@ -241,7 +230,7 @@ static AddrInfoLayout getAddrInfoLayout(TargetOS OS, uint64_t PtrSize,
   L.AddrLenOffset = 16;
   L.AddrLenSize = OS == TargetOS::Windows ? PtrSize : 4;
 
-  uint64_t PtrOffset = llvm::alignTo(L.AddrLenOffset + L.AddrLenSize, PtrAlign);
+  uint64_t PtrOffset = alignTo(L.AddrLenOffset + L.AddrLenSize, PtrAlign);
   if (OS == TargetOS::Darwin || OS == TargetOS::Windows) {
     L.CanonNameOffset = PtrOffset;
     L.AddrOffset = PtrOffset + PtrSize;
@@ -250,7 +239,7 @@ static AddrInfoLayout getAddrInfoLayout(TargetOS OS, uint64_t PtrSize,
     L.CanonNameOffset = PtrOffset + PtrSize;
   }
   L.NextOffset = PtrOffset + 2 * PtrSize;
-  L.Size = llvm::alignTo(L.NextOffset + PtrSize, PtrAlign);
+  L.Size = alignTo(L.NextOffset + PtrSize, PtrAlign);
   return L;
 }
 
@@ -260,8 +249,8 @@ static HostEntLayout getHostEntLayout(uint64_t PtrSize, uint64_t PtrAlign) {
   L.AliasesOffset = PtrSize;
   L.AddrTypeOffset = 2 * PtrSize;
   L.LengthOffset = L.AddrTypeOffset + 4;
-  L.AddrListOffset = llvm::alignTo(L.LengthOffset + 4, PtrAlign);
-  L.Size = llvm::alignTo(L.AddrListOffset + PtrSize, PtrAlign);
+  L.AddrListOffset = alignTo(L.LengthOffset + 4, PtrAlign);
+  L.Size = alignTo(L.AddrListOffset + PtrSize, PtrAlign);
   return L;
 }
 
@@ -270,8 +259,8 @@ static ServEntLayout getServEntLayout(uint64_t PtrSize, uint64_t PtrAlign) {
   L.NameOffset = 0;
   L.AliasesOffset = PtrSize;
   L.PortOffset = 2 * PtrSize;
-  L.ProtoOffset = llvm::alignTo(L.PortOffset + 4, PtrAlign);
-  L.Size = llvm::alignTo(L.ProtoOffset + PtrSize, PtrAlign);
+  L.ProtoOffset = alignTo(L.PortOffset + 4, PtrAlign);
+  L.Size = alignTo(L.ProtoOffset + PtrSize, PtrAlign);
   return L;
 }
 
@@ -280,7 +269,7 @@ static ProtoEntLayout getProtoEntLayout(uint64_t PtrSize, uint64_t PtrAlign) {
   L.NameOffset = 0;
   L.AliasesOffset = PtrSize;
   L.ProtoOffset = 2 * PtrSize;
-  L.Size = llvm::alignTo(L.ProtoOffset + 4, PtrAlign);
+  L.Size = alignTo(L.ProtoOffset + 4, PtrAlign);
   return L;
 }
 
@@ -288,8 +277,8 @@ static IfNameIndexLayout getIfNameIndexLayout(uint64_t PtrSize,
                                               uint64_t PtrAlign) {
   IfNameIndexLayout L{};
   L.IndexOffset = 0;
-  L.NameOffset = llvm::alignTo(4, PtrAlign);
-  L.Size = llvm::alignTo(L.NameOffset + PtrSize, PtrAlign);
+  L.NameOffset = alignTo(4, PtrAlign);
+  L.Size = alignTo(L.NameOffset + PtrSize, PtrAlign);
   return L;
 }
 
@@ -298,12 +287,12 @@ static IfAddrsLayout getIfAddrsLayout(uint64_t PtrSize, uint64_t PtrAlign) {
   L.NextOffset = 0;
   L.NameOffset = PtrSize;
   L.FlagsOffset = 2 * PtrSize;
-  uint64_t Offset = llvm::alignTo(L.FlagsOffset + 4, PtrAlign);
+  uint64_t Offset = alignTo(L.FlagsOffset + 4, PtrAlign);
   L.AddrOffset = Offset;
   L.NetmaskOffset = Offset + PtrSize;
   L.IfuOffset = Offset + 2 * PtrSize;
   L.DataOffset = Offset + 3 * PtrSize;
-  L.Size = llvm::alignTo(Offset + 4 * PtrSize, PtrAlign);
+  L.Size = alignTo(Offset + 4 * PtrSize, PtrAlign);
   return L;
 }
 
@@ -687,7 +676,7 @@ buildGuestHostent(Context &Ctx, const HostentData &Data,
                   const HostEntLayout &Layout, uint64_t PtrSize,
                   uint64_t PtrAlign, unsigned IntBits, Type *IntTy,
                   Type *PtrTy) {
-  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 16> Allocations;
+  SmallVector<IntrusiveRefCntPtr<MemoryObject>, 16> Allocations;
   auto Cleanup = [&]() {
     for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
       Ctx.free(*Obj);
@@ -770,7 +759,7 @@ buildGuestServent(Context &Ctx, const ServentData &Data,
                   const ServEntLayout &Layout, uint64_t PtrSize,
                   uint64_t PtrAlign, unsigned IntBits, Type *IntTy,
                   Type *PtrTy) {
-  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
+  SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
   auto Cleanup = [&]() {
     for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
       Ctx.free(*Obj);
@@ -838,7 +827,7 @@ buildGuestProtoent(Context &Ctx, const ProtoentData &Data,
                    const ProtoEntLayout &Layout, uint64_t PtrSize,
                    uint64_t PtrAlign, unsigned IntBits, Type *IntTy,
                    Type *PtrTy) {
-  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
+  SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
   auto Cleanup = [&]() {
     for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
       Ctx.free(*Obj);
@@ -900,7 +889,7 @@ buildGuestIfNameIndex(Context &Ctx, const struct if_nameindex *Host,
   while (Host[Count].if_index != 0 || Host[Count].if_name)
     ++Count;
 
-  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 16> Allocations;
+  SmallVector<IntrusiveRefCntPtr<MemoryObject>, 16> Allocations;
   auto Cleanup = [&]() {
     for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
       Ctx.free(*Obj);
@@ -935,7 +924,7 @@ buildGuestIfAddrs(Context &Ctx, const ifaddrs *Host,
                   const IfAddrsLayout &Layout, const SockAddrLayout &SockLayout,
                   TargetOS OS, bool GuestLittleEndian, uint64_t PtrAlign,
                   unsigned IntBits, Type *IntTy, Type *PtrTy) {
-  llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 32> Allocations;
+  SmallVector<IntrusiveRefCntPtr<MemoryObject>, 32> Allocations;
   auto Cleanup = [&]() {
     for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
       Ctx.free(*Obj);
@@ -1017,8 +1006,8 @@ static bool freeGuestAllocation(Context &Ctx, ExecutorBase &Exec,
   const auto &Pointer = Ptr.asPointer();
   if (Pointer.isNullPtr(0, Ctx.getDataLayout()))
     return true;
-  MemoryObject *Obj = Ctx.checkProvenance(
-      Pointer, [](const llvm::ubi::Provenance &) { return true; });
+  MemoryObject *Obj =
+      Ctx.checkProvenance(Pointer, [](const Provenance &) { return true; });
   if (!Obj || Pointer.address() != Obj->getAddress() ||
       !Obj->isHeapAllocated() || Obj->getState() == MemoryObjectState::Freed) {
     Exec.reportImmediateUB() << "invalid " << What << " pointer.";
@@ -1037,8 +1026,8 @@ static bool freeGuestIfNameIndex(Context &Ctx, ExecutorBase &Exec,
   const auto &Pointer = Ptr.asPointer();
   if (Pointer.isNullPtr(0, Ctx.getDataLayout()))
     return true;
-  MemoryObject *Array = Ctx.checkProvenance(
-      Pointer, [](const llvm::ubi::Provenance &) { return true; });
+  MemoryObject *Array =
+      Ctx.checkProvenance(Pointer, [](const Provenance &) { return true; });
   if (!Array || Pointer.address() != Array->getAddress() ||
       !Array->isHeapAllocated() ||
       Array->getState() == MemoryObjectState::Freed) {
@@ -1068,8 +1057,8 @@ static bool freeGuestIfAddrs(Context &Ctx, ExecutorBase &Exec,
   AnyValue Current = Ptr;
   while (!Current.asPointer().isNullPtr(0, Ctx.getDataLayout())) {
     const auto &Pointer = Current.asPointer();
-    MemoryObject *Node = Ctx.checkProvenance(
-        Pointer, [](const llvm::ubi::Provenance &) { return true; });
+    MemoryObject *Node =
+        Ctx.checkProvenance(Pointer, [](const Provenance &) { return true; });
     if (!Node || Pointer.address() != Node->getAddress() ||
         !Node->isHeapAllocated() ||
         Node->getState() == MemoryObjectState::Freed) {
@@ -1120,10 +1109,10 @@ static int packGuestHostent(Context &Ctx, ExecutorBase &Exec,
     Offset += Address.size();
   }
 
-  Offset = llvm::alignTo(Offset, PtrAlign);
+  Offset = alignTo(Offset, PtrAlign);
   uint64_t AliasesArrayOffset = Offset;
   Offset += (Data.Aliases.size() + 1) * PtrSize;
-  Offset = llvm::alignTo(Offset, PtrAlign);
+  Offset = alignTo(Offset, PtrAlign);
   uint64_t AddressesArrayOffset = Offset;
   Offset += (Data.Addresses.size() + 1) * PtrSize;
   uint64_t Required = Offset;
@@ -1132,7 +1121,7 @@ static int packGuestHostent(Context &Ctx, ExecutorBase &Exec,
     return ERANGE;
 
   auto [BufObj, BufOffset] =
-      Exec.verifyMemAccess(Buf.asPointer(), Required, llvm::Align(1),
+      Exec.verifyMemAccess(Buf.asPointer(), Required, Align(1),
                            /*IsStore=*/true);
   if (!BufObj)
     return -1;
@@ -1161,7 +1150,7 @@ static int packGuestHostent(Context &Ctx, ExecutorBase &Exec,
             NullPointer, PtrTy);
 
   auto [RetObj, RetOffset] =
-      Exec.verifyMemAccess(Ret.asPointer(), Layout.Size, llvm::Align(1),
+      Exec.verifyMemAccess(Ret.asPointer(), Layout.Size, Align(1),
                            /*IsStore=*/true);
   if (!RetObj)
     return -1;
@@ -1181,14 +1170,14 @@ static int packGuestHostent(Context &Ctx, ExecutorBase &Exec,
             addToPointerOffset(Buf, AddressesArrayOffset), PtrTy);
 
   auto [ResultObj, ResultOffset] =
-      Exec.verifyMemAccess(Result.asPointer(), PtrSize, llvm::Align(1),
+      Exec.verifyMemAccess(Result.asPointer(), PtrSize, Align(1),
                            /*IsStore=*/true);
   if (!ResultObj)
     return -1;
   Ctx.store(*ResultObj, ResultOffset, Ret, PtrTy);
   if (!HErrno.asPointer().isNullPtr(0, Ctx.getDataLayout())) {
     auto [ErrnoObj, ErrnoOffset] =
-        Exec.verifyMemAccess(HErrno.asPointer(), 4, llvm::Align(1),
+        Exec.verifyMemAccess(HErrno.asPointer(), 4, Align(1),
                              /*IsStore=*/true);
     if (!ErrnoObj)
       return -1;
@@ -1535,15 +1524,14 @@ static int hostGaiError(GaiError Error) {
   llvm_unreachable("unknown gai error");
 }
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
-                 llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                 llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callSocket(Function &Callee, CallBase &CB,
+                                         ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec) {
   (void)CB;
   if (!ABI)
     return std::nullopt;
 
-  llvm::FunctionType *FT = Callee.getFunctionType();
+  FunctionType *FT = Callee.getFunctionType();
   StringRef Name = Callee.getName();
 
   auto MatchesSignature = [&](CType Return, ArrayRef<CType> Params) {
@@ -1710,10 +1698,10 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       getIfNameIndexLayout(PtrInfo->Size, PtrInfo->Align);
   IfAddrsLayout IfAddrs = getIfAddrsLayout(PtrInfo->Size, PtrInfo->Align);
   bool GuestLE = ABI->isLittleEndian();
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
+  const DataLayout &DL = Ctx.getDataLayout();
   unsigned IntBits = static_cast<unsigned>(IntInfo->Size * 8);
   Type *IntTy = Type::getIntNTy(Ctx.getContext(), IntBits);
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   uint64_t PtrSize = PtrInfo->Size;
   uint64_t PtrAlign = PtrInfo->Align;
 
@@ -1775,15 +1763,15 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     if (!Value)
       return false;
     auto [LengthObj, LengthOffset] = Exec.verifyMemAccess(
-        LengthPtr.asPointer(), 4, llvm::Align(1), /*IsStore=*/true);
+        LengthPtr.asPointer(), 4, Align(1), /*IsStore=*/true);
     (void)LengthOffset;
     if (!LengthObj)
       return false;
     Capacity = *Value;
     uint64_t Check = std::min<uint64_t>(Capacity, 128);
     if (Check != 0) {
-      auto [Obj, Offset] = Exec.verifyMemAccess(
-          AddrPtr.asPointer(), Check, llvm::Align(1), /*IsStore=*/true);
+      auto [Obj, Offset] = Exec.verifyMemAccess(AddrPtr.asPointer(), Check,
+                                                Align(1), /*IsStore=*/true);
       (void)Offset;
       if (!Obj)
         return false;
@@ -1833,8 +1821,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     if (IsNull(Ptr))
       return true;
     const auto &Pointer = Ptr.asPointer();
-    MemoryObject *Obj = Ctx.checkProvenance(
-        Pointer, [](const llvm::ubi::Provenance &) { return true; });
+    MemoryObject *Obj =
+        Ctx.checkProvenance(Pointer, [](const Provenance &) { return true; });
     if (!Obj || Pointer.address() != Obj->getAddress() ||
         !Obj->isHeapAllocated() ||
         Obj->getState() == MemoryObjectState::Freed) {
@@ -1852,20 +1840,18 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
   auto ValidateWritable = [&](const AnyValue &Ptr, uint64_t Size) {
     if (IsNull(Ptr))
       return false;
-    auto [Obj, Offset] =
-        Exec.verifyMemAccess(Ptr.asPointer(), Size, llvm::Align(1),
-                             /*IsStore=*/true);
+    auto [Obj, Offset] = Exec.verifyMemAccess(Ptr.asPointer(), Size, Align(1),
+                                              /*IsStore=*/true);
     (void)Offset;
     return Obj != nullptr;
   };
   auto StoreNullResult = [&](const AnyValue &ResultPtr) {
-    Exec.store(ResultPtr, llvm::Align(1), AnyValue::getNullValue(Ctx, PtrTy),
-               PtrTy);
+    Exec.store(ResultPtr, Align(1), AnyValue::getNullValue(Ctx, PtrTy), PtrTy);
   };
   auto StoreHErrno = [&](const AnyValue &HErrnoPtr, int Value) {
     if (IsNull(HErrnoPtr))
       return;
-    Exec.store(HErrnoPtr, llvm::Align(1),
+    Exec.store(HErrnoPtr, Align(1),
                AnyValue(APInt(IntBits, static_cast<uint64_t>(Value),
                               /*isSigned=*/true)),
                IntTy);
@@ -1938,7 +1924,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
     auto [Obj, Offset] =
         Exec.verifyMemAccess(Args[3].asPointer(), IntInfo->Size * 2,
-                             llvm::Align(IntInfo->Align), /*IsStore=*/true);
+                             Align(IntInfo->Align), /*IsStore=*/true);
     (void)Offset;
     if (!Obj)
       return AnyValue::poison();
@@ -2117,7 +2103,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
       return AnyValue::poison();
     auto [Obj, Offset] =
-        Exec.verifyMemAccess(Args[1].asPointer(), Count, llvm::Align(1),
+        Exec.verifyMemAccess(Args[1].asPointer(), Count, Align(1),
                              /*IsStore=*/true);
     (void)Offset;
     if (!Obj)
@@ -2189,7 +2175,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       if (!checkNonNullPointer(Args[1], Name, "buffer", Exec, Ctx))
         return AnyValue::poison();
       auto [Obj, Offset] =
-          Exec.verifyMemAccess(Args[1].asPointer(), Count, llvm::Align(1),
+          Exec.verifyMemAccess(Args[1].asPointer(), Count, Align(1),
                                /*IsStore=*/true);
       (void)Offset;
       if (!Obj)
@@ -2294,9 +2280,9 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       setErrno(EINVAL);
       return IntValue(-1);
     }
-    auto [Obj, Offset] = Exec.verifyMemAccess(Args[3].asPointer(), 4,
-                                              llvm::Align(IntInfo->Align),
-                                              /*IsStore=*/true);
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Args[3].asPointer(), 4, Align(IntInfo->Align),
+                             /*IsStore=*/true);
     (void)Offset;
     if (!Obj)
       return AnyValue::poison();
@@ -2401,9 +2387,9 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
 
     if (!checkNonNullPointer(Args[3], Name, "result", Exec, Ctx))
       return AnyValue::poison();
-    auto [ResObj, ResOffset] = Exec.verifyMemAccess(
-        Args[3].asPointer(), PtrSize, llvm::Align(PtrAlign),
-        /*IsStore=*/true);
+    auto [ResObj, ResOffset] =
+        Exec.verifyMemAccess(Args[3].asPointer(), PtrSize, Align(PtrAlign),
+                             /*IsStore=*/true);
     if (!ResObj)
       return AnyValue::poison();
     AnyValue NullPointer = AnyValue::getNullValue(Ctx, PtrTy);
@@ -2423,7 +2409,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       return IntValue(guestGaiError(OS, *Semantic));
     }
 
-    llvm::SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
+    SmallVector<IntrusiveRefCntPtr<MemoryObject>, 8> Allocations;
     auto Cleanup = [&]() {
       for (IntrusiveRefCntPtr<MemoryObject> &Obj : Allocations)
         Ctx.free(*Obj);
@@ -2469,7 +2455,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
         auto Canon =
             allocateString("getaddrinfo canonname", Host->ai_canonname);
         if (!Canon) {
-          llvm::consumeError(Canon.takeError());
+          consumeError(Canon.takeError());
           return Fail(GaiError::Memory);
         }
         CanonObj = std::move(*Canon);
@@ -2526,8 +2512,8 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     AnyValue Current = Args[0];
     while (!IsNull(Current)) {
       const auto &Pointer = Current.asPointer();
-      MemoryObject *Node = Ctx.checkProvenance(
-          Pointer, [](const llvm::ubi::Provenance &) { return true; });
+      MemoryObject *Node =
+          Ctx.checkProvenance(Pointer, [](const Provenance &) { return true; });
       if (!Node || Pointer.address() != Node->getAddress() ||
           !Node->isHeapAllocated() ||
           Node->getState() == MemoryObjectState::Freed) {
@@ -2560,7 +2546,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
       Message = "Unknown error";
     auto Str = allocateString("gai_strerror", Message);
     if (!Str) {
-      llvm::consumeError(Str.takeError());
+      consumeError(Str.takeError());
       setErrno(ErrnoNoMem);
       return nullPointer();
     }
@@ -2955,7 +2941,7 @@ Libc::callSocket(llvm::Function &Callee, llvm::CallBase &CB,
     if (!checkNonNullPointer(Args[0], Name, "result", Exec, Ctx))
       return AnyValue::poison();
     auto [ResultObj, ResultOffset] =
-        Exec.verifyMemAccess(Args[0].asPointer(), PtrSize, llvm::Align(1),
+        Exec.verifyMemAccess(Args[0].asPointer(), PtrSize, Align(1),
                              /*IsStore=*/true);
     if (!ResultObj)
       return AnyValue::poison();

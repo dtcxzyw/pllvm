@@ -26,21 +26,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::IntrusiveRefCntPtr;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -92,7 +79,7 @@ struct RegexState {
 };
 
 using RegexKey = std::pair<const Libc *, uint64_t>;
-using RegexStateMap = llvm::DenseMap<RegexKey, RegexState>;
+using RegexStateMap = DenseMap<RegexKey, RegexState>;
 
 } // namespace
 
@@ -116,7 +103,7 @@ static bool matchesProto(const TargetABI &ABI, const RegexProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -140,15 +127,16 @@ static bool checkFlags(int Flags, int Allowed, StringRef Function,
 }
 
 /// Read the token pointer stored in a guest regex_t.
-static std::optional<AnyValue>
-loadRegexToken(llvm::ubi::Context &Ctx, ExecutorBase &Exec, const AnyValue &Ptr,
-               const CTypeInfo &PtrInfo, StringRef Caller) {
+static std::optional<AnyValue> loadRegexToken(Context &Ctx, ExecutorBase &Exec,
+                                              const AnyValue &Ptr,
+                                              const CTypeInfo &PtrInfo,
+                                              StringRef Caller) {
   auto [Obj, Offset] = Exec.verifyMemAccess(
       Ptr.asPointer(), PtrInfo.Size, Align(PtrInfo.Align), /*IsStore=*/false);
   if (!Obj)
     return std::nullopt;
 
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   bool Undef = false;
   AnyValue Token = Ctx.load(*Obj, Offset, PtrTy, &Undef);
   if (Undef || Token.isPoison() || !Token.isPointer()) {
@@ -201,7 +189,7 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     return AnyValue::poison();
   }
 
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   unsigned IntBits = static_cast<unsigned>(IntInfo->Size * 8);
   unsigned SizeTBits = static_cast<unsigned>(SizeTInfo->Size * 8);
 
@@ -333,8 +321,7 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
       int64_t SO = SOValue.asInteger().getSExtValue();
       int64_t EO = EOValue.asInteger().getSExtValue();
       constexpr unsigned HostRegOffBits = sizeof(regoff_t) * 8;
-      if (!llvm::isIntN(HostRegOffBits, SO) ||
-          !llvm::isIntN(HostRegOffBits, EO)) {
+      if (!isIntN(HostRegOffBits, SO) || !isIntN(HostRegOffBits, EO)) {
         setErrno(ErrnoOverflow);
         return AnyValue(
             APInt(IntBits, static_cast<uint64_t>(REG_ESPACE), true));
@@ -352,7 +339,7 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
       for (uint64_t I = 0; I != MatchCount; ++I) {
         int64_t SO = static_cast<int64_t>(Matches[I].rm_so);
         int64_t EO = static_cast<int64_t>(Matches[I].rm_eo);
-        if (!llvm::isIntN(RegOffBits, SO) || !llvm::isIntN(RegOffBits, EO)) {
+        if (!isIntN(RegOffBits, SO) || !isIntN(RegOffBits, EO)) {
           setErrno(ErrnoOverflow);
           return AnyValue(
               APInt(IntBits, static_cast<uint64_t>(REG_ESPACE), true));

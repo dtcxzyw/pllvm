@@ -25,12 +25,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::FunctionType;
-using llvm::StringRef;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
+using namespace llvm;
+using namespace llvm::ubi;
 
 #if defined(__linux__)
 
@@ -98,7 +94,7 @@ static int64_t loadSInt(ArrayRef<uint8_t> Bytes, uint64_t Offset, unsigned Size,
   return static_cast<int64_t>(Value);
 }
 
-static void storeUInt(llvm::MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
+static void storeUInt(MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
                       unsigned Size, uint64_t Value, bool LittleEndian) {
   for (unsigned I = 0; I != Size; ++I) {
     unsigned Shift = LittleEndian ? I * 8 : (Size - 1 - I) * 8;
@@ -107,15 +103,14 @@ static void storeUInt(llvm::MutableArrayRef<uint8_t> Bytes, uint64_t Offset,
 }
 
 static bool verifyGuestRange(ExecutorBase &Exec, const AnyValue &Ptr,
-                             uint64_t Size, llvm::Align Alignment,
-                             bool IsStore) {
+                             uint64_t Size, Align Alignment, bool IsStore) {
   auto Access = Exec.verifyMemAccess(Ptr.asPointer(), Size, Alignment, IsStore);
   return Access.first != nullptr;
 }
 
 static bool checkNonNullArray(const AnyValue &Value, StringRef Function,
                               StringRef Description, ExecutorBase &Exec,
-                              const llvm::ubi::Context &Ctx) {
+                              const Context &Ctx) {
   if (!Value.isPointer()) {
     Exec.reportImmediateUB()
         << Function << ": " << Description << " is not a pointer.";
@@ -131,22 +126,22 @@ static bool checkNonNullArray(const AnyValue &Value, StringRef Function,
 /// Returns the fields of the target's struct timespec, including the explicit
 /// padding used when time_t is wider than long. Kept in sync with the layout
 /// used by clock_gettime and nanosleep.
-static std::optional<llvm::SmallVector<CType, 3>>
-timespecFields(const TargetABI &ABI, CType TimeT) {
+static std::optional<SmallVector<CType, 3>> timespecFields(const TargetABI &ABI,
+                                                           CType TimeT) {
   std::optional<CTypeInfo> TimeInfo = ABI.getCType(TimeT);
   std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
   if (!TimeInfo || !LongInfo)
     return std::nullopt;
   if (TimeInfo->Size == LongInfo->Size)
-    return llvm::SmallVector<CType, 3>{TimeT, CType::Long};
+    return SmallVector<CType, 3>{TimeT, CType::Long};
   if (TimeInfo->Size != 8 || LongInfo->Size != 4)
     return std::nullopt;
   std::optional<CTypeInfo> PadInfo = ABI.getCType(CType::Int);
   if (!PadInfo || PadInfo->Size != 4)
     return std::nullopt;
   if (ABI.isLittleEndian())
-    return llvm::SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
-  return llvm::SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
+    return SmallVector<CType, 3>{TimeT, CType::Long, CType::Int};
+  return SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
 }
 
 namespace {
@@ -170,12 +165,12 @@ static std::optional<GuestItimerspecLayout>
 guestItimerspecLayout(const TargetABI &ABI) {
   std::optional<CTypeInfo> TimeInfo = ABI.getCType(CType::TimeT);
   std::optional<CTypeInfo> LongInfo = ABI.getCType(CType::Long);
-  std::optional<llvm::SmallVector<CType, 3>> Fields =
+  std::optional<SmallVector<CType, 3>> Fields =
       timespecFields(ABI, CType::TimeT);
   if (!TimeInfo || !LongInfo || !Fields)
     return std::nullopt;
 
-  llvm::SmallVector<CType, 6> All(Fields->begin(), Fields->end());
+  SmallVector<CType, 6> All(Fields->begin(), Fields->end());
   All.append(Fields->begin(), Fields->end());
   std::optional<CStructLayout> Record = ABI.layout(All);
   if (!Record)
@@ -286,10 +281,9 @@ static bool translateEpollCtlOp(int GuestOp, int &HostOp) {
 
 #endif // defined(__linux__)
 
-std::optional<llvm::ubi::AnyValue>
-Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
-                llvm::ArrayRef<llvm::ubi::AnyValue> Args,
-                llvm::ubi::ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::callEvent(Function &Callee, CallBase &CB,
+                                        ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec) {
 #if !defined(__linux__)
   (void)Callee;
   (void)CB;
@@ -489,7 +483,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
     }
     if (!verifyGuestRange(Exec, Args[1], sizeof(uint64_t),
-                          llvm::Align(ValueInfo->Align), true))
+                          Align(ValueInfo->Align), true))
       return AnyValue::poison();
 
     uint64_t Value = 0;
@@ -568,7 +562,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
                              Ctx))
       return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[2], Layout->Record.Size,
-                          llvm::Align(Layout->Record.Align), false))
+                          Align(Layout->Record.Align), false))
       return AnyValue::poison();
     std::optional<std::vector<uint8_t>> NewBytes =
         loadBytes(Args[2], Layout->Record.Size, Exec);
@@ -578,7 +572,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
 
     bool HaveOld = !isNullPointer(Args[3], Ctx);
     if (HaveOld && !verifyGuestRange(Exec, Args[3], Layout->Record.Size,
-                                     llvm::Align(Layout->Record.Align), true))
+                                     Align(Layout->Record.Align), true))
       return AnyValue::poison();
 
     struct itimerspec OldValue = {};
@@ -612,7 +606,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
                              Ctx))
       return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[1], Layout->Record.Size,
-                          llvm::Align(Layout->Record.Align), true))
+                          Align(Layout->Record.Align), true))
       return AnyValue::poison();
 
     struct itimerspec Current = {};
@@ -678,7 +672,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
     struct epoll_event *HostEventPtr = nullptr;
     bool NullEvent = isNullPointer(Args[3], Ctx);
     if (!NullEvent) {
-      if (!verifyGuestRange(Exec, Args[3], GuestEpollEventSize, llvm::Align(1),
+      if (!verifyGuestRange(Exec, Args[3], GuestEpollEventSize, Align(1),
                             false))
         return AnyValue::poison();
       std::optional<std::vector<uint8_t>> EventBytes =
@@ -727,7 +721,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
         static_cast<uint64_t>(MaxEvents) * GuestEpollEventSize;
     if (!checkNonNullArray(Args[1], Name, "event array", Exec, Ctx))
       return AnyValue::poison();
-    if (!verifyGuestRange(Exec, Args[1], EventBytes, llvm::Align(1), true))
+    if (!verifyGuestRange(Exec, Args[1], EventBytes, Align(1), true))
       return AnyValue::poison();
 
     int Timeout = static_cast<int>(Args[3].asInteger().getSExtValue());

@@ -38,24 +38,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::DenseMap;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::IntrusiveRefCntPtr;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Triple;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -141,7 +125,7 @@ static bool matchesInetProto(const TargetABI &ABI, const InetProto &Proto,
     return false;
   if (FT->isVarArg() || FT->getNumParams() != Proto.Params.size())
     return false;
-  for (auto [I, Param] : llvm::enumerate(Proto.Params))
+  for (auto [I, Param] : enumerate(Proto.Params))
     if (!matchesInetType(ABI, Param, FT->getParamType(I)))
       return false;
   return true;
@@ -150,7 +134,7 @@ static bool matchesInetProto(const TargetABI &ABI, const InetProto &Proto,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -164,7 +148,7 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
 /// Parse the historical inet_aton syntax: one to four dot-separated parts in
 /// decimal, octal, or hexadecimal. The result is in host byte order.
 static bool parseIPv4(StringRef Text, uint32_t &Value) {
-  llvm::SmallVector<uint32_t, 4> Parts;
+  SmallVector<uint32_t, 4> Parts;
   size_t Pos = 0;
   while (true) {
     unsigned Base = 10;
@@ -259,7 +243,7 @@ static std::array<uint8_t, 4> toTargetBytes(uint32_t Value, bool LittleEndian) {
 static int getGuestInet6Family(const Context &Ctx) {
   Triple T = Ctx.getTargetTriple();
   if (T.getArch() == Triple::UnknownArch)
-    T = Triple(llvm::sys::getDefaultTargetTriple());
+    T = Triple(sys::getDefaultTargetTriple());
   if (T.isOSWindows())
     return 23;
   if (T.isOSDarwin())
@@ -373,7 +357,7 @@ std::optional<AnyValue> Libc::callInet(Function &Callee, CallBase &CB,
     if (!parseIPv4(*Text, Value))
       Value = InAddrNone;
     else if (ABI->isLittleEndian())
-      Value = llvm::byteswap(Value);
+      Value = byteswap(Value);
     return AnyValue(APInt(IntBits, Value));
   }
   case InetOp::Ntoa: {

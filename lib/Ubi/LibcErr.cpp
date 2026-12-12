@@ -24,20 +24,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::GlobalVariable;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::Context;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemoryObject;
-using llvm::ubi::ProgramExitInfo;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -85,10 +73,10 @@ constexpr ErrProto Protos[] = {
 /// Guest program name state. The interpreter runs one context at a time, but
 /// keying by Context keeps separate executions in one process isolated.
 struct ErrState {
-  const llvm::Module *Module = nullptr;
+  const Module *Module = nullptr;
   bool HasProgramName = false;
   std::string ProgramName;
-  llvm::IntrusiveRefCntPtr<MemoryObject> ProgramNameObj;
+  IntrusiveRefCntPtr<MemoryObject> ProgramNameObj;
 };
 
 /// The guest struct tm fields shared with the time shims: nine ints followed
@@ -142,7 +130,7 @@ static bool matchesErrProto(const TargetABI &ABI, const ErrProto &Proto,
 
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -154,7 +142,7 @@ static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
 }
 
 static ErrState &getErrState(Context &Ctx) {
-  static llvm::DenseMap<Context *, ErrState> States;
+  static DenseMap<Context *, ErrState> States;
   ErrState &State = States[&Ctx];
   if (State.Module != &Ctx.getModule()) {
     State = ErrState();
@@ -168,14 +156,14 @@ static ErrState &getErrState(Context &Ctx) {
 /// global is absent or holds a null pointer.
 static std::optional<std::string> readGuestProgramName(Context &Ctx,
                                                        ExecutorBase &Exec) {
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  const DataLayout &DL = Ctx.getDataLayout();
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   for (StringRef Name : {"program_invocation_short_name", "__progname"}) {
     GlobalVariable *GV = Ctx.getModule().getGlobalVariable(Name);
     if (!GV || GV->isDeclaration() || !GV->getValueType()->isPointerTy())
       continue;
 
-    const llvm::ubi::MaterializedConstant *Global = Ctx.getConstantValue(GV);
+    const MaterializedConstant *Global = Ctx.getConstantValue(GV);
     if (!Global || !Global->isPointer())
       continue;
     auto [Obj, Offset] =
@@ -559,7 +547,7 @@ static void storeStrptimeTm(Context &Ctx, MemoryObject &Obj, uint64_t Offset,
                            /*isSigned=*/true)),
             LongTy);
 
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   Ctx.store(Obj, Offset + Layout.Record.Fields[10].Offset,
             AnyValue::getNullValue(Ctx, PtrTy), PtrTy);
 }
@@ -654,7 +642,7 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
 
     auto Obj = allocateString("progname", Name);
     if (!Obj) {
-      llvm::consumeError(Obj.takeError());
+      consumeError(Obj.takeError());
       setErrno(ErrnoNoMem);
       return nullPointer();
     }
@@ -671,7 +659,7 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
 
     auto Obj = allocateString("progname", effectiveProgramName(Ctx, Exec));
     if (!Obj) {
-      llvm::consumeError(Obj.takeError());
+      consumeError(Obj.takeError());
       setErrno(ErrnoNoMem);
       return nullPointer();
     }
@@ -699,10 +687,9 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
     if (!checkStrptimeFormat(*Format, Exec))
       return AnyValue::poison();
 
-    auto [Obj, Offset] =
-        Exec.verifyMemAccess(Args[2].asPointer(), Layout->Record.Size,
-                             llvm::Align(Layout->Record.Align),
-                             /*IsStore=*/true);
+    auto [Obj, Offset] = Exec.verifyMemAccess(
+        Args[2].asPointer(), Layout->Record.Size, Align(Layout->Record.Align),
+        /*IsStore=*/true);
     if (!Obj)
       return AnyValue::poison();
 

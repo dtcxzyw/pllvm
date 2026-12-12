@@ -25,20 +25,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::Align;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::CallBase;
-using llvm::Function;
-using llvm::FunctionType;
-using llvm::StringLiteral;
-using llvm::StringRef;
-using llvm::Triple;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
+using namespace llvm;
+using namespace llvm::ubi;
 
 namespace {
 
@@ -150,10 +138,10 @@ static std::optional<DirentLayout> getDirentLayout(const TargetABI &ABI,
   uint64_t Offset = 0;
   Layout.InoOffset = Offset;
   Offset += InoSize;
-  Offset = llvm::alignTo(Offset, OffSize);
+  Offset = alignTo(Offset, OffSize);
   Layout.OffOffset = Offset;
   Offset += OffSize;
-  Offset = llvm::alignTo(Offset, 2);
+  Offset = alignTo(Offset, 2);
   Layout.ReclenOffset = Offset;
   Offset += 2;
   Layout.TypeOffset = Offset;
@@ -161,7 +149,7 @@ static std::optional<DirentLayout> getDirentLayout(const TargetABI &ABI,
   Layout.NameOffset = Offset;
   Offset += 256;
   Layout.Align = std::max(InoSize, OffSize);
-  Layout.Size = llvm::alignTo(Offset, Layout.Align);
+  Layout.Size = alignTo(Offset, Layout.Align);
   return Layout;
 }
 
@@ -194,7 +182,7 @@ static std::vector<uint8_t> buildDirent(const DirentLayout &Layout,
 /// Enforce the libcall-wide no-poison rule, mirroring the built-in Library.
 static std::optional<AnyValue> checkPoisonArgs(ArrayRef<AnyValue> Args,
                                                ExecutorBase &Exec) {
-  for (auto [I, Arg] : llvm::enumerate(Args)) {
+  for (auto [I, Arg] : enumerate(Args)) {
     if (!Arg.isPoison())
       continue;
     Exec.reportImmediateUB()
@@ -227,15 +215,15 @@ std::optional<AnyValue> Libc::callDirent(Function &Callee, CallBase &CB,
 
   Triple Target = Ctx.getTargetTriple();
   if (Target.getArch() == Triple::UnknownArch)
-    Target = Triple(llvm::sys::getDefaultTargetTriple());
+    Target = Triple(sys::getDefaultTargetTriple());
 
   std::optional<DirentLayout> Layout =
       getDirentLayout(*ABI, Target, Callee.getName(), Exec);
   if (!Layout)
     return AnyValue::poison();
 
-  const llvm::DataLayout &DL = Ctx.getDataLayout();
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  const DataLayout &DL = Ctx.getDataLayout();
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   Align PtrAlign(DL.getPointerABIAlignment(0));
   uint64_t PtrSize = DL.getPointerSize(0);
 

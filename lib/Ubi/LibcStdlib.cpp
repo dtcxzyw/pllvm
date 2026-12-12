@@ -21,18 +21,8 @@
 
 namespace pllvm::ubi {
 
-using llvm::APFloat;
-using llvm::APInt;
-using llvm::ArrayRef;
-using llvm::IntrusiveRefCntPtr;
-using llvm::StringRef;
-using llvm::Type;
-using llvm::ubi::AnyValue;
-using llvm::ubi::ExecutorBase;
-using llvm::ubi::MemAllocKind;
-using llvm::ubi::MemInitKind;
-using llvm::ubi::MemoryObject;
-using llvm::ubi::MemoryObjectState;
+using namespace llvm;
+using namespace llvm::ubi;
 
 std::optional<AnyValue> Libc::errnoLocation(ArrayRef<AnyValue> Args,
                                             ExecutorBase &Exec) {
@@ -55,7 +45,7 @@ std::optional<AnyValue> Libc::strerror(ArrayRef<AnyValue> Args,
   std::string Message = std::strerror(Errnum);
   auto Obj = allocateString("strerror", Message);
   if (!Obj) {
-    llvm::consumeError(Obj.takeError());
+    consumeError(Obj.takeError());
     setErrno(ErrnoNoMem);
     return nullPointer();
   }
@@ -102,8 +92,8 @@ std::optional<AnyValue> Libc::realloc(ArrayRef<AnyValue> Args,
     return AnyValue(Ctx.deriveFromMemoryObject(Obj));
   }
 
-  MemoryObject *Old = Ctx.checkProvenance(
-      Ptr, [](const llvm::ubi::Provenance &) { return true; });
+  MemoryObject *Old =
+      Ctx.checkProvenance(Ptr, [](const Provenance &) { return true; });
   if (!Old) {
     Exec.reportImmediateUB() << "realloc: pointer with nullary provenance.";
     return AnyValue::poison();
@@ -179,9 +169,8 @@ std::optional<AnyValue> Libc::strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
   if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {
     uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
     AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset);
-    Exec.store(Args[1],
-               llvm::Align(Ctx.getDataLayout().getPointerABIAlignment(0)), Ptr,
-               llvm::PointerType::get(Ctx.getContext(), 0));
+    Exec.store(Args[1], Align(Ctx.getDataLayout().getPointerABIAlignment(0)),
+               Ptr, PointerType::get(Ctx.getContext(), 0));
   }
 
   CType Type = LongLong ? CType::LongLong : CType::Long;
@@ -194,7 +183,7 @@ std::optional<AnyValue> Libc::strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
 
   if (Signed) {
     int64_t Value = static_cast<int64_t>(Raw);
-    if (!llvm::isIntN(Bits, Value)) {
+    if (!isIntN(Bits, Value)) {
       Overflow = true;
       if (Bits == 64) {
         Value = Value < 0 ? INT64_MIN : INT64_MAX;
@@ -257,9 +246,8 @@ std::optional<AnyValue> Libc::strtod(ArrayRef<AnyValue> Args,
   if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {
     uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
     AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset);
-    Exec.store(Args[1],
-               llvm::Align(Ctx.getDataLayout().getPointerABIAlignment(0)), Ptr,
-               llvm::PointerType::get(Ctx.getContext(), 0));
+    Exec.store(Args[1], Align(Ctx.getDataLayout().getPointerABIAlignment(0)),
+               Ptr, PointerType::get(Ctx.getContext(), 0));
   }
 
   if (Overflow)
@@ -286,9 +274,8 @@ std::optional<AnyValue> Libc::strtof(ArrayRef<AnyValue> Args,
   if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {
     uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
     AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset);
-    Exec.store(Args[1],
-               llvm::Align(Ctx.getDataLayout().getPointerABIAlignment(0)), Ptr,
-               llvm::PointerType::get(Ctx.getContext(), 0));
+    Exec.store(Args[1], Align(Ctx.getDataLayout().getPointerABIAlignment(0)),
+               Ptr, PointerType::get(Ctx.getContext(), 0));
   }
 
   if (Overflow)
@@ -313,7 +300,7 @@ std::optional<AnyValue> Libc::atoi(ArrayRef<AnyValue> Args,
 
   errno = 0;
   long long Value = std::strtoll(Text->c_str(), nullptr, 10);
-  if (errno == ERANGE || !llvm::isIntN(Bits, Value)) {
+  if (errno == ERANGE || !isIntN(Bits, Value)) {
     Exec.reportImmediateUB() << "atoi: result is not representable in int.";
     return AnyValue::poison();
   }
@@ -337,15 +324,15 @@ std::optional<AnyValue> Libc::atol(ArrayRef<AnyValue> Args,
 
   errno = 0;
   long long Value = std::strtoll(Text->c_str(), nullptr, 10);
-  if (errno == ERANGE || !llvm::isIntN(Bits, Value)) {
+  if (errno == ERANGE || !isIntN(Bits, Value)) {
     Exec.reportImmediateUB() << "atol: result is not representable in long.";
     return AnyValue::poison();
   }
   return AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true));
 }
 
-llvm::Error Libc::rebuildEnvironment() {
-  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+Error Libc::rebuildEnvironment() {
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   uint64_t PtrSize = Ctx.getDataLayout().getPointerSize(0);
   uint64_t PtrAlign = Ctx.getDataLayout().getPointerABIAlignment(0).value();
 
@@ -353,8 +340,8 @@ llvm::Error Libc::rebuildEnvironment() {
                             "environ", 0, MemInitKind::Zeroed,
                             MemAllocKind::Global, /*IsIRGlobalValue=*/true);
   if (!Array)
-    return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                   "failed to allocate guest environ");
+    return createStringError(inconvertibleErrorCode(),
+                             "failed to allocate guest environ");
 
   std::vector<IntrusiveRefCntPtr<MemoryObject>> Objects;
   Objects.reserve(Environment.size());
@@ -372,9 +359,9 @@ llvm::Error Libc::rebuildEnvironment() {
   EnvironObj = std::move(Array);
   EnvironmentObjects = std::move(Objects);
   for (StringRef Name : {"environ", "__environ", "_environ"})
-    if (llvm::Error E = seedGlobal(Name, EnvironObj))
+    if (Error E = seedGlobal(Name, EnvironObj))
       return E;
-  return llvm::Error::success();
+  return Error::success();
 }
 
 std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
@@ -428,8 +415,8 @@ std::optional<AnyValue> Libc::setenv(ArrayRef<AnyValue> Args,
   if (!Found)
     Environment.push_back(*Name + "=" + *Value);
 
-  if (llvm::Error E = rebuildEnvironment()) {
-    llvm::consumeError(std::move(E));
+  if (Error E = rebuildEnvironment()) {
+    consumeError(std::move(E));
     setErrno(ErrnoNoMem);
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
   }
@@ -448,16 +435,16 @@ std::optional<AnyValue> Libc::unsetenv(ArrayRef<AnyValue> Args,
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
   }
 
-  Environment.erase(llvm::remove_if(Environment,
-                                    [&](const std::string &Entry) {
-                                      return Entry.size() > Name->size() &&
-                                             Entry.compare(0, Name->size(),
-                                                           *Name) == 0 &&
-                                             Entry[Name->size()] == '=';
-                                    }),
+  Environment.erase(remove_if(Environment,
+                              [&](const std::string &Entry) {
+                                return Entry.size() > Name->size() &&
+                                       Entry.compare(0, Name->size(), *Name) ==
+                                           0 &&
+                                       Entry[Name->size()] == '=';
+                              }),
                     Environment.end());
-  if (llvm::Error E = rebuildEnvironment()) {
-    llvm::consumeError(std::move(E));
+  if (Error E = rebuildEnvironment()) {
+    consumeError(std::move(E));
     setErrno(ErrnoNoMem);
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
   }
@@ -554,7 +541,7 @@ std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,
   uint64_t Alignment = Args[0].asInteger().getZExtValue();
   uint64_t Size = Args[1].asInteger().getZExtValue();
 
-  if (!llvm::isPowerOf2_64(Alignment)) {
+  if (!isPowerOf2_64(Alignment)) {
     Exec.reportImmediateUB() << "aligned_alloc: invalid alignment.";
     return AnyValue::poison();
   }
@@ -580,11 +567,11 @@ std::optional<AnyValue> Libc::posixMemalign(ArrayRef<AnyValue> Args,
 
   const auto &DL = Ctx.getDataLayout();
   uint64_t PtrSize = DL.getPointerSize(0);
-  llvm::Align PtrAlign(DL.getPointerABIAlignment(0));
+  Align PtrAlign(DL.getPointerABIAlignment(0));
 
   uint64_t Alignment = Args[1].asInteger().getZExtValue();
   uint64_t Size = Args[2].asInteger().getZExtValue();
-  if (!llvm::isPowerOf2_64(Alignment) || Alignment % PtrSize != 0)
+  if (!isPowerOf2_64(Alignment) || Alignment % PtrSize != 0)
     return AnyValue(APInt(Exec.getIntSize(), ErrnoInvalid));
 
   auto [Slot, Offset] = Exec.verifyMemAccess(Args[0].asPointer(), PtrSize,
@@ -599,7 +586,7 @@ std::optional<AnyValue> Libc::posixMemalign(ArrayRef<AnyValue> Args,
     return AnyValue(APInt(Exec.getIntSize(), ErrnoNoMem));
 
   Exec.store(Args[0], PtrAlign, AnyValue(Ctx.deriveFromMemoryObject(Obj)),
-             llvm::PointerType::get(Ctx.getContext(), 0));
+             PointerType::get(Ctx.getContext(), 0));
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
