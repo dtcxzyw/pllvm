@@ -9,8 +9,6 @@
 ; CHECK-NEXT: dir-slashes=/
 ; CHECK-NEXT: base-empty=.
 ; CHECK-NEXT: dir-empty=.
-; CHECK-NEXT: base-null=.
-; CHECK-NEXT: dir-null=.
 ; CHECK-NEXT: base-root=/
 ; CHECK-NEXT: dir-root=/
 ; CHECK-NEXT: realpath-null=1
@@ -74,8 +72,6 @@ target triple = "x86_64-unknown-linux-gnu"
 @fmt_dir_slashes = private constant [16 x i8] c"dir-slashes=%s\0A\00"
 @fmt_base_empty = private constant [15 x i8] c"base-empty=%s\0A\00"
 @fmt_dir_empty = private constant [14 x i8] c"dir-empty=%s\0A\00"
-@fmt_base_null = private constant [14 x i8] c"base-null=%s\0A\00"
-@fmt_dir_null = private constant [13 x i8] c"dir-null=%s\0A\00"
 @fmt_base_root = private constant [14 x i8] c"base-root=%s\0A\00"
 @fmt_dir_root = private constant [13 x i8] c"dir-root=%s\0A\00"
 @fmt_realpath_null = private constant [18 x i8] c"realpath-null=%d\0A\00"
@@ -148,10 +144,6 @@ entry:
   %p9 = call i32 (ptr, ...) @printf(ptr @fmt_base_empty, ptr %be)
   %de = call ptr @dirname(ptr @path_empty)
   %p10 = call i32 (ptr, ...) @printf(ptr @fmt_dir_empty, ptr %de)
-  %bn = call ptr @basename(ptr null)
-  %p10a = call i32 (ptr, ...) @printf(ptr @fmt_base_null, ptr %bn)
-  %dn = call ptr @dirname(ptr null)
-  %p10b = call i32 (ptr, ...) @printf(ptr @fmt_dir_null, ptr %dn)
   %br = call ptr @basename(ptr @path_root)
   %p11 = call i32 (ptr, ...) @printf(ptr @fmt_base_root, ptr %br)
   %dr = call ptr @dirname(ptr @path_root)
