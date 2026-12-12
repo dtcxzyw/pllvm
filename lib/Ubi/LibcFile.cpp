@@ -2,21 +2,27 @@
 #include "Libc.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/Error.h"
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace pllvm::ubi {
 
 using llvm::APInt;
 using llvm::ArrayRef;
+using llvm::Type;
 using llvm::ubi::AnyValue;
 using llvm::ubi::ExecutorBase;
 using llvm::ubi::MemAllocKind;
+using llvm::ubi::MemInitKind;
 using llvm::ubi::MemoryObject;
 
 std::optional<AnyValue> Libc::fopen(ArrayRef<AnyValue> Args,
@@ -171,51 +177,208 @@ std::optional<AnyValue> Libc::ungetc(ArrayRef<AnyValue> Args,
 
 std::optional<AnyValue> Libc::fseek(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+
+  long Offset = static_cast<long>(Args[1].asInteger().getSExtValue());
+  int Whence = static_cast<int>(Args[2].asInteger().getSExtValue());
+  errno = 0;
+  int Result = std::fseek(File, Offset, Whence);
+  if (Result != 0 && errno != 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
 }
 
 std::optional<AnyValue> Libc::ftell(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> LongInfo = ABI->getCType(CType::Long);
+  if (!LongInfo) {
+    Exec.reportError() << "ftell: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  errno = 0;
+  long Result = std::ftell(File);
+  if (Result < 0 && errno != 0)
+    setErrno(errno);
+  unsigned Bits = static_cast<unsigned>(LongInfo->Size * 8);
+  return AnyValue(APInt(Bits, static_cast<uint64_t>(Result), true));
 }
 
 std::optional<AnyValue> Libc::rewind(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+  std::rewind(File);
+  return AnyValue();
 }
 
 std::optional<AnyValue> Libc::setvbuf(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+
+  int Mode = static_cast<int>(Args[2].asInteger().getSExtValue());
+  uint64_t Size = Args[3].asInteger().getZExtValue();
+  const auto &Buffer = Args[1].asPointer();
+  if (!Buffer.isNullPtr(0, Ctx.getDataLayout()) && Size != 0) {
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Buffer, Size, llvm::Align(1), true);
+    if (!Obj)
+      return AnyValue::poison();
+  }
+
+  // The guest buffer is not copied, so let the host allocate its own.
+  errno = 0;
+  int Result = std::setvbuf(File, nullptr, Mode, static_cast<size_t>(Size));
+  if (Result != 0 && errno != 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
 }
 
 std::optional<AnyValue> Libc::freopen(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  std::optional<std::string> Path;
+  if (!Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    Path = Exec.readCString(Args[0].asPointer());
+    if (!Path)
+      return AnyValue::poison();
+  }
+  auto Mode = Exec.readCString(Args[1].asPointer());
+  if (!Mode)
+    return AnyValue::poison();
+
+  std::FILE *File = getFile(Args[2], Exec);
+  MemoryObject *Token = getFileObject(Args[2], Exec);
+  if (!File || !Token)
+    return AnyValue::poison();
+
+  errno = 0;
+  std::FILE *NewFile =
+      std::freopen(Path ? Path->c_str() : nullptr, Mode->c_str(), File);
+  if (!NewFile) {
+    // The host closed the stream even though the reopen failed. Drop the
+    // mapping so the closed FILE * cannot be passed back to the host.
+    int Error = errno;
+    Files.erase(Token->getAddress());
+    setErrno(Error);
+    return nullPointer();
+  }
+
+  Files[Token->getAddress()] = NewFile;
+  return AnyValue(Ctx.deriveFromMemoryObject(Token));
 }
 
 std::optional<AnyValue> Libc::getline(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  AnyValue GetdelimArgs[] = {
+      Args[0], Args[1],
+      AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>('\n'))), Args[2]};
+  return getdelim(GetdelimArgs, Exec);
 }
 
 std::optional<AnyValue> Libc::getdelim(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec) {
-  (void)Args;
-  (void)Exec;
-  return std::nullopt;
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> SizeInfo = ABI->getCType(CType::SizeT);
+  if (!SizeInfo) {
+    Exec.reportError() << "getdelim: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  std::FILE *File = getFile(Args[3], Exec);
+  if (!File)
+    return AnyValue::poison();
+
+  unsigned SizeBits = static_cast<unsigned>(SizeInfo->Size * 8);
+  auto SizeAlign = llvm::Align(SizeInfo->Align);
+  auto PtrAlign = Ctx.getDataLayout().getPointerABIAlignment(0);
+  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  Type *SizeTy = Type::getIntNTy(Ctx.getContext(), SizeBits);
+
+  AnyValue LineVal = Exec.load(Args[0], PtrAlign, PtrTy, true);
+  if (LineVal.isPoison())
+    return AnyValue::poison();
+
+  // If *lineptr is null, *n is ignored and need not be initialized.
+  bool HaveBuffer = !LineVal.asPointer().isNullPtr(0, Ctx.getDataLayout());
+  uint64_t Capacity = 0;
+  if (HaveBuffer) {
+    AnyValue CapVal = Exec.load(Args[1], SizeAlign, SizeTy, true);
+    if (CapVal.isPoison())
+      return AnyValue::poison();
+    Capacity = CapVal.asInteger().getZExtValue();
+  } else {
+    // Still require writable storage for the updated size.
+    auto [Obj, Offset] = Exec.verifyMemAccess(Args[1].asPointer(),
+                                              SizeInfo->Size, SizeAlign, true);
+    if (!Obj)
+      return AnyValue::poison();
+  }
+
+  int Delim = static_cast<int>(Args[2].asInteger().getSExtValue());
+  char *HostLine = nullptr;
+  size_t HostCapacity = 0;
+  errno = 0;
+  int64_t Result =
+      static_cast<int64_t>(::getdelim(&HostLine, &HostCapacity, Delim, File));
+  int HostError = errno;
+  if (Result < 0) {
+    std::free(HostLine);
+    if (HostError != 0)
+      setErrno(HostError);
+    return AnyValue(
+        APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
+  }
+
+  uint64_t Bytes = static_cast<uint64_t>(Result) + 1;
+  if (HaveBuffer && Capacity >= Bytes) {
+    std::vector<uint8_t> Data(HostLine, HostLine + Bytes);
+    std::free(HostLine);
+    if (!storeBytes(LineVal, Data, Exec))
+      return AnyValue::poison();
+  } else {
+    auto Obj = Ctx.allocate(Bytes, getMaxAlign(), "getdelim", 0,
+                            MemInitKind::Uninitialized, MemAllocKind::Malloc);
+    if (!Obj) {
+      std::free(HostLine);
+      setErrno(ErrnoNoMem);
+      return AnyValue(APInt::getAllOnes(getSSizeTBits()));
+    }
+
+    Ctx.storeRawBytes(*Obj, 0, HostLine, Bytes);
+    std::free(HostLine);
+
+    if (HaveBuffer) {
+      MemoryObject *Old = LineVal.asPointer().provenance().getMemoryObject();
+      if (Old && Old->isHeapAllocated() &&
+          LineVal.asPointer().address().getZExtValue() == Old->getAddress() &&
+          !Ctx.free(*Old)) {
+        Exec.reportImmediateUB()
+            << "getdelim: failed to release the old line buffer.";
+        return AnyValue::poison();
+      }
+    }
+
+    Exec.store(Args[0], PtrAlign, AnyValue(Ctx.deriveFromMemoryObject(Obj)),
+               PtrTy);
+    Exec.store(Args[1], SizeAlign, AnyValue(APInt(SizeBits, Bytes)), SizeTy);
+  }
+
+  return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
 }
 
 } // namespace pllvm::ubi
