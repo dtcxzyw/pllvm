@@ -1,0 +1,184 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: pair=0 unixname=0 unixfam=1 type=1 reuse=1 badopt=-1 errno=22
+; CHECK-NEXT: send=5 recv=5 data=1 shut=0
+; CHECK-NEXT: dsend=5 drecv=5 ddata=1 dlen=0
+; CHECK-NEXT: bind=0 inetfam=2 portok=1 listen=0 conn=0 acc=1 tsend=5 trecv=5 tdata=1 pfam=2 acc4=1
+; CHECK-NEXT: gai=0 gaiptr=1 gaifam=2 gaiaddrlen=16 gaiaddrfam=2 gai_nextnull=1
+
+@fds = global [2 x i32] zeroinitializer
+@dfds = global [2 x i32] zeroinitializer
+@msg = private constant [6 x i8] c"hello\00"
+@buf = global [16 x i8] zeroinitializer
+@dbuf = global [16 x i8] zeroinitializer
+@tbuf = global [16 x i8] zeroinitializer
+@sa = global [128 x i8] zeroinitializer
+@ulen = global i32 128
+@sa_in = global [16 x i8] zeroinitializer
+@inlen = global i32 16
+@peer = global [16 x i8] zeroinitializer
+@peerlen = global i32 16
+@opt = global i32 0
+@optlen = global i32 4
+@one = global i32 1
+@aiptr = global ptr null
+@hints = global [48 x i8] zeroinitializer
+@numeric = private constant [10 x i8] c"127.0.0.1\00"
+@fmt1 = private constant [68 x i8] c"pair=%d unixname=%d unixfam=%d type=%d reuse=%d badopt=%d errno=%d\0A\00"
+@fmt2 = private constant [37 x i8] c"send=%lld recv=%lld data=%d shut=%d\0A\00"
+@fmt3 = private constant [40 x i8] c"dsend=%lld drecv=%lld ddata=%d dlen=%d\0A\00"
+@fmt4 = private constant [102 x i8] c"bind=%d inetfam=%d portok=%d listen=%d conn=%d acc=%d tsend=%lld trecv=%lld tdata=%d pfam=%d acc4=%d\0A\00"
+@fmt5 = private constant [72 x i8] c"gai=%d gaiptr=%d gaifam=%d gaiaddrlen=%d gaiaddrfam=%d gai_nextnull=%d\0A\00"
+
+declare i32 @socketpair(i32, i32, i32, ptr)
+declare i32 @socket(i32, i32, i32)
+declare i32 @bind(i32, ptr, i32)
+declare i32 @getsockname(i32, ptr, ptr)
+declare i32 @listen(i32, i32)
+declare i32 @connect(i32, ptr, i32)
+declare i32 @accept(i32, ptr, ptr)
+declare i32 @accept4(i32, ptr, ptr, i32)
+declare i32 @getpeername(i32, ptr, ptr)
+declare i32 @getsockopt(i32, i32, i32, ptr, ptr)
+declare i32 @setsockopt(i32, i32, i32, ptr, i32)
+declare i32 @shutdown(i32, i32)
+declare i64 @send(i32, ptr, i64, i32)
+declare i64 @recv(i32, ptr, i64, i32)
+declare i64 @sendto(i32, ptr, i64, i32, ptr, i32)
+declare i64 @recvfrom(i32, ptr, i64, i32, ptr, ptr)
+declare i32 @getaddrinfo(ptr, ptr, ptr, ptr)
+declare void @freeaddrinfo(ptr)
+declare ptr @gai_strerror(i32)
+declare i32 @strcmp(ptr, ptr)
+declare ptr @__errno_location()
+declare i32 @printf(ptr, ...)
+declare i32 @close(i32)
+
+define i32 @main() {
+entry:
+  %pair = call i32 @socketpair(i32 1, i32 1, i32 0, ptr @fds)
+  %fd0p = getelementptr i32, ptr @fds, i64 0
+  %fd0 = load i32, ptr %fd0p, align 4
+  %fd1p = getelementptr i32, ptr @fds, i64 1
+  %fd1 = load i32, ptr %fd1p, align 4
+
+  store i32 128, ptr @ulen, align 4
+  %unixname = call i32 @getsockname(i32 %fd0, ptr @sa, ptr @ulen)
+  %unixfam16 = load i16, ptr @sa, align 1
+  %unixfam = zext i16 %unixfam16 to i32
+
+  %type_result = call i32 @getsockopt(i32 %fd0, i32 1, i32 3, ptr @opt, ptr @optlen)
+  %type = load i32, ptr @opt, align 4
+  %reuse_set = call i32 @setsockopt(i32 %fd0, i32 1, i32 2, ptr @one, i32 4)
+  store i32 4, ptr @optlen, align 4
+  %reuse_result = call i32 @getsockopt(i32 %fd0, i32 1, i32 2, ptr @opt, ptr @optlen)
+  %reuse = load i32, ptr @opt, align 4
+  %badopt = call i32 @getsockopt(i32 %fd0, i32 1, i32 12345, ptr @opt, ptr @optlen)
+  %errnop = call ptr @__errno_location()
+  %errno_val = load i32, ptr %errnop, align 4
+
+  %out1 = call i32 (ptr, ...) @printf(ptr @fmt1, i32 %pair, i32 %unixname, i32 %unixfam, i32 %type, i32 %reuse, i32 %badopt, i32 %errno_val)
+
+  %s1 = call i64 @send(i32 %fd0, ptr @msg, i64 5, i32 0)
+  %r1 = call i64 @recv(i32 %fd1, ptr @buf, i64 5, i32 0)
+  %cmp1 = call i32 @strcmp(ptr @buf, ptr @msg)
+  %data1 = icmp eq i32 %cmp1, 0
+  %data1i = zext i1 %data1 to i32
+  %shut = call i32 @shutdown(i32 %fd0, i32 1)
+  %out2 = call i32 (ptr, ...) @printf(ptr @fmt2, i64 %s1, i64 %r1, i32 %data1i, i32 %shut)
+
+  %dpair = call i32 @socketpair(i32 1, i32 2, i32 0, ptr @dfds)
+  %dfd0p = getelementptr i32, ptr @dfds, i64 0
+  %dfd0 = load i32, ptr %dfd0p, align 4
+  %dfd1p = getelementptr i32, ptr @dfds, i64 1
+  %dfd1 = load i32, ptr %dfd1p, align 4
+  store i32 128, ptr @ulen, align 4
+  %ds = call i64 @sendto(i32 %dfd0, ptr @msg, i64 5, i32 0, ptr null, i32 0)
+  %dr = call i64 @recvfrom(i32 %dfd1, ptr @dbuf, i64 5, i32 0, ptr @sa, ptr @ulen)
+  %dcmp = call i32 @strcmp(ptr @dbuf, ptr @msg)
+  %ddata = icmp eq i32 %dcmp, 0
+  %ddatai = zext i1 %ddata to i32
+  %dlen = load i32, ptr @ulen, align 4
+  %out3 = call i32 (ptr, ...) @printf(ptr @fmt3, i64 %ds, i64 %dr, i32 %ddatai, i32 %dlen)
+
+  store i16 2, ptr @sa_in, align 1
+  %sa_addr = getelementptr i8, ptr @sa_in, i64 4
+  store i8 127, ptr %sa_addr, align 1
+  %sa_addr1 = getelementptr i8, ptr @sa_in, i64 5
+  store i8 0, ptr %sa_addr1, align 1
+  %sa_addr2 = getelementptr i8, ptr @sa_in, i64 6
+  store i8 0, ptr %sa_addr2, align 1
+  %sa_addr3 = getelementptr i8, ptr @sa_in, i64 7
+  store i8 1, ptr %sa_addr3, align 1
+  store i32 16, ptr @inlen, align 4
+
+  %lfd = call i32 @socket(i32 2, i32 1, i32 0)
+  %bindr = call i32 @bind(i32 %lfd, ptr @sa_in, i32 16)
+  %inetname = call i32 @getsockname(i32 %lfd, ptr @sa_in, ptr @inlen)
+  %inetfam16 = load i16, ptr @sa_in, align 1
+  %inetfam = zext i16 %inetfam16 to i32
+  %portp = getelementptr i8, ptr @sa_in, i64 2
+  %port = load i16, ptr %portp, align 1
+  %portok = icmp ne i16 %port, 0
+  %portoki = zext i1 %portok to i32
+  %ilen = load i32, ptr @inlen, align 4
+  %listenr = call i32 @listen(i32 %lfd, i32 1)
+  %cfd = call i32 @socket(i32 2, i32 1, i32 0)
+  %conn = call i32 @connect(i32 %cfd, ptr @sa_in, i32 %ilen)
+  %afd = call i32 @accept(i32 %lfd, ptr null, ptr null)
+  %acc = icmp sge i32 %afd, 0
+  %acci = zext i1 %acc to i32
+  %ts = call i64 @send(i32 %cfd, ptr @msg, i64 5, i32 0)
+  %tr = call i64 @recv(i32 %afd, ptr @tbuf, i64 5, i32 0)
+  %tcmp = call i32 @strcmp(ptr @tbuf, ptr @msg)
+  %tdata = icmp eq i32 %tcmp, 0
+  %tdatai = zext i1 %tdata to i32
+  store i32 16, ptr @peerlen, align 4
+  %peername = call i32 @getpeername(i32 %afd, ptr @peer, ptr @peerlen)
+  %pfam16 = load i16, ptr @peer, align 1
+  %pfam = zext i16 %pfam16 to i32
+  %cfd2 = call i32 @socket(i32 2, i32 1, i32 0)
+  %conn2 = call i32 @connect(i32 %cfd2, ptr @sa_in, i32 %ilen)
+  %afd2 = call i32 @accept4(i32 %lfd, ptr null, ptr null, i32 0)
+  %acc4 = icmp sge i32 %afd2, 0
+  %acc4i = zext i1 %acc4 to i32
+  %out4 = call i32 (ptr, ...) @printf(ptr @fmt4, i32 %bindr, i32 %inetfam, i32 %portoki, i32 %listenr, i32 %conn, i32 %acci, i64 %ts, i64 %tr, i32 %tdatai, i32 %pfam, i32 %acc4i)
+
+  store i32 4, ptr @hints, align 4
+  %hfam = getelementptr i8, ptr @hints, i64 4
+  store i32 2, ptr %hfam, align 4
+  %hst = getelementptr i8, ptr @hints, i64 8
+  store i32 1, ptr %hst, align 4
+  %gai = call i32 @getaddrinfo(ptr @numeric, ptr null, ptr @hints, ptr @aiptr)
+  %ai = load ptr, ptr @aiptr, align 8
+  %aifamp = getelementptr i8, ptr %ai, i64 4
+  %gaifam = load i32, ptr %aifamp, align 4
+  %aiaddrlenp = getelementptr i8, ptr %ai, i64 16
+  %gaiaddrlen = load i32, ptr %aiaddrlenp, align 4
+  %aiaddrp = getelementptr i8, ptr %ai, i64 24
+  %aiaddr = load ptr, ptr %aiaddrp, align 8
+  %gaiaddrfam16 = load i16, ptr %aiaddr, align 1
+  %gaiaddrfam = zext i16 %gaiaddrfam16 to i32
+  %ainextp = getelementptr i8, ptr %ai, i64 40
+  %ainext = load ptr, ptr %ainextp, align 8
+  %ainextnull = icmp eq ptr %ainext, null
+  %ainextnulli = zext i1 %ainextnull to i32
+  %gaistr = call ptr @gai_strerror(i32 -1)
+  %gaistrnonnull = icmp ne ptr %gaistr, null
+  %gaistrbyte = load i8, ptr %gaistr, align 1
+  %gaistrnonzero = icmp ne i8 %gaistrbyte, 0
+  %gaiptr = and i1 %gaistrnonnull, %gaistrnonzero
+  %gaiptri = zext i1 %gaiptr to i32
+  call void @freeaddrinfo(ptr %ai)
+  %out5 = call i32 (ptr, ...) @printf(ptr @fmt5, i32 %gai, i32 %gaiptri, i32 %gaifam, i32 %gaiaddrlen, i32 %gaiaddrfam, i32 %ainextnulli)
+
+  %c1 = call i32 @close(i32 %afd)
+  %c2 = call i32 @close(i32 %cfd)
+  %c8 = call i32 @close(i32 %afd2)
+  %c9 = call i32 @close(i32 %cfd2)
+  %c3 = call i32 @close(i32 %lfd)
+  %c4 = call i32 @close(i32 %dfd0)
+  %c5 = call i32 @close(i32 %dfd1)
+  %c6 = call i32 @close(i32 %fd0)
+  %c7 = call i32 @close(i32 %fd1)
+  ret i32 0
+}
