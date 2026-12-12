@@ -1,0 +1,38 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: write=1
+; CHECK-NEXT: eof=1 err=0 fd=1
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@mode_w = private constant [2 x i8] c"w\00"
+@mode_r = private constant [2 x i8] c"r\00"
+@data = private constant [2 x i8] c"x\00"
+@fmt_write = private constant [12 x i8] c"write=%lld\0A\00"
+@fmt_read = private constant [21 x i8] c"eof=%d err=%d fd=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i64 @fwrite(ptr, i64, i64, ptr)
+declare i32 @fgetc(ptr)
+declare i32 @feof(ptr)
+declare i32 @ferror(ptr)
+declare i32 @fileno(ptr)
+
+define i32 @main() {
+entry:
+  %f = call ptr @fopen(ptr @devnull, ptr @mode_w)
+  %w = call i64 @fwrite(ptr @data, i64 1, i64 1, ptr %f)
+  %c1 = call i32 @fclose(ptr %f)
+  %r1 = call i32 (ptr, ...) @printf(ptr @fmt_write, i64 %w)
+
+  %g = call ptr @fopen(ptr @devnull, ptr @mode_r)
+  %ch = call i32 @fgetc(ptr %g)
+  %e = call i32 @feof(ptr %g)
+  %er = call i32 @ferror(ptr %g)
+  %fd = call i32 @fileno(ptr %g)
+  %fdok = icmp sge i32 %fd, 0
+  %fdi = zext i1 %fdok to i32
+  %r2 = call i32 (ptr, ...) @printf(ptr @fmt_read, i32 %e, i32 %er, i32 %fdi)
+  %c2 = call i32 @fclose(ptr %g)
+  ret i32 0
+}

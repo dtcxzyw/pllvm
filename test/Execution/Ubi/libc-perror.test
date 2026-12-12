@@ -1,0 +1,16 @@
+; RUN: %pllvm --ubi %s 2> %t.err
+; RUN: %FileCheck %s --check-prefix=ERR < %t.err
+; ERR: boom: No such file or directory
+
+@prefix = private constant [5 x i8] c"boom\00"
+
+declare ptr @__errno_location()
+declare void @perror(ptr)
+
+define i32 @main() {
+entry:
+  %p = call ptr @__errno_location()
+  store i32 2, ptr %p, align 4
+  call void @perror(ptr @prefix)
+  ret i32 0
+}

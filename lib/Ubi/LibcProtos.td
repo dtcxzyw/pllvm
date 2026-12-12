@@ -15,6 +15,8 @@ def LongLong : CType;
 def TimeT : CType;
 def ClockIdT : CType;
 def SizeT : CType;
+def SSizeT : CType;
+def OffT : CType;
 def Ptr : CType;
 
 class LibcFunc {
@@ -54,6 +56,22 @@ def Fprintf : LibcFunc {
   let VarArg = 1;
 }
 
+// int snprintf(char *str, size_t size, const char *format, ...);
+def Snprintf : LibcFunc {
+  let Name = "snprintf";
+  let Return = Int;
+  let Params = [Ptr, SizeT, Ptr];
+  let VarArg = 1;
+}
+
+// int sprintf(char *str, const char *format, ...);
+def Sprintf : LibcFunc {
+  let Name = "sprintf";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+  let VarArg = 1;
+}
+
 // int puts(const char *s);
 def Puts : LibcFunc {
   let Name = "puts";
@@ -85,6 +103,375 @@ def Fwrite : LibcFunc {
 // int putchar(int c);
 def Putchar : LibcFunc {
   let Name = "putchar";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// FILE *fopen(const char *path, const char *mode);
+def Fopen : LibcFunc {
+  let Name = "fopen";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// int fclose(FILE *stream);
+def Fclose : LibcFunc {
+  let Name = "fclose";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int fflush(FILE *stream);
+def Fflush : LibcFunc {
+  let Name = "fflush";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int fileno(FILE *stream);
+def Fileno : LibcFunc {
+  let Name = "fileno";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream);
+def Fread : LibcFunc {
+  let Name = "fread";
+  let Return = SizeT;
+  let Params = [Ptr, SizeT, SizeT, Ptr];
+}
+
+// char *fgets(char *s, int size, FILE *stream);
+def Fgets : LibcFunc {
+  let Name = "fgets";
+  let Return = Ptr;
+  let Params = [Ptr, Int, Ptr];
+}
+
+// int fgetc(FILE *stream);
+def Fgetc : LibcFunc {
+  let Name = "fgetc";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int feof(FILE *stream);
+def Feof : LibcFunc {
+  let Name = "feof";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int ferror(FILE *stream);
+def Ferror : LibcFunc {
+  let Name = "ferror";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int ungetc(int c, FILE *stream);
+def Ungetc : LibcFunc {
+  let Name = "ungetc";
+  let Return = Int;
+  let Params = [Int, Ptr];
+}
+
+// int *__errno_location(void);
+def ErrnoLocation : LibcFunc {
+  let Name = "__errno_location";
+  let Return = Ptr;
+}
+
+// char *strerror(int errnum);
+def Strerror : LibcFunc {
+  let Name = "strerror";
+  let Return = Ptr;
+  let Params = [Int];
+}
+
+// void perror(const char *s);
+def Perror : LibcFunc {
+  let Name = "perror";
+  let Return = Void;
+  let Params = [Ptr];
+}
+
+// size_t strlen(const char *s);
+def Strlen : LibcFunc {
+  let Name = "strlen";
+  let Return = SizeT;
+  let Params = [Ptr];
+}
+
+// size_t strnlen(const char *s, size_t maxlen);
+def Strnlen : LibcFunc {
+  let Name = "strnlen";
+  let Return = SizeT;
+  let Params = [Ptr, SizeT];
+}
+
+// int strcmp(const char *s1, const char *s2);
+def Strcmp : LibcFunc {
+  let Name = "strcmp";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int strncmp(const char *s1, const char *s2, size_t n);
+def Strncmp : LibcFunc {
+  let Name = "strncmp";
+  let Return = Int;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// char *strcpy(char *dest, const char *src);
+def Strcpy : LibcFunc {
+  let Name = "strcpy";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *strncpy(char *dest, const char *src, size_t n);
+def Strncpy : LibcFunc {
+  let Name = "strncpy";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// char *strcat(char *dest, const char *src);
+def Strcat : LibcFunc {
+  let Name = "strcat";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *strncat(char *dest, const char *src, size_t n);
+def Strncat : LibcFunc {
+  let Name = "strncat";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// char *strchr(const char *s, int c);
+def Strchr : LibcFunc {
+  let Name = "strchr";
+  let Return = Ptr;
+  let Params = [Ptr, Int];
+}
+
+// char *strrchr(const char *s, int c);
+def Strrchr : LibcFunc {
+  let Name = "strrchr";
+  let Return = Ptr;
+  let Params = [Ptr, Int];
+}
+
+// char *strstr(const char *haystack, const char *needle);
+def Strstr : LibcFunc {
+  let Name = "strstr";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// int memcmp(const void *s1, const void *s2, size_t n);
+def Memcmp : LibcFunc {
+  let Name = "memcmp";
+  let Return = Int;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// void *memchr(const void *s, int c, size_t n);
+def Memchr : LibcFunc {
+  let Name = "memchr";
+  let Return = Ptr;
+  let Params = [Ptr, Int, SizeT];
+}
+
+// char *strdup(const char *s);
+def Strdup : LibcFunc {
+  let Name = "strdup";
+  let Return = Ptr;
+  let Params = [Ptr];
+}
+
+// void *realloc(void *ptr, size_t size);
+def Realloc : LibcFunc {
+  let Name = "realloc";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT];
+}
+
+// clock_t clock(void);
+def Clock : LibcFunc {
+  let Name = "clock";
+  let Return = Long;
+}
+
+// time_t time(time_t *t);
+def Time : LibcFunc {
+  let Name = "time";
+  let Return = TimeT;
+  let Params = [Ptr];
+}
+
+// int gettimeofday(struct timeval *tv, struct timezone *tz);
+def GetTimeOfDay : LibcFunc {
+  let Name = "gettimeofday";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// long strtol(const char *nptr, char **endptr, int base);
+def Strtol : LibcFunc {
+  let Name = "strtol";
+  let Return = Long;
+  let Params = [Ptr, Ptr, Int];
+}
+
+// unsigned long strtoul(const char *nptr, char **endptr, int base);
+def Strtoul : LibcFunc {
+  let Name = "strtoul";
+  let Return = Long;
+  let Params = [Ptr, Ptr, Int];
+}
+
+// long long strtoll(const char *nptr, char **endptr, int base);
+def Strtoll : LibcFunc {
+  let Name = "strtoll";
+  let Return = LongLong;
+  let Params = [Ptr, Ptr, Int];
+}
+
+// unsigned long long strtoull(const char *nptr, char **endptr, int base);
+def Strtoull : LibcFunc {
+  let Name = "strtoull";
+  let Return = LongLong;
+  let Params = [Ptr, Ptr, Int];
+}
+
+// int atoi(const char *nptr);
+def Atoi : LibcFunc {
+  let Name = "atoi";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// long atol(const char *nptr);
+def Atol : LibcFunc {
+  let Name = "atol";
+  let Return = Long;
+  let Params = [Ptr];
+}
+
+// char *getenv(const char *name);
+def Getenv : LibcFunc {
+  let Name = "getenv";
+  let Return = Ptr;
+  let Params = [Ptr];
+}
+
+// int setenv(const char *name, const char *value, int overwrite);
+def Setenv : LibcFunc {
+  let Name = "setenv";
+  let Return = Int;
+  let Params = [Ptr, Ptr, Int];
+}
+
+// int unsetenv(const char *name);
+def Unsetenv : LibcFunc {
+  let Name = "unsetenv";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int open(const char *path, int flags, ...);
+def Open : LibcFunc {
+  let Name = "open";
+  let Return = Int;
+  let Params = [Ptr, Int];
+  let VarArg = 1;
+}
+
+// int close(int fd);
+def Close : LibcFunc {
+  let Name = "close";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// ssize_t read(int fd, void *buf, size_t count);
+def Read : LibcFunc {
+  let Name = "read";
+  let Return = SSizeT;
+  let Params = [Int, Ptr, SizeT];
+}
+
+// ssize_t write(int fd, const void *buf, size_t count);
+def Write : LibcFunc {
+  let Name = "write";
+  let Return = SSizeT;
+  let Params = [Int, Ptr, SizeT];
+}
+
+// off_t lseek(int fd, off_t offset, int whence);
+def Lseek : LibcFunc {
+  let Name = "lseek";
+  let Return = OffT;
+  let Params = [Int, OffT, Int];
+}
+
+// int access(const char *path, int mode);
+def Access : LibcFunc {
+  let Name = "access";
+  let Return = Int;
+  let Params = [Ptr, Int];
+}
+
+// int unlink(const char *path);
+def Unlink : LibcFunc {
+  let Name = "unlink";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int rename(const char *oldpath, const char *newpath);
+def Rename : LibcFunc {
+  let Name = "rename";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// char *getcwd(char *buf, size_t size);
+def Getcwd : LibcFunc {
+  let Name = "getcwd";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT];
+}
+
+// int chdir(const char *path);
+def Chdir : LibcFunc {
+  let Name = "chdir";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int getpid(void);
+def Getpid : LibcFunc {
+  let Name = "getpid";
+  let Return = Int;
+}
+
+// int isatty(int fd);
+def Isatty : LibcFunc {
+  let Name = "isatty";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// int dup(int fd);
+def Dup : LibcFunc {
+  let Name = "dup";
   let Return = Int;
   let Params = [Int];
 }

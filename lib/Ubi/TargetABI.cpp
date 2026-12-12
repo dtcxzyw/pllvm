@@ -104,6 +104,9 @@ std::optional<CTypeInfo> TargetABI::getCType(CType T) const {
   case CType::SizeT:
     return fromBits(TI->getTypeWidth(TI->getSizeType()),
                     TI->getTypeAlign(TI->getSizeType()));
+  case CType::SSizeT:
+  case CType::OffT:
+    return getCType(CType::Long);
   case CType::Ptr:
     return fromBits(TI->getPointerWidth(LangAS::Default),
                     TI->getPointerAlign(LangAS::Default));

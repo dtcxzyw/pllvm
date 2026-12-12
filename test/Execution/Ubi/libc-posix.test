@@ -1,0 +1,64 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: openw=3
+; CHECK-NEXT: write=1
+; CHECK-NEXT: close=0
+; CHECK-NEXT: read=0
+; CHECK-NEXT: cwd=1
+; CHECK-NEXT: access=0
+; CHECK-NEXT: pid=1
+
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@data = private constant [2 x i8] c"x\00"
+@cwd = global [256 x i8] zeroinitializer
+@fmt_open = private constant [10 x i8] c"openw=%d\0A\00"
+@fmt_write = private constant [12 x i8] c"write=%lld\0A\00"
+@fmt_close = private constant [10 x i8] c"close=%d\0A\00"
+@fmt_read = private constant [11 x i8] c"read=%lld\0A\00"
+@fmt_cwd = private constant [8 x i8] c"cwd=%d\0A\00"
+@fmt_access = private constant [11 x i8] c"access=%d\0A\00"
+@fmt_pid = private constant [8 x i8] c"pid=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i64 @strlen(ptr)
+declare ptr @getcwd(ptr, i64)
+declare i32 @access(ptr, i32)
+declare i32 @getpid()
+
+define i32 @main() {
+entry:
+  %fd = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 1)
+  %r1 = call i32 (ptr, ...) @printf(ptr @fmt_open, i32 %fd)
+
+  %w = call i64 @write(i32 %fd, ptr @data, i64 1)
+  %r2 = call i32 (ptr, ...) @printf(ptr @fmt_write, i64 %w)
+
+  %c1 = call i32 @close(i32 %fd)
+  %r3 = call i32 (ptr, ...) @printf(ptr @fmt_close, i32 %c1)
+
+  %fd2 = call i32 (ptr, i32, ...) @open(ptr @devnull, i32 0)
+  %ch = alloca i8
+  %r = call i64 @read(i32 %fd2, ptr %ch, i64 1)
+  %r4 = call i32 (ptr, ...) @printf(ptr @fmt_read, i64 %r)
+  %c2 = call i32 @close(i32 %fd2)
+
+  %p = call ptr @getcwd(ptr @cwd, i64 256)
+  %nonnull = icmp ne ptr %p, null
+  %len = call i64 @strlen(ptr @cwd)
+  %nonempty = icmp ne i64 %len, 0
+  %cwdok = and i1 %nonnull, %nonempty
+  %cwdoki = zext i1 %cwdok to i32
+  %r5 = call i32 (ptr, ...) @printf(ptr @fmt_cwd, i32 %cwdoki)
+
+  %a = call i32 @access(ptr @devnull, i32 0)
+  %r6 = call i32 (ptr, ...) @printf(ptr @fmt_access, i32 %a)
+
+  %pid = call i32 @getpid()
+  %pidok = icmp sgt i32 %pid, 0
+  %pidoki = zext i1 %pidok to i32
+  %r7 = call i32 (ptr, ...) @printf(ptr @fmt_pid, i32 %pidoki)
+  ret i32 0
+}

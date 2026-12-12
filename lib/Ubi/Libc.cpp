@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <string>
 
@@ -105,7 +106,143 @@ timespecFields(const TargetABI &ABI, CType TimeT) {
 }
 
 Libc::Libc(HostEnvironment &Env, llvm::ubi::Context &Ctx)
-    : Env(Env), Ctx(Ctx), ABI(TargetABI::create(Ctx.getModule())) {}
+    : Env(Env), Ctx(Ctx), ABI(TargetABI::create(Ctx.getModule())) {
+  Fds[0] = 0;
+  Fds[1] = 1;
+  Fds[2] = 2;
+}
+
+unsigned Libc::getSizeTBits() const {
+  if (!ABI)
+    return 0;
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::SizeT);
+  return Info ? static_cast<unsigned>(Info->Size * 8) : 0;
+}
+
+unsigned Libc::getSSizeTBits() const {
+  if (!ABI)
+    return 0;
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::SSizeT);
+  return Info ? static_cast<unsigned>(Info->Size * 8) : 0;
+}
+
+unsigned Libc::getOffTBits() const {
+  if (!ABI)
+    return 0;
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::OffT);
+  return Info ? static_cast<unsigned>(Info->Size * 8) : 0;
+}
+
+uint64_t Libc::getMaxAlign() const {
+  return Ctx.getDataLayout().getPointerABIAlignment(0).value() >= 8 ? 16 : 8;
+}
+
+int Libc::getErrno() const {
+  if (!ErrnoObj || !ABI)
+    return 0;
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::Int);
+  if (!Info)
+    return 0;
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+  AnyValue Value =
+      Ctx.load(*ErrnoObj, 0, Type::getIntNTy(Ctx.getContext(), Bits));
+  return Value.isInteger() ? static_cast<int>(Value.asInteger().getSExtValue())
+                           : 0;
+}
+
+void Libc::setErrno(int Value) {
+  if (!ErrnoObj || !ABI)
+    return;
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::Int);
+  if (!Info)
+    return;
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+  Ctx.store(*ErrnoObj, 0,
+            AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true)),
+            Type::getIntNTy(Ctx.getContext(), Bits));
+}
+
+std::optional<uint8_t> Libc::loadByte(const AnyValue &Ptr, ExecutorBase &Exec) {
+  AnyValue Value =
+      Exec.load(Ptr, llvm::Align(1), Type::getInt8Ty(Ctx.getContext()), true);
+  if (!Value.isInteger())
+    return std::nullopt;
+  return static_cast<uint8_t>(Value.asInteger().getZExtValue());
+}
+
+std::optional<std::vector<uint8_t>>
+Libc::loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec) {
+  if (Size == 0)
+    return std::vector<uint8_t>();
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Ptr.asPointer(), Size, llvm::Align(1), false);
+  if (!Obj)
+    return std::nullopt;
+
+  std::vector<uint8_t> Result;
+  Result.reserve(Size);
+  for (const auto &B : Obj->getBytes().slice(Offset, Size)) {
+    if (B.ConcreteMask != 0xFF) {
+      Exec.reportImmediateUB() << "read of uninitialized byte.";
+      return std::nullopt;
+    }
+    Result.push_back(B.Value);
+  }
+  return Result;
+}
+
+bool Libc::storeBytes(const AnyValue &Ptr, ArrayRef<uint8_t> Bytes,
+                      ExecutorBase &Exec) {
+  if (Bytes.empty())
+    return true;
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Ptr.asPointer(), Bytes.size(), llvm::Align(1), true);
+  if (!Obj)
+    return false;
+  Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), Bytes.size());
+  return true;
+}
+
+std::optional<std::vector<uint8_t>> Libc::readStringUpTo(const AnyValue &Ptr,
+                                                         uint64_t Max,
+                                                         bool &Terminated,
+                                                         ExecutorBase &Exec) {
+  std::vector<uint8_t> Result;
+  for (uint64_t I = 0; I < Max; ++I) {
+    auto Byte = loadByte(addToPointer(Ptr.asPointer(), I), Exec);
+    if (!Byte)
+      return std::nullopt;
+    if (*Byte == 0) {
+      Terminated = true;
+      return Result;
+    }
+    Result.push_back(*Byte);
+  }
+  Terminated = false;
+  return Result;
+}
+
+AnyValue Libc::addToPointer(const llvm::ubi::Pointer &Ptr,
+                            uint64_t Offset) const {
+  APInt Address = Ptr.address() + APInt(Ptr.address().getBitWidth(), Offset);
+  return AnyValue(Ptr.getWithNewAddr(Address));
+}
+
+AnyValue Libc::nullPointer() const {
+  return AnyValue::getNullValue(Ctx, PointerType::get(Ctx.getContext(), 0));
+}
+
+llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
+Libc::allocateString(StringRef Name, StringRef Value) {
+  auto Obj = Ctx.allocate(Value.size() + 1, getMaxAlign(), Name, 0,
+                          MemInitKind::Uninitialized, MemAllocKind::Malloc);
+  if (!Obj)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "failed to allocate guest string");
+  Ctx.storeRawBytes(*Obj, 0, Value.data(), Value.size());
+  Ctx.storeRawBytes(*Obj, Value.size(), "", 1);
+  return Obj;
+}
 
 llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
 Libc::allocateStream(StringRef Name, std::FILE *File) {
@@ -114,6 +251,17 @@ Libc::allocateStream(StringRef Name, std::FILE *File) {
   if (!Obj)
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                    "failed to allocate guest stdio handle");
+  Files[Obj->getAddress()] = File;
+  return Obj;
+}
+
+llvm::Expected<IntrusiveRefCntPtr<MemoryObject>>
+Libc::allocateFile(StringRef Name, std::FILE *File) {
+  auto Obj =
+      Ctx.allocate(1, 1, Name, 0, MemInitKind::Zeroed, MemAllocKind::Malloc);
+  if (!Obj)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "failed to allocate guest FILE handle");
   Files[Obj->getAddress()] = File;
   return Obj;
 }
@@ -150,6 +298,18 @@ llvm::Error Libc::initializeGlobals() {
   if (!ABI)
     return llvm::Error::success();
 
+  std::optional<CTypeInfo> IntInfo = ABI->getCType(CType::Int);
+  if (!IntInfo)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "unsupported target ABI for errno");
+  auto ErrnoOrNull = Ctx.allocate(IntInfo->Size, IntInfo->Align, "errno", 0,
+                                  MemInitKind::Zeroed, MemAllocKind::Global,
+                                  /*IsIRGlobalValue=*/true);
+  if (!ErrnoOrNull)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "failed to allocate guest errno");
+  ErrnoObj = std::move(ErrnoOrNull);
+
   auto StdinOrErr = allocateStream("stdin", stdin);
   if (!StdinOrErr)
     return StdinOrErr.takeError();
@@ -174,7 +334,7 @@ llvm::Error Libc::initializeGlobals() {
   for (StringRef Name : {"stderr", "__stderrp"})
     if (llvm::Error E = seedGlobal(Name, StderrObj))
       return E;
-  return llvm::Error::success();
+  return rebuildEnvironment();
 }
 
 std::FILE *Libc::getFile(const AnyValue &Arg, ExecutorBase &Exec) {
@@ -187,10 +347,19 @@ std::FILE *Libc::getFile(const AnyValue &Arg, ExecutorBase &Exec) {
   return It->second;
 }
 
-std::optional<int> Libc::writeFormatted(std::FILE *File,
-                                        ArrayRef<AnyValue> Args,
-                                        unsigned FormatArg,
-                                        ExecutorBase &Exec) {
+MemoryObject *Libc::getFileObject(const AnyValue &Arg, ExecutorBase &Exec) {
+  const auto &Ptr = Arg.asPointer();
+  auto It = Files.find(Ptr.address().getZExtValue());
+  if (It == Files.end()) {
+    Exec.reportImmediateUB() << "Unknown FILE pointer passed to libc.";
+    return nullptr;
+  }
+  return Ptr.provenance().getMemoryObject();
+}
+
+std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
+                                       unsigned FormatArg, ExecutorBase &Exec,
+                                       std::string &Output) {
   auto FormatOrErr = Exec.readCString(Args[FormatArg].asPointer());
   if (!FormatOrErr)
     return std::nullopt;
@@ -200,18 +369,25 @@ std::optional<int> Libc::writeFormatted(std::FILE *File,
   size_t Written = 0;
 
   auto Write = [&](StringRef Text) -> bool {
-    if (Text.empty())
-      return true;
-    if (std::fwrite(Text.data(), 1, Text.size(), File) != Text.size())
-      return false;
+    Output.append(Text.data(), Text.size());
     Written += Text.size();
     return true;
   };
 
   auto Print = [&](const std::string &HostFormat, auto Value) -> bool {
-    int Count = std::fprintf(File, HostFormat.c_str(), Value);
+    int Count = std::snprintf(nullptr, 0, HostFormat.c_str(), Value);
     if (Count < 0)
       return false;
+    size_t OldSize = Output.size();
+    Output.resize(OldSize + static_cast<size_t>(Count) + 1);
+    int Actual =
+        std::snprintf(Output.data() + OldSize, static_cast<size_t>(Count) + 1,
+                      HostFormat.c_str(), Value);
+    if (Actual != Count) {
+      Output.resize(OldSize);
+      return false;
+    }
+    Output.resize(OldSize + static_cast<size_t>(Count));
     Written += static_cast<size_t>(Count);
     return true;
   };
@@ -359,16 +535,19 @@ std::optional<int> Libc::writeFormatted(std::FILE *File,
     }
   }
 
-  if (std::fflush(File) != 0)
-    return std::nullopt;
   return static_cast<int>(Written);
 }
 
 std::optional<AnyValue> Libc::printf(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  std::optional<int> Result = writeFormatted(stdout, Args, 0, Exec);
+  std::string Output;
+  std::optional<int> Result = formatMessage(Args, 0, Exec, Output);
   if (!Result)
     return AnyValue::poison();
+  if (!Output.empty() &&
+      std::fwrite(Output.data(), 1, Output.size(), stdout) != Output.size())
+    return AnyValue::poison();
+  std::fflush(stdout);
   return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
 }
 
@@ -377,8 +556,60 @@ std::optional<AnyValue> Libc::fprintf(ArrayRef<AnyValue> Args,
   std::FILE *File = getFile(Args[0], Exec);
   if (!File)
     return AnyValue::poison();
-  std::optional<int> Result = writeFormatted(File, Args, 1, Exec);
+  std::string Output;
+  std::optional<int> Result = formatMessage(Args, 1, Exec, Output);
   if (!Result)
+    return AnyValue::poison();
+  if (!Output.empty() &&
+      std::fwrite(Output.data(), 1, Output.size(), File) != Output.size())
+    return AnyValue::poison();
+  std::fflush(File);
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
+}
+
+std::optional<AnyValue> Libc::snprintf(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  std::string Output;
+  std::optional<int> Result = formatMessage(Args, 2, Exec, Output);
+  if (!Result)
+    return AnyValue::poison();
+
+  uint64_t Size = Args[1].asInteger().getZExtValue();
+  const auto &Dest = Args[0].asPointer();
+  if (Dest.isNullPtr(0, Ctx.getDataLayout())) {
+    if (Size != 0) {
+      Exec.reportImmediateUB()
+          << "snprintf: null destination with nonzero size.";
+      return AnyValue::poison();
+    }
+  } else if (Size != 0) {
+    uint64_t CopySize = Output.size();
+    if (CopySize >= Size)
+      CopySize = Size - 1;
+    std::vector<uint8_t> Bytes(Output.begin(), Output.begin() + CopySize);
+    Bytes.push_back(0);
+    if (!storeBytes(Args[0], Bytes, Exec))
+      return AnyValue::poison();
+  }
+
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
+}
+
+std::optional<AnyValue> Libc::sprintf(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  std::string Output;
+  std::optional<int> Result = formatMessage(Args, 1, Exec, Output);
+  if (!Result)
+    return AnyValue::poison();
+
+  if (Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    Exec.reportImmediateUB() << "sprintf: null destination.";
+    return AnyValue::poison();
+  }
+
+  std::vector<uint8_t> Bytes(Output.begin(), Output.end());
+  Bytes.push_back(0);
+  if (!storeBytes(Args[0], Bytes, Exec))
     return AnyValue::poison();
   return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
 }
@@ -519,7 +750,8 @@ std::optional<AnyValue> Libc::clockGetTime(ArrayRef<AnyValue> Args,
   unsigned IntBits = static_cast<unsigned>(IntInfo->Size * 8);
   if (!llvm::isIntN(TimeBits, SecVal)) {
     // Linux's legacy 32-bit clock_gettime reports EOVERFLOW instead of
-    // wrapping. errno is not modeled yet, so only the -1 return is visible.
+    // wrapping.
+    setErrno(ErrnoOverflow);
     return AnyValue(APInt::getAllOnes(IntBits));
   }
 
@@ -551,10 +783,120 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return clockGetTime(Args, Exec, /*Time64=*/false);
   case LibcFunc::ClockGetTime64:
     return clockGetTime(Args, Exec, /*Time64=*/true);
+  case LibcFunc::ErrnoLocation:
+    return errnoLocation(Args, Exec);
+  case LibcFunc::Strerror:
+    return strerror(Args, Exec);
+  case LibcFunc::Perror:
+    return perror(Args, Exec);
+  case LibcFunc::Strlen:
+    return strlen(Args, Exec);
+  case LibcFunc::Strnlen:
+    return strnlen(Args, Exec);
+  case LibcFunc::Strcmp:
+    return strcmp(Args, Exec);
+  case LibcFunc::Strncmp:
+    return strncmp(Args, Exec);
+  case LibcFunc::Strcpy:
+    return strcpy(Args, Exec);
+  case LibcFunc::Strncpy:
+    return strncpy(Args, Exec);
+  case LibcFunc::Strcat:
+    return strcat(Args, Exec);
+  case LibcFunc::Strncat:
+    return strncat(Args, Exec);
+  case LibcFunc::Strchr:
+    return strchr(Args, Exec);
+  case LibcFunc::Strrchr:
+    return strrchr(Args, Exec);
+  case LibcFunc::Strstr:
+    return strstr(Args, Exec);
+  case LibcFunc::Memcmp:
+    return memcmp(Args, Exec);
+  case LibcFunc::Memchr:
+    return memchr(Args, Exec);
+  case LibcFunc::Strdup:
+    return strdup(Args, Exec);
+  case LibcFunc::Realloc:
+    return realloc(Args, Exec);
+  case LibcFunc::Clock:
+    return clock(Args, Exec);
+  case LibcFunc::Time:
+    return time(Args, Exec);
+  case LibcFunc::GetTimeOfDay:
+    return gettimeofday(Args, Exec);
+  case LibcFunc::Strtol:
+    return strtol(Args, Exec);
+  case LibcFunc::Strtoul:
+    return strtoul(Args, Exec);
+  case LibcFunc::Strtoll:
+    return strtoll(Args, Exec);
+  case LibcFunc::Strtoull:
+    return strtoull(Args, Exec);
+  case LibcFunc::Atoi:
+    return atoi(Args, Exec);
+  case LibcFunc::Atol:
+    return atol(Args, Exec);
+  case LibcFunc::Getenv:
+    return getenv(Args, Exec);
+  case LibcFunc::Setenv:
+    return setenv(Args, Exec);
+  case LibcFunc::Unsetenv:
+    return unsetenv(Args, Exec);
+  case LibcFunc::Open:
+    return open(Args, Exec);
+  case LibcFunc::Close:
+    return close(Args, Exec);
+  case LibcFunc::Read:
+    return read(Args, Exec);
+  case LibcFunc::Write:
+    return write(Args, Exec);
+  case LibcFunc::Lseek:
+    return lseek(Args, Exec);
+  case LibcFunc::Access:
+    return access(Args, Exec);
+  case LibcFunc::Unlink:
+    return unlink(Args, Exec);
+  case LibcFunc::Rename:
+    return rename(Args, Exec);
+  case LibcFunc::Getcwd:
+    return getcwd(Args, Exec);
+  case LibcFunc::Chdir:
+    return chdir(Args, Exec);
+  case LibcFunc::Getpid:
+    return getpid(Args, Exec);
+  case LibcFunc::Isatty:
+    return isatty(Args, Exec);
+  case LibcFunc::Dup:
+    return dup(Args, Exec);
   case LibcFunc::Printf:
     return printf(Args, Exec);
   case LibcFunc::Fprintf:
     return fprintf(Args, Exec);
+  case LibcFunc::Snprintf:
+    return snprintf(Args, Exec);
+  case LibcFunc::Sprintf:
+    return sprintf(Args, Exec);
+  case LibcFunc::Fopen:
+    return fopen(Args, Exec);
+  case LibcFunc::Fclose:
+    return fclose(Args, Exec);
+  case LibcFunc::Fflush:
+    return fflush(Args, Exec);
+  case LibcFunc::Fileno:
+    return fileno(Args, Exec);
+  case LibcFunc::Fread:
+    return fread(Args, Exec);
+  case LibcFunc::Fgets:
+    return fgets(Args, Exec);
+  case LibcFunc::Fgetc:
+    return fgetc(Args, Exec);
+  case LibcFunc::Feof:
+    return feof(Args, Exec);
+  case LibcFunc::Ferror:
+    return ferror(Args, Exec);
+  case LibcFunc::Ungetc:
+    return ungetc(Args, Exec);
   case LibcFunc::Puts:
     return puts(Args, Exec);
   case LibcFunc::Fputc:

@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "Libc.h"
+
+#include "llvm/ADT/APInt.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/Support/Alignment.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/MathExtras.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string>
+
+namespace pllvm::ubi {
+
+using llvm::APInt;
+using llvm::ArrayRef;
+using llvm::IntrusiveRefCntPtr;
+using llvm::StringRef;
+using llvm::Type;
+using llvm::ubi::AnyValue;
+using llvm::ubi::ExecutorBase;
+using llvm::ubi::MemAllocKind;
+using llvm::ubi::MemInitKind;
+using llvm::ubi::MemoryObject;
+using llvm::ubi::MemoryObjectState;
+
+std::optional<AnyValue> Libc::errnoLocation(ArrayRef<AnyValue> Args,
+                                            ExecutorBase &Exec) {
+  (void)Args;
+  if (!ErrnoObj) {
+    Exec.reportError() << "__errno_location: errno is not initialized.";
+    return AnyValue::poison();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(ErrnoObj));
+}
+
+std::optional<AnyValue> Libc::strerror(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  (void)Exec;
+  int Errnum = static_cast<int>(Args[0].asInteger().getSExtValue());
+  auto It = StrErrorCache.find(Errnum);
+  if (It != StrErrorCache.end())
+    return AnyValue(Ctx.deriveFromMemoryObject(It->second));
+
+  std::string Message = std::strerror(Errnum);
+  auto Obj = allocateString("strerror", Message);
+  if (!Obj) {
+    llvm::consumeError(Obj.takeError());
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  StrErrorCache.try_emplace(Errnum, *Obj);
+  return AnyValue(Ctx.deriveFromMemoryObject(*Obj));
+}
+
+std::optional<AnyValue> Libc::perror(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  std::optional<std::string> Prefix;
+  const auto &PrefixPtr = Args[0].asPointer();
+  if (!PrefixPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    Prefix = Exec.readCString(PrefixPtr);
+    if (!Prefix)
+      return AnyValue::poison();
+  }
+
+  std::string Message = std::strerror(getErrno());
+  if (Prefix)
+    std::fprintf(stderr, "%s: %s\n", Prefix->c_str(), Message.c_str());
+  else
+    std::fprintf(stderr, "%s\n", Message.c_str());
+  std::fflush(stderr);
+  return AnyValue();
+}
+
+std::optional<AnyValue> Libc::realloc(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  const auto &Ptr = Args[0].asPointer();
+  uint64_t NewSize = Args[1].asInteger().getZExtValue();
+  const auto &DL = Ctx.getDataLayout();
+
+  auto Allocate = [&](uint64_t Size) {
+    return Ctx.allocate(Size, getMaxAlign(), "realloc", 0,
+                        MemInitKind::Uninitialized, MemAllocKind::Malloc);
+  };
+
+  if (Ptr.isNullPtr(0, DL)) {
+    auto Obj = Allocate(NewSize);
+    if (!Obj) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    return AnyValue(Ctx.deriveFromMemoryObject(Obj));
+  }
+
+  MemoryObject *Old = Ctx.checkProvenance(
+      Ptr, [](const llvm::ubi::Provenance &) { return true; });
+  if (!Old) {
+    Exec.reportImmediateUB() << "realloc: pointer with nullary provenance.";
+    return AnyValue::poison();
+  }
+  if (Ptr.address() != Old->getAddress()) {
+    Exec.reportImmediateUB()
+        << "realloc: pointer does not point to the start of an allocation.";
+    return AnyValue::poison();
+  }
+  if (!Old->isHeapAllocated()) {
+    Exec.reportImmediateUB() << "realloc: non-heap allocation.";
+    return AnyValue::poison();
+  }
+  if (Old->getState() == MemoryObjectState::Freed) {
+    Exec.reportImmediateUB() << "realloc: freed allocation.";
+    return AnyValue::poison();
+  }
+
+  if (NewSize == 0) {
+    if (!Ctx.free(*Old)) {
+      Exec.reportImmediateUB() << "realloc: failed to free allocation.";
+      return AnyValue::poison();
+    }
+    return nullPointer();
+  }
+
+  auto NewObj = Allocate(NewSize);
+  if (!NewObj) {
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+
+  uint64_t CopySize = std::min(Old->getSize(), NewSize);
+  std::copy_n(Old->getBytes().begin(), CopySize, NewObj->getBytes().begin());
+  if (!Ctx.free(*Old)) {
+    Exec.reportImmediateUB() << "realloc: failed to free old allocation.";
+    return AnyValue::poison();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(NewObj));
+}
+
+std::optional<AnyValue> Libc::strto(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                    bool Signed, bool LongLong) {
+  auto Text = Exec.readCString(Args[0].asPointer());
+  if (!Text)
+    return AnyValue::poison();
+
+  int Base = static_cast<int>(Args[2].asInteger().getSExtValue());
+  const char *Begin = Text->c_str();
+  char *End = nullptr;
+  uint64_t Raw = 0;
+  errno = 0;
+  if (Signed) {
+    long long Value = std::strtoll(Begin, &End, Base);
+    Raw = static_cast<uint64_t>(Value);
+  } else {
+    unsigned long long Value = std::strtoull(Begin, &End, Base);
+    Raw = static_cast<uint64_t>(Value);
+  }
+  bool Overflow = errno == ERANGE;
+
+  const auto &EndPtr = Args[1].asPointer();
+  if (!EndPtr.isNullPtr(0, Ctx.getDataLayout())) {
+    uint64_t Offset = End ? static_cast<uint64_t>(End - Begin) : 0;
+    AnyValue Ptr = addToPointer(Args[0].asPointer(), Offset);
+    Exec.store(Args[1],
+               llvm::Align(Ctx.getDataLayout().getPointerABIAlignment(0)), Ptr,
+               llvm::PointerType::get(Ctx.getContext(), 0));
+  }
+
+  CType Type = LongLong ? CType::LongLong : CType::Long;
+  std::optional<CTypeInfo> Info = ABI->getCType(Type);
+  if (!Info) {
+    Exec.reportError() << "strto: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+
+  if (Signed) {
+    int64_t Value = static_cast<int64_t>(Raw);
+    if (!llvm::isIntN(Bits, Value)) {
+      Overflow = true;
+      if (Bits == 64) {
+        Value = Value < 0 ? INT64_MIN : INT64_MAX;
+      } else {
+        int64_t Min = -(int64_t(1) << (Bits - 1));
+        int64_t Max = (int64_t(1) << (Bits - 1)) - 1;
+        Value = Value < 0 ? Min : Max;
+      }
+    }
+    Raw = static_cast<uint64_t>(Value);
+  } else {
+    uint64_t Max = Bits == 64 ? UINT64_MAX : (uint64_t(1) << Bits) - 1;
+    if (Raw > Max) {
+      Overflow = true;
+      Raw = Max;
+    }
+  }
+
+  if (Overflow)
+    setErrno(ErrnoRange);
+  return AnyValue(APInt(Bits, Raw, Signed));
+}
+
+std::optional<AnyValue> Libc::strtol(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  return strto(Args, Exec, /*Signed=*/true, /*LongLong=*/false);
+}
+
+std::optional<AnyValue> Libc::strtoul(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  return strto(Args, Exec, /*Signed=*/false, /*LongLong=*/false);
+}
+
+std::optional<AnyValue> Libc::strtoll(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  return strto(Args, Exec, /*Signed=*/true, /*LongLong=*/true);
+}
+
+std::optional<AnyValue> Libc::strtoull(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  return strto(Args, Exec, /*Signed=*/false, /*LongLong=*/true);
+}
+
+std::optional<AnyValue> Libc::atoi(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  auto Text = Exec.readCString(Args[0].asPointer());
+  if (!Text)
+    return AnyValue::poison();
+  long long Value = std::strtoll(Text->c_str(), nullptr, 10);
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(Value), true));
+}
+
+std::optional<AnyValue> Libc::atol(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  auto Text = Exec.readCString(Args[0].asPointer());
+  if (!Text)
+    return AnyValue::poison();
+  long long Value = std::strtoll(Text->c_str(), nullptr, 10);
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::Long);
+  if (!Info) {
+    Exec.reportError() << "atol: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+  return AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true));
+}
+
+llvm::Error Libc::rebuildEnvironment() {
+  Type *PtrTy = llvm::PointerType::get(Ctx.getContext(), 0);
+  uint64_t PtrSize = Ctx.getDataLayout().getPointerSize(0);
+  uint64_t PtrAlign = Ctx.getDataLayout().getPointerABIAlignment(0).value();
+
+  auto Array = Ctx.allocate((Environment.size() + 1) * PtrSize, PtrAlign,
+                            "environ", 0, MemInitKind::Zeroed,
+                            MemAllocKind::Global, /*IsIRGlobalValue=*/true);
+  if (!Array)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "failed to allocate guest environ");
+
+  std::vector<IntrusiveRefCntPtr<MemoryObject>> Objects;
+  Objects.reserve(Environment.size());
+  for (size_t I = 0; I != Environment.size(); ++I) {
+    auto Obj = allocateString("environ", Environment[I]);
+    if (!Obj)
+      return Obj.takeError();
+    Objects.push_back(*Obj);
+    Ctx.store(*Array, I * PtrSize, AnyValue(Ctx.deriveFromMemoryObject(*Obj)),
+              PtrTy);
+  }
+  Ctx.store(*Array, Environment.size() * PtrSize,
+            AnyValue::getNullValue(Ctx, PtrTy), PtrTy);
+
+  EnvironObj = std::move(Array);
+  EnvironmentObjects = std::move(Objects);
+  for (StringRef Name : {"environ", "__environ", "_environ"})
+    if (llvm::Error E = seedGlobal(Name, EnvironObj))
+      return E;
+  return llvm::Error::success();
+}
+
+std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  auto Name = Exec.readCString(Args[0].asPointer());
+  if (!Name)
+    return AnyValue::poison();
+  if (Name->empty() || Name->find('=') != std::string::npos)
+    return nullPointer();
+
+  for (size_t I = 0; I != Environment.size(); ++I) {
+    const std::string &Entry = Environment[I];
+    if (Entry.size() <= Name->size() ||
+        Entry.compare(0, Name->size(), *Name) != 0 ||
+        Entry[Name->size()] != '=')
+      continue;
+    AnyValue Base = AnyValue(Ctx.deriveFromMemoryObject(EnvironmentObjects[I]));
+    return addToPointer(Base.asPointer(), Name->size() + 1);
+  }
+  return nullPointer();
+}
+
+std::optional<AnyValue> Libc::setenv(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  auto Name = Exec.readCString(Args[0].asPointer());
+  auto Value = Exec.readCString(Args[1].asPointer());
+  if (!Name || !Value)
+    return AnyValue::poison();
+  if (Name->empty() || Name->find('=') != std::string::npos) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+
+  bool Overwrite = Args[2].asInteger().getSExtValue() != 0;
+  bool Found = false;
+  for (std::string &Entry : Environment) {
+    if (Entry.size() <= Name->size() ||
+        Entry.compare(0, Name->size(), *Name) != 0 ||
+        Entry[Name->size()] != '=')
+      continue;
+    Found = true;
+    if (Overwrite)
+      Entry = *Name + "=" + *Value;
+    break;
+  }
+  if (!Found)
+    Environment.push_back(*Name + "=" + *Value);
+
+  if (llvm::Error E = rebuildEnvironment()) {
+    llvm::consumeError(std::move(E));
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::unsetenv(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  auto Name = Exec.readCString(Args[0].asPointer());
+  if (!Name)
+    return AnyValue::poison();
+  if (Name->empty() || Name->find('=') != std::string::npos) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+
+  Environment.erase(llvm::remove_if(Environment,
+                                    [&](const std::string &Entry) {
+                                      return Entry.size() > Name->size() &&
+                                             Entry.compare(0, Name->size(),
+                                                           *Name) == 0 &&
+                                             Entry[Name->size()] == '=';
+                                    }),
+                    Environment.end());
+  if (llvm::Error E = rebuildEnvironment()) {
+    llvm::consumeError(std::move(E));
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+} // namespace pllvm::ubi

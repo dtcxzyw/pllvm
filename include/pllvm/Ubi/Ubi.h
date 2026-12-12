@@ -29,12 +29,16 @@ public:
 
   /// Returns the value of clock \p ClockId as a duration since the epoch.
   virtual std::chrono::nanoseconds clockGetTime(int ClockId) const = 0;
+
+  /// Returns the process CPU time reported by clock().
+  virtual std::chrono::nanoseconds clock() const { return clockGetTime(0); }
 };
 
 /// Uses the host's real-time clock.
 class NativeHostEnvironment final : public HostEnvironment {
 public:
   std::chrono::nanoseconds clockGetTime(int ClockId) const override;
+  std::chrono::nanoseconds clock() const override;
 };
 
 /// Advances a virtual clock by a fixed step on every query.

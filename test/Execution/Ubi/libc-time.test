@@ -1,0 +1,33 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s | %FileCheck %s
+; CHECK: time=0
+; CHECK-NEXT: tv=0,1000
+; CHECK-NEXT: clock=2000
+
+%struct.timeval = type { i64, i64 }
+
+@tv = global %struct.timeval zeroinitializer, align 8
+@fmt_time = private constant [11 x i8] c"time=%lld\0A\00"
+@fmt_tv = private constant [14 x i8] c"tv=%lld,%lld\0A\00"
+@fmt_clock = private constant [12 x i8] c"clock=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i64 @time(ptr)
+declare i32 @gettimeofday(ptr, ptr)
+declare i64 @clock()
+
+define i32 @main() {
+entry:
+  %t = call i64 @time(ptr null)
+  %r1 = call i32 (ptr, ...) @printf(ptr @fmt_time, i64 %t)
+
+  %g = call i32 @gettimeofday(ptr @tv, ptr null)
+  %secp = getelementptr %struct.timeval, ptr @tv, i64 0, i32 0
+  %sec = load i64, ptr %secp, align 8
+  %usecp = getelementptr %struct.timeval, ptr @tv, i64 0, i32 1
+  %usec = load i64, ptr %usecp, align 8
+  %r2 = call i32 (ptr, ...) @printf(ptr @fmt_tv, i64 %sec, i64 %usec)
+
+  %c = call i64 @clock()
+  %r3 = call i32 (ptr, ...) @printf(ptr @fmt_clock, i64 %c)
+  ret i32 0
+}

@@ -29,6 +29,11 @@ add_custom_target(pllvmLibcProtosInc
 
 add_library(pllvmUbi STATIC
   Libc.cpp
+  LibcFile.cpp
+  LibcPosix.cpp
+  LibcString.cpp
+  LibcStdlib.cpp
+  LibcTime.cpp
   TargetABI.cpp
   Ubi.cpp)
 target_include_directories(pllvmUbi PUBLIC "${PROJECT_SOURCE_DIR}/include")

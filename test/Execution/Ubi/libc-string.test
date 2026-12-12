@@ -1,0 +1,129 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: len=5
+; CHECK-NEXT: dst=hello world
+; CHECK-NEXT: cmp=0
+; CHECK-NEXT: ncmp=0
+; CHECK-NEXT: nlen=5
+; CHECK-NEXT: pad=abcde
+; CHECK-NEXT: chr=1
+; CHECK-NEXT: rchr=1
+; CHECK-NEXT: str=1
+; CHECK-NEXT: mcmp=0
+; CHECK-NEXT: mchr=1
+; CHECK-NEXT: dup=hello
+; CHECK-NEXT: realloc=abc
+; CHECK-NEXT: errno=42
+; CHECK-NEXT: msg=No such file or directory
+
+@src = private constant [6 x i8] c"hello\00"
+@suffix = private constant [7 x i8] c" world\00"
+@expected = private constant [12 x i8] c"hello world\00"
+@needle = private constant [6 x i8] c"world\00"
+@abc = private constant [4 x i8] c"abc\00"
+@de = private constant [3 x i8] c"de\00"
+@dst = global [16 x i8] zeroinitializer
+@dst2 = global [8 x i8] zeroinitializer
+@fmt_len = private constant [10 x i8] c"len=%lld\0A\00"
+@fmt_dst = private constant [8 x i8] c"dst=%s\0A\00"
+@fmt_cmp = private constant [8 x i8] c"cmp=%d\0A\00"
+@fmt_ncmp = private constant [9 x i8] c"ncmp=%d\0A\00"
+@fmt_nlen = private constant [11 x i8] c"nlen=%lld\0A\00"
+@fmt_pad = private constant [8 x i8] c"pad=%s\0A\00"
+@fmt_chr = private constant [8 x i8] c"chr=%d\0A\00"
+@fmt_rchr = private constant [9 x i8] c"rchr=%d\0A\00"
+@fmt_str = private constant [8 x i8] c"str=%d\0A\00"
+@fmt_mcmp = private constant [9 x i8] c"mcmp=%d\0A\00"
+@fmt_mchr = private constant [9 x i8] c"mchr=%d\0A\00"
+@fmt_dup = private constant [8 x i8] c"dup=%s\0A\00"
+@fmt_realloc = private constant [12 x i8] c"realloc=%s\0A\00"
+@fmt_errno = private constant [10 x i8] c"errno=%d\0A\00"
+@fmt_msg = private constant [8 x i8] c"msg=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i64 @strlen(ptr)
+declare i64 @strnlen(ptr, i64)
+declare i32 @strcmp(ptr, ptr)
+declare i32 @strncmp(ptr, ptr, i64)
+declare ptr @strcpy(ptr, ptr)
+declare ptr @strncpy(ptr, ptr, i64)
+declare ptr @strcat(ptr, ptr)
+declare ptr @strncat(ptr, ptr, i64)
+declare ptr @strchr(ptr, i32)
+declare ptr @strrchr(ptr, i32)
+declare ptr @strstr(ptr, ptr)
+declare i32 @memcmp(ptr, ptr, i64)
+declare ptr @memchr(ptr, i32, i64)
+declare ptr @strdup(ptr)
+declare ptr @malloc(i64)
+declare ptr @realloc(ptr, i64)
+declare void @free(ptr)
+declare ptr @__errno_location()
+declare ptr @strerror(i32)
+
+define i32 @main() {
+entry:
+  %len = call i64 @strlen(ptr @src)
+  %r1 = call i32 (ptr, ...) @printf(ptr @fmt_len, i64 %len)
+
+  %d1 = call ptr @strcpy(ptr @dst, ptr @src)
+  %d2 = call ptr @strcat(ptr @dst, ptr @suffix)
+  %r2 = call i32 (ptr, ...) @printf(ptr @fmt_dst, ptr @dst)
+
+  %cmp = call i32 @strcmp(ptr @dst, ptr @expected)
+  %r3 = call i32 (ptr, ...) @printf(ptr @fmt_cmp, i32 %cmp)
+
+  %ncmp = call i32 @strncmp(ptr @dst, ptr @expected, i64 5)
+  %r4 = call i32 (ptr, ...) @printf(ptr @fmt_ncmp, i32 %ncmp)
+
+  %nlen = call i64 @strnlen(ptr @dst, i64 5)
+  %r5 = call i32 (ptr, ...) @printf(ptr @fmt_nlen, i64 %nlen)
+
+  %p1 = call ptr @strncpy(ptr @dst2, ptr @abc, i64 5)
+  %p2 = call ptr @strncat(ptr @dst2, ptr @de, i64 2)
+  %r6 = call i32 (ptr, ...) @printf(ptr @fmt_pad, ptr @dst2)
+
+  %pchr = call ptr @strchr(ptr @dst, i32 119)
+  %echr = getelementptr inbounds [16 x i8], ptr @dst, i64 0, i64 6
+  %chr = icmp eq ptr %pchr, %echr
+  %chri = zext i1 %chr to i32
+  %r7 = call i32 (ptr, ...) @printf(ptr @fmt_chr, i32 %chri)
+
+  %prchr = call ptr @strrchr(ptr @dst, i32 108)
+  %erchr = getelementptr inbounds [16 x i8], ptr @dst, i64 0, i64 9
+  %rchr = icmp eq ptr %prchr, %erchr
+  %rchri = zext i1 %rchr to i32
+  %r8 = call i32 (ptr, ...) @printf(ptr @fmt_rchr, i32 %rchri)
+
+  %pstr = call ptr @strstr(ptr @dst, ptr @needle)
+  %estr = getelementptr inbounds [16 x i8], ptr @dst, i64 0, i64 6
+  %str = icmp eq ptr %pstr, %estr
+  %stri = zext i1 %str to i32
+  %r9 = call i32 (ptr, ...) @printf(ptr @fmt_str, i32 %stri)
+
+  %mcmp = call i32 @memcmp(ptr @dst, ptr @expected, i64 11)
+  %r10 = call i32 (ptr, ...) @printf(ptr @fmt_mcmp, i32 %mcmp)
+
+  %pmchr = call ptr @memchr(ptr @dst, i32 119, i64 11)
+  %mchr = icmp eq ptr %pmchr, %echr
+  %mchri = zext i1 %mchr to i32
+  %r11 = call i32 (ptr, ...) @printf(ptr @fmt_mchr, i32 %mchri)
+
+  %dup = call ptr @strdup(ptr @src)
+  %r12 = call i32 (ptr, ...) @printf(ptr @fmt_dup, ptr %dup)
+  call void @free(ptr %dup)
+
+  %m = call ptr @malloc(i64 4)
+  %mc = call ptr @strcpy(ptr %m, ptr @abc)
+  %m2 = call ptr @realloc(ptr %m, i64 8)
+  %r13 = call i32 (ptr, ...) @printf(ptr @fmt_realloc, ptr %m2)
+  call void @free(ptr %m2)
+
+  %ep = call ptr @__errno_location()
+  store i32 42, ptr %ep, align 4
+  %e = load i32, ptr %ep, align 4
+  %r14 = call i32 (ptr, ...) @printf(ptr @fmt_errno, i32 %e)
+
+  %msg = call ptr @strerror(i32 2)
+  %r15 = call i32 (ptr, ...) @printf(ptr @fmt_msg, ptr %msg)
+  ret i32 0
+}

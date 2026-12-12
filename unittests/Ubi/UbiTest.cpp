@@ -180,6 +180,39 @@ TEST(Ubi, ClockGetTimeReportsOverflowWithoutWrapping) {
   EXPECT_TRUE(Err.empty());
 }
 
+TEST(Ubi, ClockGetTimeOverflowSetsErrno) {
+  llvm::LLVMContext Ctx;
+  auto M = parse(Ctx, R"(
+    target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128"
+    target triple = "i386-unknown-linux-gnu"
+    @ts = global [8 x i8] zeroinitializer, align 4
+    declare i32 @clock_gettime(i32, ptr)
+    declare ptr @__errno_location()
+    define i32 @main() {
+    entry:
+      %r = call i32 @clock_gettime(i32 0, ptr @ts)
+      %p = call ptr @__errno_location()
+      %e = load i32, ptr %p, align 4
+      ret i32 %e
+    }
+  )");
+  ASSERT_TRUE(M);
+
+  std::string Out;
+  std::string Err;
+  llvm::raw_string_ostream OS(Out);
+  llvm::raw_string_ostream ES(Err);
+  FixedHostEnvironment Env(std::chrono::seconds(uint64_t{1} << 31));
+  Options Opts;
+  Opts.Deterministic = true;
+
+  auto Result = runModule(*M, {"prog"}, Opts, Env, OS, ES);
+  ASSERT_TRUE(static_cast<bool>(Result)) << llvm::toString(Result.takeError());
+  ASSERT_TRUE(Result->ReturnValue.isInteger());
+  EXPECT_EQ(Result->ReturnValue.asInteger().getSExtValue(), 75);
+  EXPECT_TRUE(Err.empty());
+}
+
 TEST(Ubi, RejectsUnknownEntry) {
   llvm::LLVMContext Ctx;
   auto M = parse(Ctx, "define i32 @main() { ret i32 0 }");

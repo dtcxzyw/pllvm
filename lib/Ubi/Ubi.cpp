@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -51,6 +52,14 @@ NativeHostEnvironment::clockGetTime(int ClockId) const {
   (void)ClockId;
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::system_clock::now().time_since_epoch());
+}
+
+std::chrono::nanoseconds NativeHostEnvironment::clock() const {
+  std::clock_t Ticks = std::clock();
+  if (Ticks == static_cast<std::clock_t>(-1))
+    return std::chrono::nanoseconds(0);
+  return std::chrono::nanoseconds(static_cast<uint64_t>(Ticks) * 1'000'000'000 /
+                                  CLOCKS_PER_SEC);
 }
 
 DeterministicHostEnvironment::DeterministicHostEnvironment(uint64_t Step)

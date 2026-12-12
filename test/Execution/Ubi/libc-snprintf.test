@@ -1,0 +1,34 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: n=13 b=[hi 42 ff 1.50]
+; CHECK-NEXT: m=6 c=[abc]
+; CHECK-NEXT: k=3 d=[x=7]
+
+@hi = private constant [3 x i8] c"hi\00"
+@fmt1 = private constant [14 x i8] c"%s %d %x %.2f\00"
+@fmt2 = private constant [7 x i8] c"abcdef\00"
+@fmt3 = private constant [5 x i8] c"x=%d\00"
+@out1 = private constant [13 x i8] c"n=%d b=[%s]\0A\00"
+@out2 = private constant [13 x i8] c"m=%d c=[%s]\0A\00"
+@out3 = private constant [13 x i8] c"k=%d d=[%s]\0A\00"
+@b = global [16 x i8] zeroinitializer
+@c = global [4 x i8] zeroinitializer
+@d = global [16 x i8] zeroinitializer
+
+declare i32 @printf(ptr, ...)
+declare i32 @snprintf(ptr, i64, ptr, ...)
+declare i32 @sprintf(ptr, ptr, ...)
+
+define i32 @main() {
+entry:
+  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @b, i64 16, ptr @fmt1,
+                                               ptr @hi, i32 42, i32 255,
+                                               double 1.5)
+  %r1 = call i32 (ptr, ...) @printf(ptr @out1, i32 %n, ptr @b)
+
+  %m = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @c, i64 4, ptr @fmt2)
+  %r2 = call i32 (ptr, ...) @printf(ptr @out2, i32 %m, ptr @c)
+
+  %k = call i32 (ptr, ptr, ...) @sprintf(ptr @d, ptr @fmt3, i32 7)
+  %r3 = call i32 (ptr, ...) @printf(ptr @out3, i32 %k, ptr @d)
+  ret i32 0
+}

@@ -1,0 +1,42 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: init=(null)
+; CHECK-NEXT: set=0 v=bar
+; CHECK-NEXT: env0=FOO=bar
+; CHECK-NEXT: unset=0 v=(null)
+
+@foo = private constant [4 x i8] c"FOO\00"
+@bar = private constant [4 x i8] c"bar\00"
+@none = private constant [7 x i8] c"(null)\00"
+@fmt_init = private constant [9 x i8] c"init=%s\0A\00"
+@fmt_set = private constant [13 x i8] c"set=%d v=%s\0A\00"
+@fmt_env = private constant [9 x i8] c"env0=%s\0A\00"
+@fmt_unset = private constant [15 x i8] c"unset=%d v=%s\0A\00"
+@environ = external global ptr
+
+declare i32 @printf(ptr, ...)
+declare ptr @getenv(ptr)
+declare i32 @setenv(ptr, ptr, i32)
+declare i32 @unsetenv(ptr)
+
+define i32 @main() {
+entry:
+  %v0 = call ptr @getenv(ptr @foo)
+  %n0 = icmp eq ptr %v0, null
+  %s0 = select i1 %n0, ptr @none, ptr %v0
+  %r1 = call i32 (ptr, ...) @printf(ptr @fmt_init, ptr %s0)
+
+  %r2 = call i32 @setenv(ptr @foo, ptr @bar, i32 1)
+  %v1 = call ptr @getenv(ptr @foo)
+  %r3 = call i32 (ptr, ...) @printf(ptr @fmt_set, i32 %r2, ptr %v1)
+
+  %envp = load ptr, ptr @environ, align 8
+  %e0 = load ptr, ptr %envp, align 8
+  %r4 = call i32 (ptr, ...) @printf(ptr @fmt_env, ptr %e0)
+
+  %r5 = call i32 @unsetenv(ptr @foo)
+  %v2 = call ptr @getenv(ptr @foo)
+  %n2 = icmp eq ptr %v2, null
+  %s2 = select i1 %n2, ptr @none, ptr %v2
+  %r6 = call i32 (ptr, ...) @printf(ptr @fmt_unset, i32 %r5, ptr %s2)
+  ret i32 0
+}
