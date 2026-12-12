@@ -84,6 +84,10 @@ pllvm is a general-purpose programming language built on a dialect of LLVM IR. I
   configuration. Do not raise or lower it independently.
 - Use two-space indentation, 80 columns, `camelCase` functions, `PascalCase`
   types and members, and namespace `pllvm`.
+- Use `using namespace llvm;` in implementation files and internal headers,
+  and `using namespace llvm::ubi;` in Ubi implementation files and internal
+  headers, to avoid repetitive namespace qualification. Do not put
+  using-directives in public headers.
 - Use LLVM ADTs and error types: `StringRef`, `ArrayRef`, `SmallVector`,
   `DenseMap`, `unique_ptr`, `Error`, and `Expected`.
 - Reuse LLVM and Clang public APIs and utilities instead of reimplementing
