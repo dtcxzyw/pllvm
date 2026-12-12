@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/StringRef.h"
@@ -73,6 +75,18 @@ static bool matchesSignature(const TargetABI &ABI, FunctionType *FT,
   return true;
 }
 
+static bool checkIntegerResult(double X, bool IsRound, unsigned Bits,
+                               StringRef Name, ExecutorBase &Exec) {
+  double Rounded = IsRound ? std::round(X) : std::nearbyint(X);
+  double Limit = std::ldexp(1.0, static_cast<int>(Bits) - 1);
+  if (std::isfinite(Rounded) && Rounded >= -Limit && Rounded < Limit)
+    return true;
+
+  Exec.reportImmediateUB()
+      << Name << ": result is not representable in the return type.";
+  return false;
+}
+
 static AnyValue makeIntegerResult(const TargetABI &ABI, ExecutorBase &Exec,
                                   StringRef Name, CType ResultType,
                                   int64_t Value) {
@@ -138,6 +152,9 @@ static bool storeFloatingOutput(const TargetABI &ABI, ExecutorBase &Exec,
 
 static MathOutcome callFrexp(const TargetABI &ABI, ArrayRef<AnyValue> Args,
                              ExecutorBase &Exec, bool IsFloat) {
+  if (!checkNonNullPointer(Args[1], IsFloat ? "frexpf" : "frexp", "exponent",
+                           Exec, Exec.getContext()))
+    return {AnyValue::poison(), 0};
   int Exp = 0;
   if (IsFloat) {
     errno = 0;
@@ -158,6 +175,9 @@ static MathOutcome callFrexp(const TargetABI &ABI, ArrayRef<AnyValue> Args,
 
 static MathOutcome callModf(const TargetABI &ABI, ArrayRef<AnyValue> Args,
                             ExecutorBase &Exec, bool IsFloat) {
+  if (!checkNonNullPointer(Args[1], IsFloat ? "modff" : "modf", "integer", Exec,
+                           Exec.getContext()))
+    return {AnyValue::poison(), 0};
   if (IsFloat) {
     float IntPart = 0;
     errno = 0;
@@ -200,6 +220,9 @@ template <typename FloatT> static FloatT hostLogGamma(FloatT X, int &Sign) {
 
 static MathOutcome callLogGammaR(const TargetABI &ABI, ArrayRef<AnyValue> Args,
                                  ExecutorBase &Exec, bool IsFloat) {
+  if (!checkNonNullPointer(Args[1], IsFloat ? "lgammaf_r" : "lgamma_r", "sign",
+                           Exec, Exec.getContext()))
+    return {AnyValue::poison(), 0};
   int Sign = 1;
   if (IsFloat) {
     errno = 0;
@@ -220,6 +243,9 @@ static MathOutcome callLogGammaR(const TargetABI &ABI, ArrayRef<AnyValue> Args,
 
 static MathOutcome callRemquo(const TargetABI &ABI, ArrayRef<AnyValue> Args,
                               ExecutorBase &Exec, bool IsFloat) {
+  if (!checkNonNullPointer(Args[2], IsFloat ? "remquof" : "remquo", "quotient",
+                           Exec, Exec.getContext()))
+    return {AnyValue::poison(), 0};
   int Quot = 0;
   if (IsFloat) {
     errno = 0;
@@ -244,6 +270,9 @@ static MathOutcome callSincos(const TargetABI &ABI, ArrayRef<AnyValue> Args,
                               ExecutorBase &Exec, bool IsFloat) {
   CType ValueType = IsFloat ? CType::Float : CType::Double;
   StringRef Name = IsFloat ? "sincosf" : "sincos";
+  if (!checkNonNullPointer(Args[1], Name, "sine", Exec, Exec.getContext()) ||
+      !checkNonNullPointer(Args[2], Name, "cosine", Exec, Exec.getContext()))
+    return {AnyValue::poison(), 0};
   std::optional<CTypeInfo> Info = ABI.getCType(ValueType);
   if (!Info) {
     Exec.reportError() << Name << ": unsupported target ABI.";
@@ -523,6 +552,8 @@ std::optional<AnyValue> Libc::callMath(Function &Callee, CallBase &CB,
       return std::nullopt;
     if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
       return Poison;
+    if (!checkNonNullPointer(Args[0], Name, "tag", Exec, Exec.getContext()))
+      return AnyValue::poison();
 
     auto Tag = Exec.readCString(Args[0].asPointer());
     if (!Tag)
@@ -546,6 +577,18 @@ std::optional<AnyValue> Libc::callMath(Function &Callee, CallBase &CB,
       return std::nullopt;
     if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
       return Poison;
+
+    std::optional<CTypeInfo> ResultInfo = ABI->getCType(Op.ResultType);
+    if (!ResultInfo) {
+      Exec.reportError() << Name << ": unsupported target ABI.";
+      return AnyValue::poison();
+    }
+    unsigned Bits = static_cast<unsigned>(ResultInfo->Size * 8);
+    double Input = IsFloat
+                       ? static_cast<double>(Args[0].asFloat().convertToFloat())
+                       : Args[0].asFloat().convertToDouble();
+    if (!checkIntegerResult(Input, Name.contains("round"), Bits, Name, Exec))
+      return AnyValue::poison();
 
     errno = 0;
     long long Value = IsFloat

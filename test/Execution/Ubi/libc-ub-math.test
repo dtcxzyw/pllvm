@@ -1,0 +1,101 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry frexp_null %s -- 2>&1 | %FileCheck %s --check-prefix=FREXP
+; RUN: %not %pllvm --ubi --ubi-entry modf_null %s -- 2>&1 | %FileCheck %s --check-prefix=MODF
+; RUN: %not %pllvm --ubi --ubi-entry lgamma_null %s -- 2>&1 | %FileCheck %s --check-prefix=LGAMMA
+; RUN: %not %pllvm --ubi --ubi-entry remquo_null %s -- 2>&1 | %FileCheck %s --check-prefix=REMQUO
+; RUN: %not %pllvm --ubi --ubi-entry sincos_null %s -- 2>&1 | %FileCheck %s --check-prefix=SINCOS
+; RUN: %not %pllvm --ubi --ubi-entry lrint_overflow %s -- 2>&1 | %FileCheck %s --check-prefix=LRINT
+; RUN: %not %pllvm --ubi --ubi-entry lround_overflow %s -- 2>&1 | %FileCheck %s --check-prefix=LROUND
+
+; OK: modf-ip=3.000000 frac=0.500000
+; OK: remquo=1.000000 quot=2
+; OK: sincos=0.000000 cos=1.000000
+; OK: lrint=2 lround=3
+; FREXP: UB: frexp: null exponent pointer.
+; MODF: UB: modf: null integer pointer.
+; LGAMMA: UB: lgamma_r: null sign pointer.
+; REMQUO: UB: remquo: null quotient pointer.
+; SINCOS: UB: sincos: null sine pointer.
+; LRINT: UB: lrint: result is not representable in the return type.
+; LROUND: UB: lround: result is not representable in the return type.
+
+@fmt_modf = private constant [20 x i8] c"modf-ip=%f frac=%f\0A\00"
+@fmt_remquo = private constant [19 x i8] c"remquo=%f quot=%d\0A\00"
+@fmt_sincos = private constant [18 x i8] c"sincos=%f cos=%f\0A\00"
+@fmt_int = private constant [24 x i8] c"lrint=%lld lround=%lld\0A\00"
+@ip = global double 0.0, align 8
+@q = global i32 0, align 4
+@s = global double 0.0, align 8
+@c = global double 0.0, align 8
+
+declare i32 @printf(ptr, ...)
+declare double @frexp(double, ptr)
+declare double @modf(double, ptr)
+declare double @lgamma_r(double, ptr)
+declare double @remquo(double, double, ptr)
+declare void @sincos(double, ptr, ptr)
+declare i64 @lrint(double)
+declare i64 @lround(double)
+
+define i32 @main() {
+entry:
+  %frac = call double @modf(double 3.5, ptr @ip)
+  %ipv = load double, ptr @ip, align 8
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_modf, double %ipv, double %frac)
+
+  %r = call double @remquo(double 5.0, double 2.0, ptr @q)
+  %qv = load i32, ptr @q, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_remquo, double %r, i32 %qv)
+
+  call void @sincos(double 0.0, ptr @s, ptr @c)
+  %sv = load double, ptr @s, align 8
+  %cv = load double, ptr @c, align 8
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_sincos, double %sv, double %cv)
+
+  %lr = call i64 @lrint(double 1.5)
+  %lo = call i64 @lround(double 2.5)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_int, i64 %lr, i64 %lo)
+  ret i32 0
+}
+
+define i32 @frexp_null() {
+entry:
+  %r = call double @frexp(double 1.0, ptr null)
+  ret i32 0
+}
+
+define i32 @modf_null() {
+entry:
+  %r = call double @modf(double 1.0, ptr null)
+  ret i32 0
+}
+
+define i32 @lgamma_null() {
+entry:
+  %r = call double @lgamma_r(double 1.0, ptr null)
+  ret i32 0
+}
+
+define i32 @remquo_null() {
+entry:
+  %r = call double @remquo(double 1.0, double 2.0, ptr null)
+  ret i32 0
+}
+
+define i32 @sincos_null() {
+entry:
+  call void @sincos(double 1.0, ptr null, ptr @c)
+  ret i32 0
+}
+
+define i32 @lrint_overflow() {
+entry:
+  %r = call i64 @lrint(double 1.0e30)
+  ret i32 0
+}
+
+define i32 @lround_overflow() {
+entry:
+  %r = call i64 @lround(double 1.0e30)
+  ret i32 0
+}
