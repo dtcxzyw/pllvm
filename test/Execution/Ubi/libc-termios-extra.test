@@ -20,7 +20,7 @@
 ; CHECK-NEXT: badfd-ioctl=-1 errno=9
 ; CHECK-NEXT: notty=-1 errno=25
 ; CHECK-NEXT: ioctl-unsupported=-1 errno=25
-; INVALID: UB: Invalid memory access via a pointer with nullary provenance.
+; INVALID: UB: cfsetispeed: null termios pointer.
 
 target triple = "x86_64-unknown-linux-gnu"
 

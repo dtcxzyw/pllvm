@@ -10,7 +10,7 @@
 ; CHECK-NEXT: fpathconf=1
 ; CHECK-NEXT: badrlimit=-1 errno=22
 ; CHECK-NEXT: badpath=-1 errno=2
-; INVALID: UB: Invalid memory access via a pointer with nullary provenance.
+; INVALID: UB: getrusage: null rusage pointer.
 
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-unknown-linux-gnu"
