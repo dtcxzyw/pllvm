@@ -1,0 +1,167 @@
+; RUN: %pllvm --ubi %s 2> %t.err | %FileCheck %s
+; RUN: FileCheck %s --check-prefix=ERR < %t.err
+; RUN: sh -c '%pllvm --ubi --ubi-entry errx_main %s -- 2> %t.errx; test $? -eq 1'
+; RUN: FileCheck %s --check-prefix=ERRX < %t.errx
+; RUN: sh -c '%pllvm --ubi --ubi-entry error_main %s -- 2> %t.error; test $? -eq 3'
+; RUN: FileCheck %s --check-prefix=ERROR < %t.error
+
+; CHECK: getprogname=guestprog
+; CHECK-NEXT: strptime=1 fields=2024-02-29 23:59:58 wday=4 yday=59
+; CHECK-NEXT: strptime2=1 fields=2024-02-29 23:59:58 wday=4 yday=59
+; CHECK-NEXT: strptime3=1 mon=2 yday=59 wday=4
+; CHECK-NEXT: strptime-fail=1
+; ERR: guestprog: warnx-ok
+; ERR-NEXT: guestprog: warn-3: No such file or directory
+; ERR-NEXT: guestprog:file.c:42: error-at-line-9: No such file or directory
+; ERR-NEXT: guestprog: error-status-0
+; ERRX: guestprog: fatal-7
+; ERROR: guestprog:file.c:42: error-at-line-3: No such file or directory
+
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.tm = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i64, ptr }
+
+@progname = private constant [10 x i8] c"guestprog\00"
+@input = private constant [20 x i8] c"2024-02-29 23:59:58\00"
+@format = private constant [18 x i8] c"%Y-%m-%d %H:%M:%S\00"
+@input2 = private constant [44 x i8] c"Thursday, 29 February 2024\0911:59:58 PM\0A100%\00"
+@format2 = private constant [35 x i8] c"%A, %e %B %Y%n%t%H:%M:%S %p%n100%%\00"
+@input3 = private constant [14 x i8] c"Thu Feb 060 4\00"
+@format3 = private constant [12 x i8] c"%a %b %j %w\00"
+@bad_input = private constant [4 x i8] c"bad\00"
+@year_format = private constant [3 x i8] c"%Y\00"
+@file = private constant [7 x i8] c"file.c\00"
+@fmt_warnx = private constant [9 x i8] c"warnx-ok\00"
+@fmt_warn = private constant [8 x i8] c"warn-%d\00"
+@fmt_at_line = private constant [17 x i8] c"error-at-line-%d\00"
+@fmt_error = private constant [16 x i8] c"error-status-%d\00"
+@fmt_fatal = private constant [9 x i8] c"fatal-%d\00"
+@fmt_name = private constant [16 x i8] c"getprogname=%s\0A\00"
+@fmt_strptime = private constant [66 x i8] c"strptime=%d fields=%04d-%02d-%02d %02d:%02d:%02d wday=%d yday=%d\0A\00"
+@fmt_strptime2 = private constant [67 x i8] c"strptime2=%d fields=%04d-%02d-%02d %02d:%02d:%02d wday=%d yday=%d\0A\00"
+@fmt_strptime3 = private constant [37 x i8] c"strptime3=%d mon=%d yday=%d wday=%d\0A\00"
+@fmt_fail = private constant [18 x i8] c"strptime-fail=%d\0A\00"
+
+@tm = global %struct.tm zeroinitializer, align 8
+@tm2 = global %struct.tm zeroinitializer, align 8
+@tm3 = global %struct.tm zeroinitializer, align 8
+
+declare i32 @printf(ptr, ...)
+declare ptr @getprogname()
+declare void @setprogname(ptr)
+declare void @warnx(ptr, ...)
+declare void @warn(ptr, ...)
+declare void @error(i32, i32, ptr, ...)
+declare void @error_at_line(i32, i32, ptr, i32, ptr, ...)
+declare void @errx(i32, ptr, ...)
+declare ptr @strptime(ptr, ptr, ptr)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  call void @setprogname(ptr @progname)
+  %name = call ptr @getprogname()
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_name, ptr %name)
+
+  %r = call ptr @strptime(ptr @input, ptr @format, ptr @tm)
+  %end = getelementptr [20 x i8], ptr @input, i64 0, i64 19
+  %same = icmp eq ptr %r, %end
+  %samei = zext i1 %same to i32
+  %secp = getelementptr %struct.tm, ptr @tm, i64 0, i32 0
+  %sec = load i32, ptr %secp
+  %minp = getelementptr %struct.tm, ptr @tm, i64 0, i32 1
+  %min = load i32, ptr %minp
+  %hourp = getelementptr %struct.tm, ptr @tm, i64 0, i32 2
+  %hour = load i32, ptr %hourp
+  %mdayp = getelementptr %struct.tm, ptr @tm, i64 0, i32 3
+  %mday = load i32, ptr %mdayp
+  %monp = getelementptr %struct.tm, ptr @tm, i64 0, i32 4
+  %mon = load i32, ptr %monp
+  %yearp = getelementptr %struct.tm, ptr @tm, i64 0, i32 5
+  %year = load i32, ptr %yearp
+  %wdayp = getelementptr %struct.tm, ptr @tm, i64 0, i32 6
+  %wday = load i32, ptr %wdayp
+  %ydayp = getelementptr %struct.tm, ptr @tm, i64 0, i32 7
+  %yday = load i32, ptr %ydayp
+  %yearfull = add i32 %year, 1900
+  %mon1 = add i32 %mon, 1
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_strptime, i32 %samei, i32 %yearfull,
+                                    i32 %mon1, i32 %mday, i32 %hour, i32 %min,
+                                    i32 %sec, i32 %wday, i32 %yday)
+
+  %r2 = call ptr @strptime(ptr @input2, ptr @format2, ptr @tm2)
+  %isnull2 = icmp eq ptr %r2, null
+  %ok2 = xor i1 %isnull2, true
+  %ok2i = zext i1 %ok2 to i32
+  %sec2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 0
+  %sec2 = load i32, ptr %sec2p
+  %min2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 1
+  %min2 = load i32, ptr %min2p
+  %hour2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 2
+  %hour2 = load i32, ptr %hour2p
+  %mday2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 3
+  %mday2 = load i32, ptr %mday2p
+  %mon2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 4
+  %mon2 = load i32, ptr %mon2p
+  %year2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 5
+  %year2 = load i32, ptr %year2p
+  %wday2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 6
+  %wday2 = load i32, ptr %wday2p
+  %yday2p = getelementptr %struct.tm, ptr @tm2, i64 0, i32 7
+  %yday2 = load i32, ptr %yday2p
+  %year2full = add i32 %year2, 1900
+  %mon2_1 = add i32 %mon2, 1
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_strptime2, i32 %ok2i,
+                                    i32 %year2full, i32 %mon2_1, i32 %mday2,
+                                    i32 %hour2, i32 %min2, i32 %sec2, i32 %wday2,
+                                    i32 %yday2)
+
+  %r3 = call ptr @strptime(ptr @input3, ptr @format3, ptr @tm3)
+  %isnull3 = icmp eq ptr %r3, null
+  %ok3 = xor i1 %isnull3, true
+  %ok3i = zext i1 %ok3 to i32
+  %mon3p = getelementptr %struct.tm, ptr @tm3, i64 0, i32 4
+  %mon3 = load i32, ptr %mon3p
+  %yday3p = getelementptr %struct.tm, ptr @tm3, i64 0, i32 7
+  %yday3 = load i32, ptr %yday3p
+  %wday3p = getelementptr %struct.tm, ptr @tm3, i64 0, i32 6
+  %wday3 = load i32, ptr %wday3p
+  %mon3_1 = add i32 %mon3, 1
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_strptime3, i32 %ok3i, i32 %mon3_1,
+                                    i32 %yday3, i32 %wday3)
+
+  %bad = call ptr @strptime(ptr @bad_input, ptr @year_format, ptr @tm)
+  %badnull = icmp eq ptr %bad, null
+  %badi = zext i1 %badnull to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_fail, i32 %badi)
+
+  call void (ptr, ...) @warnx(ptr @fmt_warnx)
+
+  %errp = call ptr @__errno_location()
+  store i32 2, ptr %errp, align 4
+  call void (ptr, ...) @warn(ptr @fmt_warn, i32 3)
+
+  call void (i32, i32, ptr, i32, ptr, ...) @error_at_line(i32 0, i32 2,
+                                                          ptr @file, i32 42,
+                                                          ptr @fmt_at_line,
+                                                          i32 9)
+  call void (i32, i32, ptr, ...) @error(i32 0, i32 0, ptr @fmt_error, i32 0)
+  ret i32 0
+}
+
+define void @errx_main() {
+entry:
+  call void @setprogname(ptr @progname)
+  call void (i32, ptr, ...) @errx(i32 1, ptr @fmt_fatal, i32 7)
+  unreachable
+}
+
+define void @error_main() {
+entry:
+  call void @setprogname(ptr @progname)
+  call void (i32, i32, ptr, i32, ptr, ...) @error_at_line(i32 3, i32 2,
+                                                          ptr @file, i32 42,
+                                                          ptr @fmt_at_line,
+                                                          i32 3)
+  unreachable
+}
