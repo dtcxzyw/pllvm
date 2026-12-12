@@ -268,12 +268,17 @@ Libc::allocateFile(StringRef Name, std::FILE *File) {
 
 llvm::Error Libc::seedGlobal(StringRef Name,
                              const IntrusiveRefCntPtr<MemoryObject> &Obj) {
+  return seedGlobalValue(Name, AnyValue(Ctx.deriveFromMemoryObject(Obj)),
+                         PointerType::get(Ctx.getContext(), 0));
+}
+
+llvm::Error Libc::seedGlobalValue(StringRef Name, const AnyValue &Value,
+                                  Type *Ty) {
   GlobalVariable *GV = Ctx.getModule().getGlobalVariable(Name);
   if (!GV || !GV->isDeclaration())
     return llvm::Error::success();
 
-  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
-  if (GV->getAddressSpace() != 0 || GV->getValueType() != PtrTy)
+  if (GV->getAddressSpace() != 0 || GV->getValueType() != Ty)
     return llvm::createStringError(
         llvm::inconvertibleErrorCode(),
         llvm::Twine("unexpected LLVM type for libc global '") + Name + "'");
@@ -290,8 +295,25 @@ llvm::Error Libc::seedGlobal(StringRef Name,
                                    llvm::Twine("libc global '") + Name +
                                        "' has no memory object");
 
-  Ctx.store(*Slot, 0, AnyValue(Ctx.deriveFromMemoryObject(Obj)), PtrTy);
+  Ctx.store(*Slot, 0, Value, Ty);
   return llvm::Error::success();
+}
+
+llvm::Error Libc::seedIntegerGlobal(StringRef Name, int64_t Value) {
+  if (!ABI)
+    return llvm::Error::success();
+  std::optional<CTypeInfo> Info = ABI->getCType(CType::Int);
+  if (!Info)
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "unsupported target ABI for libc integer");
+  unsigned Bits = static_cast<unsigned>(Info->Size * 8);
+  return seedGlobalValue(
+      Name, AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true)),
+      Type::getIntNTy(Ctx.getContext(), Bits));
+}
+
+llvm::Error Libc::seedPointerGlobal(StringRef Name, const AnyValue &Value) {
+  return seedGlobalValue(Name, Value, PointerType::get(Ctx.getContext(), 0));
 }
 
 llvm::Error Libc::initializeGlobals() {
@@ -334,6 +356,14 @@ llvm::Error Libc::initializeGlobals() {
   for (StringRef Name : {"stderr", "__stderrp"})
     if (llvm::Error E = seedGlobal(Name, StderrObj))
       return E;
+  if (llvm::Error E = seedPointerGlobal("optarg", nullPointer()))
+    return E;
+  if (llvm::Error E = seedIntegerGlobal("optind", 1))
+    return E;
+  if (llvm::Error E = seedIntegerGlobal("opterr", 1))
+    return E;
+  if (llvm::Error E = seedIntegerGlobal("optopt", 0))
+    return E;
   if (llvm::Error E = rebuildEnvironment())
     return E;
   return initializeCTypes();

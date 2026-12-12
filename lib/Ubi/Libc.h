@@ -526,6 +526,11 @@ private:
   llvm::Error
   seedGlobal(llvm::StringRef Name,
              const llvm::IntrusiveRefCntPtr<llvm::ubi::MemoryObject> &Obj);
+  llvm::Error seedGlobalValue(llvm::StringRef Name,
+                              const llvm::ubi::AnyValue &Value, llvm::Type *Ty);
+  llvm::Error seedIntegerGlobal(llvm::StringRef Name, int64_t Value);
+  llvm::Error seedPointerGlobal(llvm::StringRef Name,
+                                const llvm::ubi::AnyValue &Value);
   llvm::Error rebuildEnvironment();
   llvm::Error initializeCTypes();
 
