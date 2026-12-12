@@ -3,12 +3,14 @@
 ; RUN: %not %pllvm --ubi --ubi-entry strptime_input_null %s -- 2>&1 | %FileCheck %s --check-prefix=STRPTIME
 ; RUN: %not %pllvm --ubi --ubi-entry assert_fail_null %s -- 2>&1 | %FileCheck %s --check-prefix=ASSERT
 ; RUN: %not %pllvm --ubi --ubi-entry uname_null %s -- 2>&1 | %FileCheck %s --check-prefix=UNAME
+; RUN: %not %pllvm --ubi --ubi-entry fcntl_missing_arg %s -- 2>&1 | %FileCheck %s --check-prefix=FCNTL
 
 ; ERR: UB: err: null format pointer.
 ; WARN: UB: warn: null format pointer.
 ; STRPTIME: UB: strptime: null input pointer.
 ; ASSERT: UB: __assert_fail: null assertion pointer.
 ; UNAME: UB: uname: null buffer pointer.
+; FCNTL: UB: fcntl: missing argument for command 2.
 
 %struct.tm = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i64, ptr }
 
@@ -22,6 +24,7 @@ declare void @warn(ptr, ...)
 declare ptr @strptime(ptr, ptr, ptr)
 declare void @__assert_fail(ptr, ptr, i32, ptr)
 declare i32 @uname(ptr)
+declare i32 @fcntl(i32, i32, ...)
 
 define i32 @err_format_null() {
 entry:
@@ -50,5 +53,11 @@ entry:
 define i32 @uname_null() {
 entry:
   %r = call i32 @uname(ptr null)
+  ret i32 0
+}
+
+define i32 @fcntl_missing_arg() {
+entry:
+  %r = call i32 (i32, i32, ...) @fcntl(i32 0, i32 2)
   ret i32 0
 }

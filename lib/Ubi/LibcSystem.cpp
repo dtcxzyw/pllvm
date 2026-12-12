@@ -115,8 +115,9 @@ std::optional<AnyValue> Libc::fcntl(ArrayRef<AnyValue> Args,
   }
 
   if (NeedsArg && Args.size() < 3) {
-    setErrno(ErrnoInvalid);
-    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    Exec.reportImmediateUB()
+        << "fcntl: missing argument for command " << Cmd << ".";
+    return AnyValue::poison();
   }
 
   errno = 0;
