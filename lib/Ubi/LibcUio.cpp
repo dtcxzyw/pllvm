@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -98,6 +100,21 @@ static bool matchesSignature(const TargetABI &ABI, FunctionType *FT,
   for (unsigned I = 0; I != Params.size(); ++I)
     if (!ABI.matches(Params[I], FT->getParamType(I)))
       return false;
+  return true;
+}
+
+static bool checkNonNullArray(const AnyValue &Value, StringRef Function,
+                              StringRef Description, ExecutorBase &Exec,
+                              const llvm::ubi::Context &Ctx) {
+  if (!Value.isPointer()) {
+    Exec.reportImmediateUB()
+        << Function << ": " << Description << " is not a pointer.";
+    return false;
+  }
+  if (isNullPointer(Value, Ctx)) {
+    Exec.reportImmediateUB() << Function << ": null " << Description << ".";
+    return false;
+  }
   return true;
 }
 
@@ -258,6 +275,8 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
     }
     if (IovCnt == 0)
       return SsizeResult(0);
+    if (!checkNonNullArray(Args[1], Name, "iovec array", Exec, Ctx))
+      return AnyValue::poison();
 
     std::optional<CStructLayout> Layout =
         ABI->layout({CType::Ptr, CType::SizeT});
@@ -299,12 +318,6 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
         return AnyValue::poison();
 
       uint64_t Length = Len.asInteger().getZExtValue();
-      if (Length != 0) {
-        auto [BufObj, BufOffset] = Exec.verifyMemAccess(
-            Base.asPointer(), Length, Align(1), /*IsStore=*/!IsWrite);
-        if (!BufObj)
-          return AnyValue::poison();
-      }
       if (Length > std::numeric_limits<uint64_t>::max() - Total) {
         setErrno(ErrnoInvalid);
         return SsizeResult(-1);
@@ -315,9 +328,20 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
 
     if (Total == 0)
       return SsizeResult(0);
-    if (Total > std::numeric_limits<size_t>::max()) {
+    if (Total > static_cast<uint64_t>(std::numeric_limits<ssize_t>::max())) {
       setErrno(ErrnoInvalid);
       return SsizeResult(-1);
+    }
+
+    for (const GuestIov &Entry : Iovs) {
+      if (Entry.Len == 0)
+        continue;
+      if (!checkNonNullPointer(Entry.Base, Name, "iovec base", Exec, Ctx))
+        return AnyValue::poison();
+      auto [BufObj, BufOffset] = Exec.verifyMemAccess(
+          Entry.Base.asPointer(), Entry.Len, Align(1), /*IsStore=*/!IsWrite);
+      if (!BufObj)
+        return AnyValue::poison();
     }
 
     std::vector<uint8_t> Data(static_cast<size_t>(Total));
@@ -543,6 +567,8 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
       if (!HostFd)
         return IsSizeResult ? SsizeResult(-1) : IntResult(-1);
     } else {
+      if (!checkNonNullPointer(Args[0], Name, "path", Exec, Ctx))
+        return AnyValue::poison();
       Path = Exec.readCString(Args[0].asPointer());
       if (!Path)
         return AnyValue::poison();
@@ -550,6 +576,8 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
 
     std::optional<std::string> AttrName;
     if (Entry.Kind != XattrKind::List) {
+      if (!checkNonNullPointer(Args[ArgIndex], Name, "name", Exec, Ctx))
+        return AnyValue::poison();
       AttrName = Exec.readCString(Args[ArgIndex].asPointer());
       if (!AttrName)
         return AnyValue::poison();
@@ -563,6 +591,9 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
         return SsizeResult(-1);
       }
       if (Size != 0) {
+        StringRef Description = Entry.Kind == XattrKind::Get ? "value" : "list";
+        if (!checkNonNullPointer(Args[ArgIndex], Name, Description, Exec, Ctx))
+          return AnyValue::poison();
         auto [Obj, Offset] = Exec.verifyMemAccess(Args[ArgIndex].asPointer(),
                                                   Size, Align(1), true);
         if (!Obj)
@@ -617,6 +648,8 @@ Libc::callUio(llvm::Function &Callee, llvm::CallBase &CB,
       }
       std::optional<std::vector<uint8_t>> Value;
       if (Size != 0) {
+        if (!checkNonNullPointer(Args[ArgIndex], Name, "value", Exec, Ctx))
+          return AnyValue::poison();
         Value = loadBytes(Args[ArgIndex], Size, Exec);
         if (!Value)
           return AnyValue::poison();

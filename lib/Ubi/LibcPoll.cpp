@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
@@ -147,6 +149,21 @@ static bool verifyGuestRange(ExecutorBase &Exec, const AnyValue &Ptr,
   return Access.first != nullptr;
 }
 
+static bool checkNonNullArray(const AnyValue &Value, StringRef Function,
+                              StringRef Description, ExecutorBase &Exec,
+                              const llvm::ubi::Context &Ctx) {
+  if (!Value.isPointer()) {
+    Exec.reportImmediateUB()
+        << Function << ": " << Description << " is not a pointer.";
+    return false;
+  }
+  if (isNullPointer(Value, Ctx)) {
+    Exec.reportImmediateUB() << Function << ": null " << Description << ".";
+    return false;
+  }
+  return true;
+}
+
 static bool testGuestFdBit(ArrayRef<uint8_t> Bytes, unsigned Fd,
                            unsigned LongSize, bool LittleEndian) {
   unsigned BitsPerWord = LongSize * 8;
@@ -240,12 +257,20 @@ Libc::callPoll(llvm::Function &Callee, llvm::CallBase &CB,
   }
 
   if (!IsSelect) {
-    uint64_t NFds = Args[1].asInteger().getZExtValue();
+    int64_t SignedNFds = Args[1].asInteger().getSExtValue();
+    if (SignedNFds < 0) {
+      setErrno(ErrnoInvalid);
+      return intResult(-1, Exec);
+    }
+    uint64_t NFds = static_cast<uint64_t>(SignedNFds);
     if (NFds > UINT64_MAX / GuestPollFdSize) {
-      Exec.reportImmediateUB() << "poll: pollfd array size overflow.";
+      Exec.reportImmediateUB() << Name << ": pollfd array size overflow.";
       return AnyValue::poison();
     }
     uint64_t Bytes = NFds * GuestPollFdSize;
+    if (Bytes != 0 &&
+        !checkNonNullArray(Args[0], Name, "file descriptor array", Exec, Ctx))
+      return AnyValue::poison();
     if (Bytes != 0 &&
         !verifyGuestRange(Exec, Args[0], Bytes, llvm::Align(4), true))
       return AnyValue::poison();

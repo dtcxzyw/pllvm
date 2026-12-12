@@ -1,0 +1,120 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry readv_null_iov %s -- 2>&1 | %FileCheck %s --check-prefix=READVNULL
+; RUN: %not %pllvm --ubi --ubi-entry writev_null_base %s -- 2>&1 | %FileCheck %s --check-prefix=WRITEVNULL
+; RUN: %not %pllvm --ubi --ubi-entry getxattr_null_path %s -- 2>&1 | %FileCheck %s --check-prefix=GETPATH
+; RUN: %not %pllvm --ubi --ubi-entry getxattr_null_name %s -- 2>&1 | %FileCheck %s --check-prefix=GETNAME
+; RUN: %not %pllvm --ubi --ubi-entry setxattr_null_value %s -- 2>&1 | %FileCheck %s --check-prefix=SETVALUE
+; RUN: %not %pllvm --ubi --ubi-entry listxattr_null_list %s -- 2>&1 | %FileCheck %s --check-prefix=LISTNULL
+
+; CHECK: writev=11 readv=11 cmp=0,0
+; CHECK-NEXT: zero=0
+; CHECK-NEXT: neg=-1 errno=22
+; CHECK-NEXT: many=-1 errno=22
+; READVNULL: UB: readv: null iovec array.
+; WRITEVNULL: UB: writev: null iovec base pointer.
+; GETPATH: UB: getxattr: null path pointer.
+; GETNAME: UB: getxattr: null name pointer.
+; SETVALUE: UB: setxattr: null value pointer.
+; LISTNULL: UB: listxattr: null list pointer.
+
+%iovec = type { ptr, i64 }
+
+@fds = global [2 x i32] zeroinitializer
+@part1 = private constant [5 x i8] c"hello"
+@part2 = private constant [6 x i8] c" world"
+@wiov = global [2 x %iovec] [%iovec { ptr @part1, i64 5 }, %iovec { ptr @part2, i64 6 }]
+@buf1 = global [5 x i8] zeroinitializer
+@buf2 = global [6 x i8] zeroinitializer
+@riov = global [2 x %iovec] [%iovec { ptr @buf1, i64 5 }, %iovec { ptr @buf2, i64 6 }]
+@badiov = global %iovec { ptr null, i64 1 }
+@path = private constant [2 x i8] c".\00"
+@user_name = private constant [10 x i8] c"user.test\00"
+
+@fmt_vec = private constant [34 x i8] c"writev=%lld readv=%lld cmp=%d,%d\0A\00"
+@fmt_zero = private constant [11 x i8] c"zero=%lld\0A\00"
+@fmt_neg = private constant [19 x i8] c"neg=%lld errno=%d\0A\00"
+@fmt_many = private constant [20 x i8] c"many=%lld errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @pipe(ptr)
+declare i64 @writev(i32, ptr, i32)
+declare i64 @readv(i32, ptr, i32)
+declare i32 @memcmp(ptr, ptr, i64)
+declare i64 @getxattr(ptr, ptr, ptr, i64)
+declare i32 @setxattr(ptr, ptr, ptr, i64, i32)
+declare i64 @listxattr(ptr, ptr, i64)
+declare i32 @close(i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %rfdp = getelementptr [2 x i32], ptr @fds, i64 0, i64 0
+  %wfdp = getelementptr [2 x i32], ptr @fds, i64 0, i64 1
+  %rfd = load i32, ptr %rfdp, align 4
+  %wfd = load i32, ptr %wfdp, align 4
+  %w = call i64 @writev(i32 %wfd, ptr @wiov, i32 2)
+  %r = call i64 @readv(i32 %rfd, ptr @riov, i32 2)
+  %c1 = call i32 @memcmp(ptr @buf1, ptr @part1, i64 5)
+  %c2 = call i32 @memcmp(ptr @buf2, ptr @part2, i64 6)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_vec, i64 %w, i64 %r, i32 %c1, i32 %c2)
+
+  %z = call i64 @readv(i32 %rfd, ptr null, i32 0)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_zero, i64 %z)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %n = call i64 @readv(i32 %rfd, ptr @riov, i32 -1)
+  %en = load i32, ptr %ep, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_neg, i64 %n, i32 %en)
+
+  store i32 0, ptr %ep, align 4
+  %m = call i64 @readv(i32 %rfd, ptr @riov, i32 1025)
+  %em = load i32, ptr %ep, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_many, i64 %m, i32 %em)
+
+  %c3 = call i32 @close(i32 %rfd)
+  %c4 = call i32 @close(i32 %wfd)
+  ret i32 0
+}
+
+define i32 @readv_null_iov() {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %rfd = load i32, ptr @fds, align 4
+  %r = call i64 @readv(i32 %rfd, ptr null, i32 1)
+  ret i32 0
+}
+
+define i32 @writev_null_base() {
+entry:
+  %p = call i32 @pipe(ptr @fds)
+  %wfdp = getelementptr [2 x i32], ptr @fds, i64 0, i64 1
+  %wfd = load i32, ptr %wfdp, align 4
+  %r = call i64 @writev(i32 %wfd, ptr @badiov, i32 1)
+  ret i32 0
+}
+
+define i32 @getxattr_null_path() {
+entry:
+  %r = call i64 @getxattr(ptr null, ptr @user_name, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @getxattr_null_name() {
+entry:
+  %r = call i64 @getxattr(ptr @path, ptr null, ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @setxattr_null_value() {
+entry:
+  %r = call i32 @setxattr(ptr @path, ptr @user_name, ptr null, i64 1, i32 0)
+  ret i32 0
+}
+
+define i32 @listxattr_null_list() {
+entry:
+  %r = call i64 @listxattr(ptr @path, ptr null, i64 1)
+  ret i32 0
+}

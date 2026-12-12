@@ -1,0 +1,188 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry epoll_ctl_null_event %s -- 2>&1 | %FileCheck %s --check-prefix=EPOLLCTL
+; RUN: %not %pllvm --ubi --ubi-entry epoll_wait_null_events %s -- 2>&1 | %FileCheck %s --check-prefix=EPOLLWAIT
+; RUN: %not %pllvm --ubi --ubi-entry epoll_pwait_null_events %s -- 2>&1 | %FileCheck %s --check-prefix=EPOLLPWAIT
+; RUN: %not %pllvm --ubi --ubi-entry eventfd_read_null %s -- 2>&1 | %FileCheck %s --check-prefix=EVENTFDREAD
+; RUN: %not %pllvm --ubi --ubi-entry timerfd_settime_null_new %s -- 2>&1 | %FileCheck %s --check-prefix=TIMERSET
+; RUN: %not %pllvm --ubi --ubi-entry timerfd_gettime_null %s -- 2>&1 | %FileCheck %s --check-prefix=TIMERGET
+; RUN: %not %pllvm --ubi --ubi-entry inotify_add_watch_null_path %s -- 2>&1 | %FileCheck %s --check-prefix=INOTIFYPATH
+
+; CHECK: eventfd=1 write=0 read=0 value=1
+; CHECK-NEXT: badflags=-1 errno=22
+; CHECK-NEXT: epcreate0=-1 errno=22
+; CHECK-NEXT: epcreate=1
+; CHECK-NEXT: epcreate1flags=-1 errno=22
+; CHECK-NEXT: wait0=-1 errno=22
+; CHECK-NEXT: badop=-1 errno=22
+; CHECK-NEXT: stale=-1 errno=9
+; CHECK-NEXT: timerflags=-1 errno=22
+; CHECK-NEXT: inotifyflags=-1 errno=22
+; CHECK-NEXT: inotify=1
+; CHECK-NEXT: badmask=-1 errno=22
+; EPOLLCTL: UB: epoll_ctl: null event pointer.
+; EPOLLWAIT: UB: epoll_wait: null event array.
+; EPOLLPWAIT: UB: epoll_pwait: null event array.
+; EVENTFDREAD: UB: eventfd_read: null value pointer.
+; TIMERSET: UB: timerfd_settime: null new value pointer.
+; TIMERGET: UB: timerfd_gettime: null current value pointer.
+; INOTIFYPATH: UB: inotify_add_watch: null path pointer.
+
+%struct.epoll_event = type <{ i32, i64 }>
+
+@value = global i64 0, align 8
+@ctl_event = global %struct.epoll_event zeroinitializer, align 1
+@events = global [2 x %struct.epoll_event] zeroinitializer, align 1
+@dot = private constant [2 x i8] c".\00"
+
+@fmt_eventfd = private constant [40 x i8] c"eventfd=%d write=%d read=%d value=%lld\0A\00"
+@fmt_badflags = private constant [22 x i8] c"badflags=%d errno=%d\0A\00"
+@fmt_epcreate0 = private constant [23 x i8] c"epcreate0=%d errno=%d\0A\00"
+@fmt_epcreate = private constant [13 x i8] c"epcreate=%d\0A\00"
+@fmt_epcreate1flags = private constant [28 x i8] c"epcreate1flags=%d errno=%d\0A\00"
+@fmt_wait0 = private constant [19 x i8] c"wait0=%d errno=%d\0A\00"
+@fmt_badop = private constant [19 x i8] c"badop=%d errno=%d\0A\00"
+@fmt_stale = private constant [19 x i8] c"stale=%d errno=%d\0A\00"
+@fmt_timerflags = private constant [24 x i8] c"timerflags=%d errno=%d\0A\00"
+@fmt_inotifyflags = private constant [26 x i8] c"inotifyflags=%d errno=%d\0A\00"
+@fmt_inotify = private constant [12 x i8] c"inotify=%d\0A\00"
+@fmt_badmask = private constant [21 x i8] c"badmask=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @eventfd(i32, i32)
+declare i32 @eventfd_read(i32, ptr)
+declare i32 @eventfd_write(i32, i64)
+declare i32 @epoll_create(i32)
+declare i32 @epoll_create1(i32)
+declare i32 @epoll_ctl(i32, i32, i32, ptr)
+declare i32 @epoll_wait(i32, ptr, i32, i32)
+declare i32 @epoll_pwait(i32, ptr, i32, i32, ptr)
+declare i32 @inotify_init()
+declare i32 @inotify_init1(i32)
+declare i32 @inotify_add_watch(i32, ptr, i32)
+declare i32 @timerfd_create(i32, i32)
+declare i32 @timerfd_settime(i32, i32, ptr, ptr)
+declare i32 @timerfd_gettime(i32, ptr)
+declare i32 @close(i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  %efd = call i32 @eventfd(i32 0, i32 0)
+  %efd_ok = icmp sge i32 %efd, 0
+  %efd_oki = zext i1 %efd_ok to i32
+  %ew = call i32 @eventfd_write(i32 %efd, i64 1)
+  %er = call i32 @eventfd_read(i32 %efd, ptr @value)
+  %val = load i64, ptr @value, align 8
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_eventfd, i32 %efd_oki, i32 %ew, i32 %er, i64 %val)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %badflags = call i32 @eventfd(i32 0, i32 8)
+  %ebadflags = load i32, ptr %ep, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_badflags, i32 %badflags, i32 %ebadflags)
+
+  store i32 0, ptr %ep, align 4
+  %ep0 = call i32 @epoll_create(i32 0)
+  %eep0 = load i32, ptr %ep, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_epcreate0, i32 %ep0, i32 %eep0)
+
+  %epfd = call i32 @epoll_create(i32 1)
+  %epfd_ok = icmp sge i32 %epfd, 0
+  %epfd_oki = zext i1 %epfd_ok to i32
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_epcreate, i32 %epfd_oki)
+
+  store i32 0, ptr %ep, align 4
+  %ep1 = call i32 @epoll_create1(i32 256)
+  %eep1 = load i32, ptr %ep, align 4
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_epcreate1flags, i32 %ep1, i32 %eep1)
+
+  store i32 0, ptr %ep, align 4
+  %w0 = call i32 @epoll_wait(i32 %epfd, ptr @events, i32 0, i32 0)
+  %ew0 = load i32, ptr %ep, align 4
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_wait0, i32 %w0, i32 %ew0)
+
+  store i32 0, ptr %ep, align 4
+  %bo = call i32 @epoll_ctl(i32 %epfd, i32 9, i32 %efd, ptr @ctl_event)
+  %ebo = load i32, ptr %ep, align 4
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_badop, i32 %bo, i32 %ebo)
+
+  store i32 0, ptr %ep, align 4
+  %st = call i32 @epoll_ctl(i32 9999, i32 1, i32 %efd, ptr @ctl_event)
+  %est = load i32, ptr %ep, align 4
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_stale, i32 %st, i32 %est)
+
+  store i32 0, ptr %ep, align 4
+  %tf = call i32 @timerfd_create(i32 1, i32 4)
+  %etf = load i32, ptr %ep, align 4
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_timerflags, i32 %tf, i32 %etf)
+
+  store i32 0, ptr %ep, align 4
+  %if1 = call i32 @inotify_init1(i32 1)
+  %eif1 = load i32, ptr %ep, align 4
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_inotifyflags, i32 %if1, i32 %eif1)
+
+  %ifd = call i32 @inotify_init()
+  %ifd_ok = icmp sge i32 %ifd, 0
+  %ifd_oki = zext i1 %ifd_ok to i32
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_inotify, i32 %ifd_oki)
+
+  store i32 0, ptr %ep, align 4
+  %bm = call i32 @inotify_add_watch(i32 %ifd, ptr @dot, i32 65536)
+  %ebm = load i32, ptr %ep, align 4
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_badmask, i32 %bm, i32 %ebm)
+
+  %c1 = call i32 @close(i32 %ifd)
+  %c2 = call i32 @close(i32 %epfd)
+  %c3 = call i32 @close(i32 %efd)
+  ret i32 0
+}
+
+define i32 @epoll_ctl_null_event() {
+entry:
+  %epfd = call i32 @epoll_create1(i32 0)
+  %efd = call i32 @eventfd(i32 0, i32 0)
+  %r = call i32 @epoll_ctl(i32 %epfd, i32 1, i32 %efd, ptr null)
+  ret i32 0
+}
+
+define i32 @epoll_wait_null_events() {
+entry:
+  %epfd = call i32 @epoll_create1(i32 0)
+  %r = call i32 @epoll_wait(i32 %epfd, ptr null, i32 1, i32 0)
+  ret i32 0
+}
+
+define i32 @epoll_pwait_null_events() {
+entry:
+  %epfd = call i32 @epoll_create1(i32 0)
+  %r = call i32 @epoll_pwait(i32 %epfd, ptr null, i32 1, i32 0, ptr null)
+  ret i32 0
+}
+
+define i32 @eventfd_read_null() {
+entry:
+  %efd = call i32 @eventfd(i32 0, i32 0)
+  %r = call i32 @eventfd_read(i32 %efd, ptr null)
+  ret i32 0
+}
+
+define i32 @timerfd_settime_null_new() {
+entry:
+  %tfd = call i32 @timerfd_create(i32 1, i32 0)
+  %r = call i32 @timerfd_settime(i32 %tfd, i32 0, ptr null, ptr null)
+  ret i32 0
+}
+
+define i32 @timerfd_gettime_null() {
+entry:
+  %tfd = call i32 @timerfd_create(i32 1, i32 0)
+  %r = call i32 @timerfd_gettime(i32 %tfd, ptr null)
+  ret i32 0
+}
+
+define i32 @inotify_add_watch_null_path() {
+entry:
+  %ifd = call i32 @inotify_init()
+  %r = call i32 @inotify_add_watch(i32 %ifd, ptr null, i32 1)
+  ret i32 0
+}

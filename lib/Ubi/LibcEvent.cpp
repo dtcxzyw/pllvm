@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Libc.h"
 
+#include "LibcUB.h"
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
@@ -18,6 +20,7 @@
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/timerfd.h>
+#include <unistd.h>
 #endif
 
 namespace pllvm::ubi {
@@ -44,6 +47,8 @@ constexpr uint32_t GuestTfdCloExec = 0x00080000;
 constexpr uint32_t GuestTfdTimerAbstime = 0x00000001;
 constexpr uint32_t GuestTfdTimerCancelOnSet = 0x00000002;
 constexpr uint32_t GuestEpollCloExec = 0x00080000;
+constexpr uint32_t GuestInAllEvents = 0x00000fff;
+constexpr uint32_t GuestInValidMask = 0xefff | 0xff000000;
 
 constexpr int GuestEpollCtlAdd = 1;
 constexpr int GuestEpollCtlDel = 2;
@@ -106,6 +111,21 @@ static bool verifyGuestRange(ExecutorBase &Exec, const AnyValue &Ptr,
                              bool IsStore) {
   auto Access = Exec.verifyMemAccess(Ptr.asPointer(), Size, Alignment, IsStore);
   return Access.first != nullptr;
+}
+
+static bool checkNonNullArray(const AnyValue &Value, StringRef Function,
+                              StringRef Description, ExecutorBase &Exec,
+                              const llvm::ubi::Context &Ctx) {
+  if (!Value.isPointer()) {
+    Exec.reportImmediateUB()
+        << Function << ": " << Description << " is not a pointer.";
+    return false;
+  }
+  if (isNullPointer(Value, Ctx)) {
+    Exec.reportImmediateUB() << Function << ": null " << Description << ".";
+    return false;
+  }
+  return true;
 }
 
 /// Returns the fields of the target's struct timespec, including the explicit
@@ -283,13 +303,17 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
     return std::nullopt;
 
   enum class Kind {
+    InotifyInit,
     InotifyInit1,
     InotifyAddWatch,
     InotifyRmWatch,
     EventFd,
+    EventFdRead,
+    EventFdWrite,
     TimerFdCreate,
     TimerFdSetTime,
     TimerFdGetTime,
+    EpollCreate,
     EpollCreate1,
     EpollCtl,
     EpollWait,
@@ -300,7 +324,10 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
   FunctionType *FT = CB.getFunctionType();
   StringRef Name = Callee.getName();
 
-  if (Name == "inotify_init1") {
+  if (Name == "inotify_init") {
+    if (matchesSignature(*ABI, FT, CType::Int, {}))
+      Func = Kind::InotifyInit;
+  } else if (Name == "inotify_init1") {
     if (matchesSignature(*ABI, FT, CType::Int, {CType::Int}))
       Func = Kind::InotifyInit1;
   } else if (Name == "inotify_add_watch") {
@@ -313,6 +340,12 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
   } else if (Name == "eventfd") {
     if (matchesSignature(*ABI, FT, CType::Int, {CType::Int, CType::Int}))
       Func = Kind::EventFd;
+  } else if (Name == "eventfd_read") {
+    if (matchesSignature(*ABI, FT, CType::Int, {CType::Int, CType::Ptr}))
+      Func = Kind::EventFdRead;
+  } else if (Name == "eventfd_write") {
+    if (matchesSignature(*ABI, FT, CType::Int, {CType::Int, CType::LongLong}))
+      Func = Kind::EventFdWrite;
   } else if (Name == "timerfd_create") {
     if (matchesSignature(*ABI, FT, CType::Int, {CType::Int, CType::Int}))
       Func = Kind::TimerFdCreate;
@@ -323,6 +356,9 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
   } else if (Name == "timerfd_gettime") {
     if (matchesSignature(*ABI, FT, CType::Int, {CType::Int, CType::Ptr}))
       Func = Kind::TimerFdGetTime;
+  } else if (Name == "epoll_create") {
+    if (matchesSignature(*ABI, FT, CType::Int, {CType::Int}))
+      Func = Kind::EpollCreate;
   } else if (Name == "epoll_create1") {
     if (matchesSignature(*ABI, FT, CType::Int, {CType::Int}))
       Func = Kind::EpollCreate1;
@@ -358,6 +394,15 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
   }
 
   switch (*Func) {
+  case Kind::InotifyInit: {
+    errno = 0;
+    int HostFd = ::inotify_init();
+    if (HostFd < 0) {
+      setErrno(errno);
+      return intResult(-1, Exec);
+    }
+    return intResult(registerFd(HostFd), Exec);
+  }
   case Kind::InotifyInit1: {
     uint32_t Flags = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     int HostFlags;
@@ -374,6 +419,8 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
     return intResult(registerFd(HostFd), Exec);
   }
   case Kind::InotifyAddWatch: {
+    if (!checkNonNullPointer(Args[1], "inotify_add_watch", "path", Exec, Ctx))
+      return AnyValue::poison();
     std::optional<std::string> Path = Exec.readCString(Args[1].asPointer());
     if (!Path)
       return AnyValue::poison();
@@ -384,6 +431,10 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
       return intResult(-1, Exec);
 
     uint32_t Mask = static_cast<uint32_t>(Args[2].asInteger().getZExtValue());
+    if ((Mask & ~GuestInValidMask) != 0 || (Mask & GuestInAllEvents) == 0) {
+      setErrno(ErrnoInvalid);
+      return intResult(-1, Exec);
+    }
     errno = 0;
     int Result = ::inotify_add_watch(*HostFd, Path->c_str(), Mask);
     if (Result < 0) {
@@ -424,6 +475,60 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
     }
     return intResult(registerFd(HostFd), Exec);
   }
+  case Kind::EventFdRead: {
+    std::optional<int> HostFd =
+        getHostFd(static_cast<int>(Args[0].asInteger().getSExtValue()), Exec);
+    if (!HostFd)
+      return intResult(-1, Exec);
+
+    if (!checkNonNullPointer(Args[1], "eventfd_read", "value", Exec, Ctx))
+      return AnyValue::poison();
+    std::optional<CTypeInfo> ValueInfo = ABI->getCType(CType::LongLong);
+    if (!ValueInfo || ValueInfo->Size != sizeof(uint64_t)) {
+      Exec.reportError() << "eventfd_read: unsupported target ABI.";
+      return AnyValue::poison();
+    }
+    if (!verifyGuestRange(Exec, Args[1], sizeof(uint64_t),
+                          llvm::Align(ValueInfo->Align), true))
+      return AnyValue::poison();
+
+    uint64_t Value = 0;
+    errno = 0;
+    ssize_t Result = ::read(*HostFd, &Value, sizeof(Value));
+    if (Result < 0) {
+      setErrno(errno);
+      return intResult(-1, Exec);
+    }
+    if (static_cast<size_t>(Result) != sizeof(Value)) {
+      setErrno(ErrnoInvalid);
+      return intResult(-1, Exec);
+    }
+
+    std::vector<uint8_t> Bytes(sizeof(Value), 0);
+    storeUInt(Bytes, 0, sizeof(Value), Value, ABI->isLittleEndian());
+    if (!storeBytes(Args[1], Bytes, Exec))
+      return AnyValue::poison();
+    return intResult(0, Exec);
+  }
+  case Kind::EventFdWrite: {
+    std::optional<int> HostFd =
+        getHostFd(static_cast<int>(Args[0].asInteger().getSExtValue()), Exec);
+    if (!HostFd)
+      return intResult(-1, Exec);
+
+    uint64_t Value = Args[1].asInteger().getZExtValue();
+    errno = 0;
+    ssize_t Result = ::write(*HostFd, &Value, sizeof(Value));
+    if (Result < 0) {
+      setErrno(errno);
+      return intResult(-1, Exec);
+    }
+    if (static_cast<size_t>(Result) != sizeof(Value)) {
+      setErrno(ErrnoInvalid);
+      return intResult(-1, Exec);
+    }
+    return intResult(0, Exec);
+  }
   case Kind::TimerFdCreate: {
     int ClockId = static_cast<int>(Args[0].asInteger().getSExtValue());
     uint32_t Flags = static_cast<uint32_t>(Args[1].asInteger().getZExtValue());
@@ -459,6 +564,9 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[2], "timerfd_settime", "new value", Exec,
+                             Ctx))
+      return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[2], Layout->Record.Size,
                           llvm::Align(Layout->Record.Align), false))
       return AnyValue::poison();
@@ -468,7 +576,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
     struct itimerspec NewValue = loadGuestItimerspec(*NewBytes, *Layout);
 
-    bool HaveOld = !Args[3].asPointer().isNullPtr(0, Ctx.getDataLayout());
+    bool HaveOld = !isNullPointer(Args[3], Ctx);
     if (HaveOld && !verifyGuestRange(Exec, Args[3], Layout->Record.Size,
                                      llvm::Align(Layout->Record.Align), true))
       return AnyValue::poison();
@@ -500,6 +608,9 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
       return AnyValue::poison();
     }
 
+    if (!checkNonNullPointer(Args[1], "timerfd_gettime", "current value", Exec,
+                             Ctx))
+      return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[1], Layout->Record.Size,
                           llvm::Align(Layout->Record.Align), true))
       return AnyValue::poison();
@@ -515,6 +626,20 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
     if (!storeBytes(Args[1], Bytes, Exec))
       return AnyValue::poison();
     return intResult(0, Exec);
+  }
+  case Kind::EpollCreate: {
+    int Size = static_cast<int>(Args[0].asInteger().getSExtValue());
+    if (Size <= 0) {
+      setErrno(ErrnoInvalid);
+      return intResult(-1, Exec);
+    }
+    errno = 0;
+    int HostFd = ::epoll_create(Size);
+    if (HostFd < 0) {
+      setErrno(errno);
+      return intResult(-1, Exec);
+    }
+    return intResult(registerFd(HostFd), Exec);
   }
   case Kind::EpollCreate1: {
     uint32_t Flags = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
@@ -551,7 +676,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
 
     struct epoll_event HostEvent = {};
     struct epoll_event *HostEventPtr = nullptr;
-    bool NullEvent = Args[3].asPointer().isNullPtr(0, Ctx.getDataLayout());
+    bool NullEvent = isNullPointer(Args[3], Ctx);
     if (!NullEvent) {
       if (!verifyGuestRange(Exec, Args[3], GuestEpollEventSize, llvm::Align(1),
                             false))
@@ -567,6 +692,7 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
       HostEventPtr = &HostEvent;
     } else if (HostOp != EPOLL_CTL_DEL) {
       // Linux requires an event for ADD and MOD.
+      Exec.reportImmediateUB() << "epoll_ctl: null event pointer.";
       return AnyValue::poison();
     }
 
@@ -599,6 +725,8 @@ Libc::callEvent(llvm::Function &Callee, llvm::CallBase &CB,
 
     uint64_t EventBytes =
         static_cast<uint64_t>(MaxEvents) * GuestEpollEventSize;
+    if (!checkNonNullArray(Args[1], Name, "event array", Exec, Ctx))
+      return AnyValue::poison();
     if (!verifyGuestRange(Exec, Args[1], EventBytes, llvm::Align(1), true))
       return AnyValue::poison();
 
