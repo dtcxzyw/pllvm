@@ -1,0 +1,391 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+
+; CHECK: mbstowcs=5,104,111
+; CHECK-NEXT: wcstombs=5,hello
+; CHECK-NEXT: wcstombs-count=5
+; CHECK-NEXT: wcslen=5
+; CHECK-NEXT: wcscmp=0
+; CHECK-NEXT: wcscmp-ne=1
+; CHECK-NEXT: wcschr=108
+; CHECK-NEXT: wcschr-miss=1
+; CHECK-NEXT: wmemcpy=1
+; CHECK-NEXT: wcstol=12345
+; CHECK-NEXT: wcstol-end=20
+; CHECK-NEXT: wcstol-hex=255
+; CHECK-NEXT: wcstoul-trunc=12345
+; CHECK-NEXT: wcstoll=12345
+; CHECK-NEXT: wcstoull-trunc=12345
+; CHECK-NEXT: wcstol-overflow-errno=34
+; CHECK-NEXT: mbrtowc-zero=-2
+; CHECK-NEXT: mbrtowc=1,104
+; CHECK-NEXT: mbrtowc-nul=0,0
+; CHECK-NEXT: wcrtomb=1,104
+; CHECK-NEXT: wcrtomb-invalid=1,84
+; CHECK-NEXT: wcrtomb-null=1
+; CHECK-NEXT: mbsrtowcs=5,1
+; CHECK-NEXT: mbsrtowcs-count=5
+; CHECK-NEXT: mbsrtowcs-partial=3,3
+; CHECK-NEXT: wcsrtombs=5,hello,1
+; CHECK-NEXT: wcsrtombs-partial=3,12
+; CHECK-NEXT: btowc=104,1
+; CHECK-NEXT: wctob=104,1
+; CHECK-NEXT: mbsinit=1,1
+; CHECK-NEXT: wcscpy=1
+; CHECK-NEXT: wcsncpy=1,1
+; CHECK-NEXT: wcsncpy-pad=1,1
+; CHECK-NEXT: wcscat=1
+; CHECK-NEXT: wcsncat=1
+; CHECK-NEXT: wcsncmp=1,1
+; CHECK-NEXT: wcsrchr=108
+; CHECK-NEXT: wcsstr=4
+; CHECK-NEXT: wmemchr=108
+; CHECK-NEXT: wmemchr-miss=1
+; CHECK-NEXT: wmemcmp=1,1
+; CHECK-NEXT: wmemmove=1
+; CHECK-NEXT: wmemset=1
+
+@ascii = private constant [6 x i8] c"hello\00"
+@num = private constant [6 x i32] [i32 49, i32 50, i32 51, i32 52, i32 53, i32 0]
+@hexnum = private constant [5 x i32] [i32 48, i32 120, i32 102, i32 102, i32 0]
+@huge = private constant [21 x i32] [i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 57, i32 0]
+@widehello = private constant [6 x i32] [i32 104, i32 101, i32 108, i32 108, i32 111, i32 0]
+@widehelp = private constant [5 x i32] [i32 104, i32 101, i32 108, i32 112, i32 0]
+@wideworld = private constant [6 x i32] [i32 119, i32 111, i32 114, i32 108, i32 100, i32 0]
+@widello = private constant [5 x i32] [i32 101, i32 108, i32 108, i32 111, i32 0]
+@helloworld = private constant [11 x i32] [i32 104, i32 101, i32 108, i32 108, i32 111, i32 119, i32 111, i32 114, i32 108, i32 100, i32 0]
+@hellowor = private constant [9 x i32] [i32 104, i32 101, i32 108, i32 108, i32 111, i32 119, i32 111, i32 114, i32 0]
+@hhello = private constant [7 x i32] [i32 104, i32 104, i32 101, i32 108, i32 108, i32 111, i32 0]
+@widebuf = global [16 x i32] zeroinitializer
+@widebuf2 = global [16 x i32] zeroinitializer
+@widebuf3 = global [16 x i32] zeroinitializer
+@movebuf = global [16 x i32] zeroinitializer
+@fillbuf = global [4 x i32] zeroinitializer
+@wchar = global i32 0
+@bytebuf = global [4 x i8] zeroinitializer
+@dstbuf = global [32 x i8] zeroinitializer
+@state = global [8 x i8] zeroinitializer
+@srcptr = global ptr null
+@wsrcptr = global ptr null
+@endptr = global ptr null
+
+@fmt_mbstowcs = private constant [21 x i8] c"mbstowcs=%lld,%d,%d\0A\00"
+@fmt_wcstombs = private constant [18 x i8] c"wcstombs=%lld,%s\0A\00"
+@fmt_wcstombs_count = private constant [21 x i8] c"wcstombs-count=%lld\0A\00"
+@fmt_wcslen = private constant [13 x i8] c"wcslen=%lld\0A\00"
+@fmt_wcscmp = private constant [11 x i8] c"wcscmp=%d\0A\00"
+@fmt_wcscmp_ne = private constant [14 x i8] c"wcscmp-ne=%d\0A\00"
+@fmt_wcschr = private constant [11 x i8] c"wcschr=%d\0A\00"
+@fmt_wcschr_miss = private constant [16 x i8] c"wcschr-miss=%d\0A\00"
+@fmt_wmemcpy = private constant [12 x i8] c"wmemcpy=%d\0A\00"
+@fmt_wcstol = private constant [13 x i8] c"wcstol=%lld\0A\00"
+@fmt_wcstol_end = private constant [17 x i8] c"wcstol-end=%lld\0A\00"
+@fmt_wcstol_hex = private constant [17 x i8] c"wcstol-hex=%lld\0A\00"
+@fmt_wcstoul = private constant [18 x i8] c"wcstoul-trunc=%d\0A\00"
+@fmt_wcstoll = private constant [14 x i8] c"wcstoll=%lld\0A\00"
+@fmt_wcstoull = private constant [19 x i8] c"wcstoull-trunc=%d\0A\00"
+@fmt_wcstol_overflow = private constant [26 x i8] c"wcstol-overflow-errno=%d\0A\00"
+@fmt_mbrtowc = private constant [17 x i8] c"mbrtowc=%lld,%d\0A\00"
+@fmt_mbrtowc_nul = private constant [21 x i8] c"mbrtowc-nul=%lld,%d\0A\00"
+@fmt_mbrtowc_zero = private constant [19 x i8] c"mbrtowc-zero=%lld\0A\00"
+@fmt_wcrtomb = private constant [17 x i8] c"wcrtomb=%lld,%d\0A\00"
+@fmt_wcrtomb_invalid = private constant [23 x i8] c"wcrtomb-invalid=%d,%d\0A\00"
+@fmt_wcrtomb_null = private constant [19 x i8] c"wcrtomb-null=%lld\0A\00"
+@fmt_mbsrtowcs = private constant [19 x i8] c"mbsrtowcs=%lld,%d\0A\00"
+@fmt_mbsrtowcs_count = private constant [22 x i8] c"mbsrtowcs-count=%lld\0A\00"
+@fmt_mbsrtowcs_partial = private constant [29 x i8] c"mbsrtowcs-partial=%lld,%lld\0A\00"
+@fmt_wcsrtombs = private constant [22 x i8] c"wcsrtombs=%lld,%s,%d\0A\00"
+@fmt_wcsrtombs_partial = private constant [29 x i8] c"wcsrtombs-partial=%lld,%lld\0A\00"
+@fmt_btowc = private constant [13 x i8] c"btowc=%d,%d\0A\00"
+@fmt_wctob = private constant [13 x i8] c"wctob=%d,%d\0A\00"
+@fmt_mbsinit = private constant [15 x i8] c"mbsinit=%d,%d\0A\00"
+@fmt_wcscpy = private constant [11 x i8] c"wcscpy=%d\0A\00"
+@fmt_wcsncpy = private constant [15 x i8] c"wcsncpy=%d,%d\0A\00"
+@fmt_wcsncpy_pad = private constant [19 x i8] c"wcsncpy-pad=%d,%d\0A\00"
+@fmt_wcscat = private constant [11 x i8] c"wcscat=%d\0A\00"
+@fmt_wcsncat = private constant [12 x i8] c"wcsncat=%d\0A\00"
+@fmt_wcsncmp = private constant [15 x i8] c"wcsncmp=%d,%d\0A\00"
+@fmt_wcsrchr = private constant [12 x i8] c"wcsrchr=%d\0A\00"
+@fmt_wcsstr = private constant [13 x i8] c"wcsstr=%lld\0A\00"
+@fmt_wmemchr = private constant [12 x i8] c"wmemchr=%d\0A\00"
+@fmt_wmemchr_miss = private constant [17 x i8] c"wmemchr-miss=%d\0A\00"
+@fmt_wmemcmp = private constant [15 x i8] c"wmemcmp=%d,%d\0A\00"
+@fmt_wmemmove = private constant [13 x i8] c"wmemmove=%d\0A\00"
+@fmt_wmemset = private constant [12 x i8] c"wmemset=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i64 @mbstowcs(ptr, ptr, i64)
+declare i64 @wcstombs(ptr, ptr, i64)
+declare i64 @wcslen(ptr)
+declare i32 @wcscmp(ptr, ptr)
+declare ptr @wcschr(ptr, i32)
+declare ptr @wmemcpy(ptr, ptr, i64)
+declare i64 @wcstol(ptr, ptr, i32)
+declare i64 @wcstoul(ptr, ptr, i32)
+declare i64 @wcstoll(ptr, ptr, i32)
+declare i64 @wcstoull(ptr, ptr, i32)
+declare i64 @mbrtowc(ptr, ptr, i64, ptr)
+declare i64 @wcrtomb(ptr, i32, ptr)
+declare i64 @mbsrtowcs(ptr, ptr, i64, ptr)
+declare i64 @wcsrtombs(ptr, ptr, i64, ptr)
+declare i32 @btowc(i32)
+declare i32 @wctob(i32)
+declare i32 @mbsinit(ptr)
+declare ptr @wcscpy(ptr, ptr)
+declare ptr @wcsncpy(ptr, ptr, i64)
+declare ptr @wcscat(ptr, ptr)
+declare ptr @wcsncat(ptr, ptr, i64)
+declare i32 @wcsncmp(ptr, ptr, i64)
+declare ptr @wcsrchr(ptr, i32)
+declare ptr @wcsstr(ptr, ptr)
+declare ptr @wmemchr(ptr, i32, i64)
+declare i32 @wmemcmp(ptr, ptr, i64)
+declare ptr @wmemmove(ptr, ptr, i64)
+declare ptr @wmemset(ptr, i32, i64)
+
+define i32 @main() {
+entry:
+  ; Byte-to-wide conversion fills a guest wide string.
+  %n1 = call i64 @mbstowcs(ptr @widebuf, ptr @ascii, i64 16)
+  %w0 = load i32, ptr @widebuf, align 4
+  %wbuf4 = getelementptr [16 x i32], ptr @widebuf, i64 0, i64 4
+  %w4 = load i32, ptr %wbuf4, align 4
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_mbstowcs, i64 %n1, i32 %w0, i32 %w4)
+
+  ; Wide-to-byte conversion writes the ASCII C string back.
+  %n2 = call i64 @wcstombs(ptr @dstbuf, ptr @widehello, i64 32)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_wcstombs, i64 %n2, ptr @dstbuf)
+  %n2b = call i64 @wcstombs(ptr null, ptr @widehello, i64 0)
+  %p2b = call i32 (ptr, ...) @printf(ptr @fmt_wcstombs_count, i64 %n2b)
+
+  %len = call i64 @wcslen(ptr @widehello)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_wcslen, i64 %len)
+
+  %cmp = call i32 @wcscmp(ptr @widehello, ptr @widebuf)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_wcscmp, i32 %cmp)
+  %cmpne = call i32 @wcscmp(ptr @widehello, ptr @wideworld)
+  %cmpneok = icmp ne i32 %cmpne, 0
+  %cmpnei = zext i1 %cmpneok to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_wcscmp_ne, i32 %cmpnei)
+
+  %found = call ptr @wcschr(ptr @widehello, i32 108)
+  %foundval = load i32, ptr %found, align 4
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_wcschr, i32 %foundval)
+  %miss = call ptr @wcschr(ptr @widehello, i32 122)
+  %missnull = icmp eq ptr %miss, null
+  %missi = zext i1 %missnull to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_wcschr_miss, i32 %missi)
+
+  %mcopy = call ptr @wmemcpy(ptr @widebuf2, ptr @widehello, i64 6)
+  %mcmp = call i32 @wcscmp(ptr @widebuf2, ptr @widehello)
+  %mcmpok = icmp eq i32 %mcmp, 0
+  %mcmpi = zext i1 %mcmpok to i32
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_wmemcpy, i32 %mcmpi)
+
+  ; Wide integer conversion reports the first unconverted unit and errno.
+  %l1 = call i64 @wcstol(ptr @num, ptr @endptr, i32 10)
+  %end = load ptr, ptr @endptr, align 8
+  %endaddr = ptrtoint ptr %end to i64
+  %baseaddr = ptrtoint ptr @num to i64
+  %endoff = sub i64 %endaddr, %baseaddr
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_wcstol, i64 %l1)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt_wcstol_end, i64 %endoff)
+  %l2 = call i64 @wcstol(ptr @hexnum, ptr null, i32 16)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt_wcstol_hex, i64 %l2)
+  %ul = call i64 @wcstoul(ptr @num, ptr null, i32 10)
+  %ul32 = trunc i64 %ul to i32
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt_wcstoul, i32 %ul32)
+  %ll = call i64 @wcstoll(ptr @num, ptr null, i32 10)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt_wcstoll, i64 %ll)
+  %ull = call i64 @wcstoull(ptr @num, ptr null, i32 10)
+  %ull32 = trunc i64 %ull to i32
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt_wcstoull, i32 %ull32)
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %ov = call i64 @wcstol(ptr @huge, ptr null, i32 10)
+  %overrno = load i32, ptr %ep, align 4
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt_wcstol_overflow, i32 %overrno)
+
+  ; Single-character conversion uses the C locale byte mapping.
+  %mbrzero = call i64 @mbrtowc(ptr @wchar, ptr @ascii, i64 0, ptr @state)
+  %p15b = call i32 (ptr, ...) @printf(ptr @fmt_mbrtowc_zero, i64 %mbrzero)
+  %mbr = call i64 @mbrtowc(ptr @wchar, ptr @ascii, i64 1, ptr @state)
+  %mbrv = load i32, ptr @wchar, align 4
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt_mbrtowc, i64 %mbr, i32 %mbrv)
+  %asciiend = getelementptr [6 x i8], ptr @ascii, i64 0, i64 5
+  %mbr2 = call i64 @mbrtowc(ptr @wchar, ptr %asciiend, i64 1, ptr @state)
+  %mbr2v = load i32, ptr @wchar, align 4
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt_mbrtowc_nul, i64 %mbr2,
+                                     i32 %mbr2v)
+
+  %wcrt = call i64 @wcrtomb(ptr @bytebuf, i32 104, ptr @state)
+  %b0 = load i8, ptr @bytebuf, align 1
+  %b0z = zext i8 %b0 to i32
+  %p18 = call i32 (ptr, ...) @printf(ptr @fmt_wcrtomb, i64 %wcrt, i32 %b0z)
+  store i32 0, ptr %ep, align 4
+  %wcrtbad = call i64 @wcrtomb(ptr @bytebuf, i32 256, ptr @state)
+  %wcrtbadneg = icmp eq i64 %wcrtbad, -1
+  %wcrtbadi = zext i1 %wcrtbadneg to i32
+  %baderrno = load i32, ptr %ep, align 4
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt_wcrtomb_invalid,
+                                     i32 %wcrtbadi, i32 %baderrno)
+  %wcrtnull = call i64 @wcrtomb(ptr null, i32 104, ptr @state)
+  %p19b = call i32 (ptr, ...) @printf(ptr @fmt_wcrtomb_null, i64 %wcrtnull)
+
+  ; Restartable conversions update the source pointer.
+  store ptr @ascii, ptr @srcptr, align 8
+  %msr = call i64 @mbsrtowcs(ptr @widebuf2, ptr @srcptr, i64 16, ptr @state)
+  %srcnow = load ptr, ptr @srcptr, align 8
+  %srcnull = icmp eq ptr %srcnow, null
+  %srcnulli = zext i1 %srcnull to i32
+  %p20 = call i32 (ptr, ...) @printf(ptr @fmt_mbsrtowcs, i64 %msr,
+                                     i32 %srcnulli)
+  store ptr @ascii, ptr @srcptr, align 8
+  %msrcount = call i64 @mbsrtowcs(ptr null, ptr @srcptr, i64 0, ptr @state)
+  %p21 = call i32 (ptr, ...) @printf(ptr @fmt_mbsrtowcs_count, i64 %msrcount)
+  store ptr @ascii, ptr @srcptr, align 8
+  %mspart = call i64 @mbsrtowcs(ptr @widebuf3, ptr @srcptr, i64 3, ptr @state)
+  %mspnow = load ptr, ptr @srcptr, align 8
+  %mspaddr = ptrtoint ptr %mspnow to i64
+  %mspbase = ptrtoint ptr @ascii to i64
+  %mspoff = sub i64 %mspaddr, %mspbase
+  %p21b = call i32 (ptr, ...) @printf(ptr @fmt_mbsrtowcs_partial, i64 %mspart,
+                                      i64 %mspoff)
+
+  store ptr @widehello, ptr @wsrcptr, align 8
+  %wsr = call i64 @wcsrtombs(ptr @dstbuf, ptr @wsrcptr, i64 32, ptr @state)
+  %wsrcnow = load ptr, ptr @wsrcptr, align 8
+  %wsrcnull = icmp eq ptr %wsrcnow, null
+  %wsrcnulli = zext i1 %wsrcnull to i32
+  %p22 = call i32 (ptr, ...) @printf(ptr @fmt_wcsrtombs, i64 %wsr,
+                                     ptr @dstbuf, i32 %wsrcnulli)
+  store ptr @widehello, ptr @wsrcptr, align 8
+  %wspart = call i64 @wcsrtombs(ptr @dstbuf, ptr @wsrcptr, i64 3, ptr @state)
+  %wspnow = load ptr, ptr @wsrcptr, align 8
+  %wspaddr = ptrtoint ptr %wspnow to i64
+  %wspbase = ptrtoint ptr @widehello to i64
+  %wspoff = sub i64 %wspaddr, %wspbase
+  %p22b = call i32 (ptr, ...) @printf(ptr @fmt_wcsrtombs_partial, i64 %wspart,
+                                      i64 %wspoff)
+
+  %btow = call i32 @btowc(i32 104)
+  %btoweof = call i32 @btowc(i32 -1)
+  %btoweofok = icmp eq i32 %btoweof, -1
+  %btoweofi = zext i1 %btoweofok to i32
+  %p23 = call i32 (ptr, ...) @printf(ptr @fmt_btowc, i32 %btow, i32 %btoweofi)
+
+  %wcto = call i32 @wctob(i32 104)
+  %wctobad = call i32 @wctob(i32 256)
+  %wctobadok = icmp eq i32 %wctobad, -1
+  %wctobadi = zext i1 %wctobadok to i32
+  %p24 = call i32 (ptr, ...) @printf(ptr @fmt_wctob, i32 %wcto, i32 %wctobadi)
+
+  %init1 = call i32 @mbsinit(ptr @state)
+  %init2 = call i32 @mbsinit(ptr null)
+  %p25 = call i32 (ptr, ...) @printf(ptr @fmt_mbsinit, i32 %init1, i32 %init2)
+
+  ; Wide string operations preserve and return guest pointers.
+  call ptr @wcscpy(ptr @widebuf2, ptr @wideworld)
+  %cpycmp = call i32 @wcscmp(ptr @widebuf2, ptr @wideworld)
+  %cpyok = icmp eq i32 %cpycmp, 0
+  %cpyi = zext i1 %cpyok to i32
+  %p26 = call i32 (ptr, ...) @printf(ptr @fmt_wcscpy, i32 %cpyi)
+
+  call ptr @wcsncpy(ptr @widebuf3, ptr @wideworld, i64 3)
+  %ncp0 = load i32, ptr @widebuf3, align 4
+  %ncp3p = getelementptr [16 x i32], ptr @widebuf3, i64 0, i64 3
+  %ncp3 = load i32, ptr %ncp3p, align 4
+  %ncp0ok = icmp eq i32 %ncp0, 119
+  %ncp3ok = icmp eq i32 %ncp3, 0
+  %ncp0i = zext i1 %ncp0ok to i32
+  %ncp3i = zext i1 %ncp3ok to i32
+  %p27 = call i32 (ptr, ...) @printf(ptr @fmt_wcsncpy, i32 %ncp0i, i32 %ncp3i)
+  call ptr @wcsncpy(ptr @widebuf3, ptr @wideworld, i64 8)
+  %ncp5p = getelementptr [16 x i32], ptr @widebuf3, i64 0, i64 5
+  %ncp5 = load i32, ptr %ncp5p, align 4
+  %ncp7p = getelementptr [16 x i32], ptr @widebuf3, i64 0, i64 7
+  %ncp7 = load i32, ptr %ncp7p, align 4
+  %ncp5ok = icmp eq i32 %ncp5, 0
+  %ncp7ok = icmp eq i32 %ncp7, 0
+  %ncp5i = zext i1 %ncp5ok to i32
+  %ncp7i = zext i1 %ncp7ok to i32
+  %p27b = call i32 (ptr, ...) @printf(ptr @fmt_wcsncpy_pad, i32 %ncp5i,
+                                      i32 %ncp7i)
+
+  call ptr @wcscpy(ptr @widebuf, ptr @widehello)
+  call ptr @wcscat(ptr @widebuf, ptr @wideworld)
+  %catcmp = call i32 @wcscmp(ptr @widebuf, ptr @helloworld)
+  %catok = icmp eq i32 %catcmp, 0
+  %cati = zext i1 %catok to i32
+  %p28 = call i32 (ptr, ...) @printf(ptr @fmt_wcscat, i32 %cati)
+
+  call ptr @wcscpy(ptr @widebuf, ptr @widehello)
+  call ptr @wcsncat(ptr @widebuf, ptr @wideworld, i64 3)
+  %ncatcmp = call i32 @wcscmp(ptr @widebuf, ptr @hellowor)
+  %ncatok = icmp eq i32 %ncatcmp, 0
+  %ncati = zext i1 %ncatok to i32
+  %p29 = call i32 (ptr, ...) @printf(ptr @fmt_wcsncat, i32 %ncati)
+
+  %ncmpeq = call i32 @wcsncmp(ptr @widehello, ptr @widehelp, i64 3)
+  %ncmpeqok = icmp eq i32 %ncmpeq, 0
+  %ncmpeqi = zext i1 %ncmpeqok to i32
+  %ncmpne = call i32 @wcsncmp(ptr @widehello, ptr @widehelp, i64 4)
+  %ncmpneok = icmp ne i32 %ncmpne, 0
+  %ncmpnei = zext i1 %ncmpneok to i32
+  %p30 = call i32 (ptr, ...) @printf(ptr @fmt_wcsncmp, i32 %ncmpeqi,
+                                     i32 %ncmpnei)
+
+  %rchr = call ptr @wcsrchr(ptr @widehello, i32 108)
+  %rchrval = load i32, ptr %rchr, align 4
+  %p31 = call i32 (ptr, ...) @printf(ptr @fmt_wcsrchr, i32 %rchrval)
+
+  %sub = call ptr @wcsstr(ptr @widehello, ptr @widello)
+  %subaddr = ptrtoint ptr %sub to i64
+  %hayaddr = ptrtoint ptr @widehello to i64
+  %suboff = sub i64 %subaddr, %hayaddr
+  %p32 = call i32 (ptr, ...) @printf(ptr @fmt_wcsstr, i64 %suboff)
+
+  %wm = call ptr @wmemchr(ptr @widehello, i32 108, i64 6)
+  %wmval = load i32, ptr %wm, align 4
+  %p33 = call i32 (ptr, ...) @printf(ptr @fmt_wmemchr, i32 %wmval)
+  %wmmiss = call ptr @wmemchr(ptr @widehello, i32 122, i64 6)
+  %wmmissn = icmp eq ptr %wmmiss, null
+  %wmmissi = zext i1 %wmmissn to i32
+  %p34 = call i32 (ptr, ...) @printf(ptr @fmt_wmemchr_miss, i32 %wmmissi)
+
+  %wceq = call i32 @wmemcmp(ptr @widehello, ptr @widehello, i64 6)
+  %wceqok = icmp eq i32 %wceq, 0
+  %wceqi = zext i1 %wceqok to i32
+  %wcne = call i32 @wmemcmp(ptr @widehello, ptr @widehelp, i64 4)
+  %wcneok = icmp ne i32 %wcne, 0
+  %wcnei = zext i1 %wcneok to i32
+  %p35 = call i32 (ptr, ...) @printf(ptr @fmt_wmemcmp, i32 %wceqi, i32 %wcnei)
+
+  call ptr @wcscpy(ptr @movebuf, ptr @widehello)
+  %mmdst = getelementptr [16 x i32], ptr @movebuf, i64 0, i64 1
+  call ptr @wmemmove(ptr %mmdst, ptr @movebuf, i64 5)
+  %mmcmp = call i32 @wcscmp(ptr @movebuf, ptr @hhello)
+  %mmok = icmp eq i32 %mmcmp, 0
+  %mmi = zext i1 %mmok to i32
+  %p36 = call i32 (ptr, ...) @printf(ptr @fmt_wmemmove, i32 %mmi)
+
+  call ptr @wmemset(ptr @fillbuf, i32 120, i64 3)
+  %f0 = load i32, ptr @fillbuf, align 4
+  %f1p = getelementptr [4 x i32], ptr @fillbuf, i64 0, i64 1
+  %f1 = load i32, ptr %f1p, align 4
+  %f2p = getelementptr [4 x i32], ptr @fillbuf, i64 0, i64 2
+  %f2 = load i32, ptr %f2p, align 4
+  %f3p = getelementptr [4 x i32], ptr @fillbuf, i64 0, i64 3
+  %f3 = load i32, ptr %f3p, align 4
+  %f0ok = icmp eq i32 %f0, 120
+  %f1ok = icmp eq i32 %f1, 120
+  %f2ok = icmp eq i32 %f2, 120
+  %f3ok = icmp eq i32 %f3, 0
+  %f01 = and i1 %f0ok, %f1ok
+  %f23 = and i1 %f2ok, %f3ok
+  %fall = and i1 %f01, %f23
+  %fi = zext i1 %fall to i32
+  %p37 = call i32 (ptr, ...) @printf(ptr @fmt_wmemset, i32 %fi)
+
+  ret i32 0
+}
