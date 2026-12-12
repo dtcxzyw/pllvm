@@ -8,6 +8,7 @@
 ; RUN: %not %pllvm --ubi --ubi-entry strftime_buffer_null %s -- 2>&1 | %FileCheck %s --check-prefix=STRFTIME_BUFFER
 ; RUN: %not %pllvm --ubi --ubi-entry strftime_format_null %s -- 2>&1 | %FileCheck %s --check-prefix=STRFTIME_FORMAT
 ; RUN: %not %pllvm --ubi --ubi-entry strftime_time_null %s -- 2>&1 | %FileCheck %s --check-prefix=STRFTIME_TIME
+; RUN: %not %pllvm --ubi --ubi-entry strftime_bad_format %s -- 2>&1 | %FileCheck %s --check-prefix=STRFTIME_FORMAT_BAD
 
 ; OK: 1970-01-01
 ; OK-NEXT: 86400
@@ -21,6 +22,7 @@
 ; STRFTIME_BUFFER: UB: strftime: null buffer pointer.
 ; STRFTIME_FORMAT: UB: strftime: null format pointer.
 ; STRFTIME_TIME: UB: strftime: null time pointer.
+; STRFTIME_FORMAT_BAD: UB: strftime: invalid conversion specifier '%Q'.
 
 %struct.tm = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i64, ptr }
 
@@ -29,6 +31,7 @@
 @day2 = global %struct.tm zeroinitializer, align 8
 @buf = global [32 x i8] zeroinitializer, align 8
 @datefmt = private constant [9 x i8] c"%Y-%m-%d\00"
+@badfmt = private constant [3 x i8] c"%Q\00"
 @fmt_i64 = private constant [6 x i8] c"%lld\0A\00"
 @fmt_zero = private constant [9 x i8] c"zero=%d\0A\00"
 
@@ -111,5 +114,12 @@ entry:
 define i32 @strftime_time_null() {
 entry:
   %n = call i64 @strftime(ptr @buf, i64 8, ptr @datefmt, ptr null)
+  ret i32 0
+}
+
+define i32 @strftime_bad_format() {
+entry:
+  %tm = call ptr @gmtime(ptr @epoch)
+  %n = call i64 @strftime(ptr @buf, i64 8, ptr @badfmt, ptr %tm)
   ret i32 0
 }

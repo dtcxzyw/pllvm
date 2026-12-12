@@ -751,6 +751,8 @@ std::optional<AnyValue> Libc::strftime(ArrayRef<AnyValue> Args,
   auto Format = Exec.readCString(Args[2].asPointer());
   if (!Format)
     return AnyValue::poison();
+  if (!checkStrftimeFormat(*Format, "strftime", Exec))
+    return AnyValue::poison();
 
   auto [TmObj, TmOffset] =
       Exec.verifyMemAccess(Args[3].asPointer(), Layout->Record.Size,

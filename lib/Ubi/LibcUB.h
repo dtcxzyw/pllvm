@@ -42,6 +42,11 @@ bool checkCTypeArgument(const llvm::ubi::AnyValue &Value,
                         llvm::StringRef Function,
                         llvm::ubi::ExecutorBase &Exec);
 
+/// Reports immediate UB if \p Format contains a conversion specification that
+/// strftime and wcsftime do not define.
+bool checkStrftimeFormat(llvm::StringRef Format, llvm::StringRef Function,
+                         llvm::ubi::ExecutorBase &Exec);
+
 /// Reports immediate UB if the absolute value of \p Value is not representable
 /// in a signed integer of \p Bits bits.
 bool checkAbsoluteValue(const llvm::ubi::AnyValue &Value, unsigned Bits,

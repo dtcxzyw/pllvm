@@ -74,6 +74,49 @@ bool checkCTypeArgument(const AnyValue &Value, StringRef Function,
   return false;
 }
 
+bool checkStrftimeFormat(StringRef Format, StringRef Function,
+                         ExecutorBase &Exec) {
+  for (size_t I = 0; I != Format.size(); ++I) {
+    if (Format[I] != '%')
+      continue;
+    if (++I == Format.size()) {
+      Exec.reportImmediateUB() << Function << ": format string ends with '%'.";
+      return false;
+    }
+
+    char Conversion = Format[I];
+    if (Conversion == 'E' || Conversion == 'O') {
+      char Modifier = Conversion;
+      if (++I == Format.size()) {
+        Exec.reportImmediateUB()
+            << Function << ": format string ends after '%" << Modifier << "'.";
+        return false;
+      }
+      Conversion = Format[I];
+      StringRef Allowed =
+          Modifier == 'E' ? StringRef("cCxXyY") : StringRef("deHImMSuUVwWy");
+      if (Allowed.contains(Conversion))
+        continue;
+      Exec.reportImmediateUB()
+          << Function << ": invalid conversion specifier '%" << Modifier
+          << Conversion << "'.";
+      return false;
+    }
+
+    if (StringRef("aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%").contains(Conversion))
+      continue;
+    // GNU extensions accepted by the target C library.
+    if (Conversion == 'k' || Conversion == 'l' || Conversion == 's' ||
+        Conversion == 'P' || Conversion == '+')
+      continue;
+
+    Exec.reportImmediateUB() << Function << ": invalid conversion specifier '%"
+                             << Conversion << "'.";
+    return false;
+  }
+  return true;
+}
+
 bool checkAbsoluteValue(const AnyValue &Value, unsigned Bits,
                         StringRef Function, ExecutorBase &Exec) {
   APInt C = Value.asInteger().sextOrTrunc(Bits);
