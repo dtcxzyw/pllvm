@@ -663,6 +663,10 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
     }
 
     char Specifier = Format[I++];
+    if (Specifier == '$') {
+      Exec.reportError() << "printf: positional arguments are not supported.";
+      return std::nullopt;
+    }
     if (Specifier == '%') {
       Exec.reportImmediateUB()
           << "printf: '%' conversion does not allow modifiers.";
