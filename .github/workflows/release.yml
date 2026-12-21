@@ -60,20 +60,26 @@ jobs:
             -Uri "https://api.github.com/repos/llvm/llvm-project/releases?per_page=100" `
             -Headers $headers
           $line = [regex]::Escape($env:LLVM_VERSION)
+          # The official release MSI is built with LLVM_INSTALL_TOOLCHAIN_ONLY,
+          # so it has no headers, libraries, CMake package files, or
+          # llvm-config. The full release archive is the development SDK.
           $version = $releases |
             Where-Object {
               -not $_.draft -and -not $_.prerelease -and
               $_.tag_name -match "^llvmorg-$line\.\d+\.\d+$"
             } |
+            Sort-Object { [version]($_.tag_name -replace '^llvmorg-', '') } `
+              -Descending |
+            Where-Object {
+              $candidate = $_.tag_name -replace '^llvmorg-', ''
+              $archive = "clang+llvm-$candidate-x86_64-pc-windows-msvc.tar.xz"
+              @($_.assets | ForEach-Object { $_.name }) -contains $archive
+            } |
             ForEach-Object { $_.tag_name -replace '^llvmorg-', '' } |
-            Sort-Object { [version]$_ } -Descending |
             Select-Object -First 1
           if (-not $version) {
-            throw "no released LLVM $env:LLVM_VERSION build found"
+            throw "no released LLVM $env:LLVM_VERSION Windows archive found"
           }
-          # The official release MSI is built with LLVM_INSTALL_TOOLCHAIN_ONLY,
-          # so it has no headers, libraries, CMake package files, or
-          # llvm-config. The full release archive is the development SDK.
           $archive = "clang+llvm-$version-x86_64-pc-windows-msvc.tar.xz"
           $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archive"
           Write-Host "Using LLVM $version from $url"
