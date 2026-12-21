@@ -90,9 +90,6 @@ private:
                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> callInet(Function &Callee, CallBase &CB,
                                    ArrayRef<AnyValue> Args, ExecutorBase &Exec);
-  std::optional<AnyValue> callStdioVa(Function &Callee, CallBase &CB,
-                                      ArrayRef<AnyValue> Args,
-                                      ExecutorBase &Exec);
   std::optional<AnyValue> callUnistd(Function &Callee, CallBase &CB,
                                      ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec);

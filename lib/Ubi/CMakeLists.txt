@@ -51,7 +51,6 @@ add_library(pllvmUbi STATIC
   LibcSignal.cpp
   LibcSocket.cpp
   LibcStat.cpp
-  LibcStdioVa.cpp
   LibcSystem.cpp
   LibcString.cpp
   LibcSyslog.cpp

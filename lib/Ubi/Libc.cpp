@@ -1702,8 +1702,6 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     return Result;
   if (std::optional<AnyValue> Result = callInet(Callee, CB, Args, Exec))
     return Result;
-  if (std::optional<AnyValue> Result = callStdioVa(Callee, CB, Args, Exec))
-    return Result;
   if (std::optional<AnyValue> Result = callUnistd(Callee, CB, Args, Exec))
     return Result;
   if (std::optional<AnyValue> Result = callScanf(Callee, CB, Args, Exec))
