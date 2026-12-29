@@ -5,13 +5,10 @@
 // The guest format string is interpreted here and every destination is a guest
 // pointer that is checked and written through the interpreter's memory
 // interface. Guest pointers are never passed to the host's scanf.
-//
-// vscanf, vfscanf, and vsscanf are not handled because the interpreter does
-// not model guest va_list objects; calls to them stay unavailable and fall
-// through to the unsupported-call path.
 #include "Libc.h"
 
 #include "LibcUB.h"
+#include "VaList.h"
 
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
@@ -43,7 +40,7 @@ using namespace llvm::ubi;
 
 namespace {
 
-enum class ScanfOp { Scanf, Fscanf, Sscanf };
+enum class ScanfOp { Scanf, Fscanf, Sscanf, VScanf, VFscanf, VSscanf };
 
 struct ScanfProto {
   StringLiteral Name;
@@ -51,11 +48,16 @@ struct ScanfProto {
   CType Return;
   ArrayRef<CType> Params;
   bool C23;
+  bool IsVarArg = true;
+  bool HasVAList = false;
 };
 
 const CType FormatParams[] = {CType::Ptr};
 const CType StreamFormatParams[] = {CType::Ptr, CType::Ptr};
 const CType StringFormatParams[] = {CType::Ptr, CType::Ptr};
+const CType VFormatParams[] = {CType::Ptr, CType::Ptr};
+const CType VStreamFormatParams[] = {CType::Ptr, CType::Ptr, CType::Ptr};
+const CType VStringFormatParams[] = {CType::Ptr, CType::Ptr, CType::Ptr};
 
 const ScanfProto ScanfProtos[] = {
     {"scanf", ScanfOp::Scanf, CType::Int, FormatParams, false},
@@ -67,6 +69,23 @@ const ScanfProto ScanfProtos[] = {
     {"sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams, false},
     {"__isoc99_sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams, false},
     {"__isoc23_sscanf", ScanfOp::Sscanf, CType::Int, StringFormatParams, true},
+    {"vscanf", ScanfOp::VScanf, CType::Int, VFormatParams, false, false, true},
+    {"__isoc99_vscanf", ScanfOp::VScanf, CType::Int, VFormatParams, false,
+     false, true},
+    {"__isoc23_vscanf", ScanfOp::VScanf, CType::Int, VFormatParams, true, false,
+     true},
+    {"vfscanf", ScanfOp::VFscanf, CType::Int, VStreamFormatParams, false, false,
+     true},
+    {"__isoc99_vfscanf", ScanfOp::VFscanf, CType::Int, VStreamFormatParams,
+     false, false, true},
+    {"__isoc23_vfscanf", ScanfOp::VFscanf, CType::Int, VStreamFormatParams,
+     true, false, true},
+    {"vsscanf", ScanfOp::VSscanf, CType::Int, VStringFormatParams, false, false,
+     true},
+    {"__isoc99_vsscanf", ScanfOp::VSscanf, CType::Int, VStringFormatParams,
+     false, false, true},
+    {"__isoc23_vsscanf", ScanfOp::VSscanf, CType::Int, VStringFormatParams,
+     true, false, true},
 };
 
 enum class ScanResult { Success, MatchingFailure, InputFailure };
@@ -157,17 +176,33 @@ struct IntTarget {
 
 } // namespace
 
+static bool isArmVAListAggregate(const TargetABI &ABI, Type *Ty) {
+  auto *AT = dyn_cast<ArrayType>(Ty);
+  if (!AT || AT->getNumElements() != 1)
+    return false;
+  auto *IT = dyn_cast<IntegerType>(AT->getElementType());
+  if (!IT)
+    return false;
+  std::optional<CTypeInfo> Ptr = ABI.getCType(CType::Ptr);
+  return Ptr && IT->getBitWidth() == Ptr->Size * 8;
+}
+
 static bool matchesProto(const TargetABI &ABI, const ScanfProto &Proto,
-                         FunctionType *FT) {
+                         FunctionType *FT, bool AllowArmVAList) {
   if (!ABI.matches(Proto.Return, FT->getReturnType()))
     return false;
-  if (!FT->isVarArg())
+  if (FT->isVarArg() != Proto.IsVarArg)
     return false;
   if (FT->getNumParams() != Proto.Params.size())
     return false;
-  for (unsigned I = 0; I != Proto.Params.size(); ++I)
-    if (!ABI.matches(Proto.Params[I], FT->getParamType(I)))
+  for (unsigned I = 0; I != Proto.Params.size(); ++I) {
+    Type *ParamTy = FT->getParamType(I);
+    if (AllowArmVAList && Proto.HasVAList && I + 1 == Proto.Params.size() &&
+        Proto.Params[I] == CType::Ptr && isArmVAListAggregate(ABI, ParamTy))
+      continue;
+    if (!ABI.matches(Proto.Params[I], ParamTy))
       return false;
+  }
   return true;
 }
 
@@ -565,6 +600,51 @@ static bool takeDestination(ArrayRef<AnyValue> Args, unsigned &ArgIndex,
   return true;
 }
 
+/// Fetches scanf destination pointers either from the call's argument list or
+/// from a guest va_list, depending on the scanf entry point.
+namespace {
+
+class DestinationReader {
+public:
+  DestinationReader(ArrayRef<AnyValue> Args, unsigned FirstDest,
+                    ExecutorBase &Exec)
+      : Args(Args), ArgIndex(FirstDest), Exec(Exec) {}
+  DestinationReader(VaListReader &Reader, ExecutorBase &Exec)
+      : Reader(&Reader), Exec(Exec) {}
+
+  bool take(AnyValue &Dest) {
+    if (!Reader)
+      return takeDestination(Args, ArgIndex, Dest, Exec);
+    Type *PtrTy = PointerType::get(Exec.getContext().getContext(), 0);
+    std::optional<AnyValue> Value = Reader->consume(PtrTy, /*NoUndef=*/true);
+    if (!Value)
+      return false;
+    Dest = std::move(*Value);
+    if (Dest.isPoison()) {
+      Exec.reportImmediateUB() << "scanf: poison destination argument.";
+      return false;
+    }
+    if (!Dest.isPointer()) {
+      Exec.reportImmediateUB()
+          << "scanf: destination argument is not a pointer.";
+      return false;
+    }
+    if (isNullPointer(Dest, Exec.getContext())) {
+      Exec.reportImmediateUB() << "scanf: destination argument is null.";
+      return false;
+    }
+    return true;
+  }
+
+private:
+  ArrayRef<AnyValue> Args;
+  unsigned ArgIndex = 0;
+  VaListReader *Reader = nullptr;
+  ExecutorBase &Exec;
+};
+
+} // namespace
+
 static bool storeInteger(Context &Ctx, ExecutorBase &Exec, const AnyValue &Dest,
                          uint64_t Value, const IntTarget &Target) {
   if (Target.Bits == 0 || Target.Bits % 8 != 0) {
@@ -681,9 +761,8 @@ static bool storeWideText(Context &Ctx, ExecutorBase &Exec,
 
 static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
                                    ExecutorBase &Exec, ScanSource &Src,
-                                   StringRef Format, ArrayRef<AnyValue> Args,
-                                   unsigned FirstDest, bool C23) {
-  unsigned ArgIndex = FirstDest;
+                                   StringRef Format,
+                                   DestinationReader &Destinations, bool C23) {
   unsigned Assigned = 0;
   size_t I = 0;
 
@@ -818,7 +897,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Suppress)
         break;
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       bool Signed = Conversion == 'd' || Conversion == 'i';
       std::optional<IntTarget> Target =
@@ -841,7 +920,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Suppress)
         break;
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       if (!storePointer(Ctx, Exec, Dest, Value))
         return std::nullopt;
@@ -867,7 +946,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Suppress)
         break;
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       if (!storeFloat(Ctx, Exec, Dest, Value, Len, ABI))
         return std::nullopt;
@@ -889,7 +968,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Suppress)
         break;
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       if (Wide) {
         if (!storeWideText(Ctx, Exec, Dest, Chars, false))
@@ -921,7 +1000,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Suppress)
         break;
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       if (Wide) {
         if (!storeWideText(Ctx, Exec, Dest, Text, true))
@@ -954,7 +1033,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (Suppress)
         break;
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       if (Wide) {
         if (!storeWideText(Ctx, Exec, Dest, Text, true))
@@ -973,7 +1052,7 @@ static std::optional<int> runScanf(const TargetABI &ABI, Context &Ctx,
       if (HasWidth)
         return Malformed("field width is not supported for '%n'.");
       AnyValue Dest;
-      if (!takeDestination(Args, ArgIndex, Dest, Exec))
+      if (!Destinations.take(Dest))
         return std::nullopt;
       std::optional<IntTarget> Target =
           getIntTarget(ABI, Ctx.getDataLayout(), Len, true);
@@ -1001,11 +1080,14 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
   if (!ABI)
     return std::nullopt;
 
+  std::optional<VaListABI> ABIKind = getVaListABI(Exec.getContext());
+  bool AllowArmVAList = ABIKind && *ABIKind == VaListABI::ARM32AAPCS;
   const ScanfProto *Proto = nullptr;
   for (const ScanfProto &Candidate : ScanfProtos) {
     if (Candidate.Name != Callee.getName())
       continue;
-    if (matchesProto(*ABI, Candidate, Callee.getFunctionType())) {
+    if (matchesProto(*ABI, Candidate, Callee.getFunctionType(),
+                     AllowArmVAList)) {
       Proto = &Candidate;
       break;
     }
@@ -1016,8 +1098,14 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
   if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
     return Poison;
 
+  bool IsVaListOp = Proto->Op == ScanfOp::VScanf ||
+                    Proto->Op == ScanfOp::VFscanf ||
+                    Proto->Op == ScanfOp::VSscanf;
   unsigned FormatArg =
-      (Proto->Op == ScanfOp::Sscanf || Proto->Op == ScanfOp::Fscanf) ? 1 : 0;
+      (Proto->Op == ScanfOp::Sscanf || Proto->Op == ScanfOp::Fscanf ||
+       Proto->Op == ScanfOp::VSscanf || Proto->Op == ScanfOp::VFscanf)
+          ? 1
+          : 0;
   if (FormatArg >= Args.size()) {
     Exec.reportImmediateUB() << "scanf: missing format argument.";
     return AnyValue::poison();
@@ -1034,16 +1122,19 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
   std::unique_ptr<ScanSource> Src;
   switch (Proto->Op) {
   case ScanfOp::Scanf:
+  case ScanfOp::VScanf:
     Src = std::make_unique<ScanSource>(stdin);
     break;
-  case ScanfOp::Fscanf: {
+  case ScanfOp::Fscanf:
+  case ScanfOp::VFscanf: {
     std::FILE *File = getFile(Args[0], Exec);
     if (!File)
       return AnyValue::poison();
     Src = std::make_unique<ScanSource>(File);
     break;
   }
-  case ScanfOp::Sscanf: {
+  case ScanfOp::Sscanf:
+  case ScanfOp::VSscanf: {
     if (!checkNonNullPointer(Args[0], Proto->Name, "input string", Exec,
                              Exec.getContext()))
       return AnyValue::poison();
@@ -1055,8 +1146,51 @@ std::optional<AnyValue> Libc::callScanf(Function &Callee, CallBase &CB,
   }
   }
 
+  std::unique_ptr<VaListReader> VaReader;
+  std::unique_ptr<DestinationReader> Destinations;
+  if (IsVaListOp) {
+    if (!ABIKind) {
+      Exec.reportError() << Proto->Name
+                         << ": unsupported target ABI for va_list.";
+      return AnyValue::poison();
+    }
+    unsigned ApArg = Proto->Op == ScanfOp::VScanf ? 1 : 2;
+    if (ApArg >= Args.size()) {
+      Exec.reportImmediateUB() << "scanf: missing va_list argument.";
+      return AnyValue::poison();
+    }
+    AnyValue VAPtrArg = Args[ApArg];
+    if (!VAPtrArg.isPointer()) {
+      if (!AllowArmVAList || !VAPtrArg.isAggregate() ||
+          VAPtrArg.asAggregate().size() != 1 ||
+          !VAPtrArg.asAggregate()[0].isInteger()) {
+        Exec.reportError() << Proto->Name << ": unsupported va_list argument.";
+        return AnyValue::poison();
+      }
+      const AnyValue &Bits = VAPtrArg.asAggregate()[0];
+      if (Bits.isPoison()) {
+        Exec.reportImmediateUB() << Proto->Name << ": poison va_list argument.";
+        return AnyValue::poison();
+      }
+      unsigned PtrBits = Ctx.getDataLayout().getPointerSizeInBits(0);
+      APInt Address = Bits.asInteger().zextOrTrunc(PtrBits);
+      VAPtrArg = AnyValue(Pointer(Ctx.getWildcardProvenance(), Address));
+    }
+    bool DirectValue = *ABIKind == VaListABI::I386SysV ||
+                       *ABIKind == VaListABI::ARM32AAPCS ||
+                       *ABIKind == VaListABI::RISCV;
+    VaReader = std::make_unique<VaListReader>(Exec, Proto->Name, *ABIKind,
+                                              VAPtrArg, DirectValue);
+    if (!VaReader->isValid())
+      return AnyValue::poison();
+    Destinations = std::make_unique<DestinationReader>(*VaReader, Exec);
+  } else {
+    Destinations =
+        std::make_unique<DestinationReader>(Args, FormatArg + 1, Exec);
+  }
+
   std::optional<int> Result =
-      runScanf(*ABI, Ctx, Exec, *Src, *Format, Args, FormatArg + 1, Proto->C23);
+      runScanf(*ABI, Ctx, Exec, *Src, *Format, *Destinations, Proto->C23);
   Src->flush();
   if (!Result)
     return AnyValue::poison();

@@ -3,6 +3,7 @@
 
 #include "Libc.h"
 #include "Runtime.h"
+#include "VaList.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
@@ -12,6 +13,7 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/Error.h"
@@ -145,6 +147,61 @@ public:
                                          ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) override {
     return Runtime.call(Callee, CB, Args, Exec);
+  }
+
+  std::optional<AnyValue> onVAArg(VAArgInst &I, const AnyValue &VAPtr,
+                                  ExecutorBase &Exec) override {
+    if (std::optional<AnyValue> Result = readVaArg(I, VAPtr, Exec))
+      return Result;
+    return AnyValue::getPoisonValue(Exec.getContext(), I.getType());
+  }
+
+  std::optional<AnyValue> onUnsupportedIntrinsic(CallBase &CB,
+                                                 ArrayRef<AnyValue> Args,
+                                                 ExecutorBase &Exec) override {
+    switch (CB.getIntrinsicID()) {
+    case Intrinsic::vastart:
+      if (Args.empty()) {
+        Exec.reportError() << "va_start: missing va_list pointer argument.";
+        return AnyValue();
+      }
+      initializeVaList(Exec, Args[0]);
+      return AnyValue();
+    case Intrinsic::vaend:
+      if (Args.empty()) {
+        Exec.reportError() << "va_end: missing va_list pointer argument.";
+        return AnyValue();
+      }
+      endVaList(Exec, Args[0]);
+      return AnyValue();
+    case Intrinsic::vacopy:
+      if (Args.size() < 2) {
+        Exec.reportError() << "va_copy: missing va_list pointer argument.";
+        return AnyValue();
+      }
+      copyVaList(Exec, Args[0], Args[1]);
+      return AnyValue();
+    case Intrinsic::ptrmask: {
+      if (Args.size() < 2) {
+        Exec.reportError() << "ptrmask: missing operands.";
+        return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+      }
+      if (Args[0].isPoison() || Args[1].isPoison())
+        return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+      if (!Args[0].isPointer() || !Args[1].isInteger()) {
+        Exec.reportError() << "ptrmask: invalid operands.";
+        return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+      }
+      const Pointer &Ptr = Args[0].asPointer();
+      APInt Mask = Args[1].asInteger();
+      const APInt &Address = Ptr.address();
+      if (Mask.getBitWidth() != Address.getBitWidth())
+        Mask = Mask.zextOrTrunc(Address.getBitWidth());
+      return AnyValue(Ptr.getWithNewAddr(Address & Mask));
+    }
+    default:
+      return std::nullopt;
+    }
   }
 
 private:

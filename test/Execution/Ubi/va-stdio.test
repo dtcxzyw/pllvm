@@ -1,0 +1,15 @@
+; RUN: %clang -target x86_64-unknown-linux-gnu -O2 -fno-builtin -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/va-stdio.cpp -o %t.x86_64.ll
+; RUN: %pllvm --ubi %t.x86_64.ll | %FileCheck %s
+; RUN: %clang -target i386-unknown-linux-gnu -O2 -fno-builtin -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/va-stdio.cpp -o %t.i386.ll
+; RUN: %pllvm --ubi %t.i386.ll | %FileCheck %s
+; RUN: %clang -target aarch64-unknown-linux-gnu -O2 -fno-builtin -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/va-stdio.cpp -o %t.aarch64.ll
+; RUN: %pllvm --ubi %t.aarch64.ll | %FileCheck %s
+; RUN: %clang -target riscv64-unknown-linux-gnu -O2 -fno-builtin -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/va-stdio.cpp -o %t.riscv64.ll
+; RUN: %pllvm --ubi %t.riscv64.ll | %FileCheck %s
+; RUN: %clang -target armv7-unknown-linux-gnueabihf -O2 -fno-builtin -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/va-stdio.cpp -o %t.arm.ll
+; RUN: %pllvm --ubi %t.arm.ll | %FileCheck %s
+
+; CHECK: sum=10 dsum=7.0 ld=3.75 vc=20 pair=7,2.5 sn=10 buf=[42 hi 3.50] scan=3,12,34,1.5
+; CHECK-NEXT: vsn=8 [vs 9 1.5]
+; CHECK-NEXT: vp 5 ok
+; CHECK-NEXT: vp_ret=8

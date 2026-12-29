@@ -1,0 +1,62 @@
+; RUN: %not %pllvm --ubi --ubi-entry poison_start %s -- 2>&1 | %FileCheck %s --check-prefix=POISONSTART
+; RUN: %not %pllvm --ubi --ubi-entry nonvararg_start %s -- 2>&1 | %FileCheck %s --check-prefix=NONVARARG
+; RUN: %not %pllvm --ubi --ubi-entry poison_end %s -- 2>&1 | %FileCheck %s --check-prefix=POISONEND
+; RUN: %not %pllvm --ubi --ubi-entry poison_copy %s -- 2>&1 | %FileCheck %s --check-prefix=POISONCOPY
+; RUN: %not %pllvm --ubi --ubi-entry poison_arg %s -- 2>&1 | %FileCheck %s --check-prefix=POISONARG
+; RUN: %not %pllvm --ubi --ubi-entry malformed_arg %s -- 2>&1 | %FileCheck %s --check-prefix=MALFORMED
+
+; POISONSTART: UB: va_start: poison va_list pointer.
+; NONVARARG: UB: llvm.va_start used in a non-variadic function.
+; POISONEND: UB: va_end: poison va_list pointer.
+; POISONCOPY: UB: va_copy: poison va_list pointer.
+; POISONARG: UB: va_arg: poison va_list pointer.
+; MALFORMED: UB: va_arg: malformed va_list.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%struct.__va_list_tag = type { i32, i32, ptr, ptr }
+
+@badlist = global [1 x %struct.__va_list_tag] zeroinitializer, align 16
+
+declare void @llvm.va_start.p0(ptr)
+declare void @llvm.va_end.p0(ptr)
+declare void @llvm.va_copy.p0(ptr, ptr)
+
+define i32 @poison_start(i32 %n, ...) {
+entry:
+  call void @llvm.va_start.p0(ptr poison)
+  ret i32 0
+}
+
+define i32 @nonvararg_start() {
+entry:
+  %ap = alloca [1 x %struct.__va_list_tag], align 16
+  call void @llvm.va_start.p0(ptr %ap)
+  ret i32 0
+}
+
+define i32 @poison_end() {
+entry:
+  call void @llvm.va_end.p0(ptr poison)
+  ret i32 0
+}
+
+define i32 @poison_copy() {
+entry:
+  %ap = alloca [1 x %struct.__va_list_tag], align 16
+  call void @llvm.va_copy.p0(ptr %ap, ptr poison)
+  ret i32 0
+}
+
+define i32 @poison_arg(i32 %n, ...) {
+entry:
+  %v = va_arg ptr poison, i32
+  ret i32 %v
+}
+
+define i32 @malformed_arg(i32 %n, ...) {
+entry:
+  %v = va_arg ptr @badlist, i32
+  ret i32 %v
+}

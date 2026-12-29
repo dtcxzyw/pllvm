@@ -56,13 +56,15 @@ add_library(pllvmUbi STATIC
   LibcSyslog.cpp
   LibcTermios.cpp
   LibcStdlib.cpp
+  LibcStdioVa.cpp
   LibcTime.cpp
   LibcUB.cpp
   LibcUio.cpp
   LibcUnistd.cpp
   Runtime.cpp
   TargetABI.cpp
-  Ubi.cpp)
+  Ubi.cpp
+  VaList.cpp)
 target_include_directories(pllvmUbi PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_include_directories(pllvmUbi PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_dependencies(pllvmUbi pllvmLibcProtosInc)

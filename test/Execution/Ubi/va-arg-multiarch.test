@@ -1,0 +1,7 @@
+; RUN: %pllvm --ubi %S/Inputs/va-arg-i386.ll | %FileCheck %s
+; RUN: %pllvm --ubi %S/Inputs/va-arg-aarch64.ll | %FileCheck %s
+; RUN: %pllvm --ubi %S/Inputs/va-arg-riscv64.ll | %FileCheck %s
+; RUN: %pllvm --ubi %S/Inputs/va-arg-arm.ll | %FileCheck %s
+
+; CHECK: sum=10
+; CHECK-NEXT: sum=30
