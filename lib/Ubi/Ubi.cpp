@@ -85,8 +85,8 @@ public:
     return true;
   }
 
-  bool onFunctionEntry(Function &F, ArrayRef<AnyValue> Args,
-                       CallBase *) override {
+  bool onFunctionEntry(Function &F, ArrayRef<AnyValue> Args, CallBase *,
+                       ExecutorBase &) override {
     if (!Verbose)
       return true;
     Err << "Entering function: " << F.getName() << '\n';
@@ -102,7 +102,7 @@ public:
     return true;
   }
 
-  bool onFunctionExit(Function &F, const AnyValue &) override {
+  bool onFunctionExit(Function &F, const AnyValue &, ExecutorBase &) override {
     if (Verbose)
       Err << "Exiting function: " << F.getName() << '\n';
     return true;
