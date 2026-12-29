@@ -1414,6 +1414,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return write(Args, Exec);
     case LibcFunc::Lseek:
       return lseek(Args, Exec);
+    case LibcFunc::Lseek64:
+      return lseek(Args, Exec, /*Is64=*/true);
     case LibcFunc::Access:
       return access(Args, Exec);
     case LibcFunc::Unlink:

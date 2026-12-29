@@ -268,7 +268,8 @@ private:
   std::optional<AnyValue> close(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> read(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> write(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
-  std::optional<AnyValue> lseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> lseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                bool Is64 = false);
   std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> rename(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

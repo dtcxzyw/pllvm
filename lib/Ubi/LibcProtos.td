@@ -527,6 +527,13 @@ def Lseek : LibcFunc {
   let Params = [Int, OffT, Int];
 }
 
+// off64_t lseek64(int fd, off64_t offset, int whence);
+def Lseek64 : LibcFunc {
+  let Name = "lseek64";
+  let Return = LongLong;
+  let Params = [Int, LongLong, Int];
+}
+
 // int access(const char *path, int mode);
 def Access : LibcFunc {
   let Name = "access";

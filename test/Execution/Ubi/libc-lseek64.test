@@ -1,0 +1,30 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: lseek64=2 pos=2
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@filedata = private constant [5 x i8] c"hello"
+@fmt = private constant [23 x i8] c"lseek64=%lld pos=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @unlink(ptr)
+declare i64 @write(i32, ptr, i64)
+declare i64 @lseek(i32, i64, i32)
+declare i64 @lseek64(i32, i64, i32)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 384)
+  %w = call i64 @write(i32 %fd, ptr @filedata, i64 5)
+  %r1 = call i64 @lseek64(i32 %fd, i64 2, i32 0)
+  %r2 = call i64 @lseek(i32 %fd, i64 0, i32 1)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1, i64 %r2)
+  %c = call i32 @close(i32 %fd)
+  %u = call i32 @unlink(ptr %path)
+  ret i32 0
+}

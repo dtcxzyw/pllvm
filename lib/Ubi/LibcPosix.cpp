@@ -140,12 +140,13 @@ std::optional<AnyValue> Libc::write(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
 }
 
-std::optional<AnyValue> Libc::lseek(ArrayRef<AnyValue> Args,
-                                    ExecutorBase &Exec) {
+std::optional<AnyValue> Libc::lseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                    bool Is64) {
+  unsigned ResultBits = Is64 ? 64 : getOffTBits();
   int GuestFd = static_cast<int>(Args[0].asInteger().getSExtValue());
   std::optional<int> HostFd = getHostFd(GuestFd, Exec);
   if (!HostFd)
-    return AnyValue(APInt::getAllOnes(getOffTBits()));
+    return AnyValue(APInt::getAllOnes(ResultBits));
 
   off_t Offset = static_cast<off_t>(Args[1].asInteger().getSExtValue());
   int Whence = static_cast<int>(Args[2].asInteger().getSExtValue());
@@ -153,9 +154,10 @@ std::optional<AnyValue> Libc::lseek(ArrayRef<AnyValue> Args,
   off_t Result = ::lseek(*HostFd, Offset, Whence);
   if (Result < 0) {
     setErrno(errno);
-    return AnyValue(APInt::getAllOnes(getOffTBits()));
+    return AnyValue(APInt::getAllOnes(ResultBits));
   }
-  return AnyValue(APInt(getOffTBits(), static_cast<uint64_t>(Result), true));
+  return AnyValue(
+      APInt(ResultBits, static_cast<uint64_t>(Result), /*isSigned=*/true));
 }
 
 std::optional<AnyValue> Libc::access(ArrayRef<AnyValue> Args,
