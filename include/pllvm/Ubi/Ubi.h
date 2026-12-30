@@ -59,8 +59,9 @@ public:
 
 struct Options {
   /// Maximum number of bytes the guest may allocate, including globals,
-  /// stack objects, and heap objects.
-  uint64_t MaxMemory = std::numeric_limits<uint64_t>::max();
+  /// stack objects, and heap objects. Kept at the interpreter's maximum
+  /// supported object size by default, matching llubi-ext.
+  uint64_t MaxMemory = std::numeric_limits<uint32_t>::max();
   /// Maximum number of instructions. Zero disables the limit.
   uint32_t MaxSteps = 0;
   /// Maximum guest call-stack depth. Zero disables the limit.

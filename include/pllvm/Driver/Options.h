@@ -51,7 +51,7 @@ struct Options {
   bool DefaultNounwind = false;
   bool DefaultNoundef = false;
   unsigned TemplateDepth = 256;
-  uint64_t UbiMaxMem = std::numeric_limits<uint64_t>::max();
+  uint64_t UbiMaxMem = std::numeric_limits<uint32_t>::max();
   uint32_t UbiMaxSteps = 0;
   uint32_t UbiSeed = 0;
   bool PgoGenerate = false;
