@@ -5,6 +5,7 @@
 ; CHECK-NEXT: memset=aAAAef
 ; CHECK-NEXT: memset-ret=1
 ; CHECK-NEXT: bzero=0,0,0,102
+; CHECK-NEXT: explicit-bzero=0,0,0,102
 ; CHECK-NEXT: mempcpy=hello
 ; CHECK-NEXT: mempcpy-ret=1
 ; CHECK-NEXT: bcopy=hello
@@ -18,6 +19,7 @@
 @movebuf = global [7 x i8] c"abcdef\00"
 @setbuf = global [7 x i8] c"abcdef\00"
 @zerobuf = global [7 x i8] c"abcdef\00"
+@explicitzerobuf = global [7 x i8] c"abcdef\00"
 @mpdst = global [16 x i8] zeroinitializer
 @bcdst = global [8 x i8] zeroinitializer
 @ccdst = global [8 x i8] c"ZZZZZZZ\00"
@@ -29,6 +31,7 @@
 @fmt_memset = private constant [11 x i8] c"memset=%s\0A\00"
 @fmt_memset_ret = private constant [15 x i8] c"memset-ret=%d\0A\00"
 @fmt_bzero = private constant [19 x i8] c"bzero=%d,%d,%d,%d\0A\00"
+@fmt_explicit_bzero = private constant [28 x i8] c"explicit-bzero=%d,%d,%d,%d\0A\00"
 @fmt_mempcpy = private constant [12 x i8] c"mempcpy=%s\0A\00"
 @fmt_mempcpy_ret = private constant [16 x i8] c"mempcpy-ret=%d\0A\00"
 @fmt_bcopy = private constant [10 x i8] c"bcopy=%s\0A\00"
@@ -42,6 +45,7 @@ declare ptr @memcpy(ptr, ptr, i64)
 declare ptr @memmove(ptr, ptr, i64)
 declare ptr @memset(ptr, i32, i64)
 declare void @bzero(ptr, i64)
+declare void @explicit_bzero(ptr, i64)
 declare ptr @mempcpy(ptr, ptr, i64)
 declare void @bcopy(ptr, ptr, i64)
 declare ptr @memccpy(ptr, ptr, i32, i64)
@@ -82,6 +86,23 @@ entry:
   %z5i = zext i8 %z5 to i32
   %p6 = call i32 (ptr, ...) @printf(ptr @fmt_bzero, i32 %z2i, i32 %z3i,
                                     i32 %z4i, i32 %z5i)
+
+  %ezdst = getelementptr inbounds [7 x i8], ptr @explicitzerobuf, i64 0, i64 2
+  call void @explicit_bzero(ptr %ezdst, i64 3)
+  %ez2p = getelementptr inbounds [7 x i8], ptr @explicitzerobuf, i64 0, i64 2
+  %ez2 = load i8, ptr %ez2p
+  %ez2i = zext i8 %ez2 to i32
+  %ez3p = getelementptr inbounds [7 x i8], ptr @explicitzerobuf, i64 0, i64 3
+  %ez3 = load i8, ptr %ez3p
+  %ez3i = zext i8 %ez3 to i32
+  %ez4p = getelementptr inbounds [7 x i8], ptr @explicitzerobuf, i64 0, i64 4
+  %ez4 = load i8, ptr %ez4p
+  %ez4i = zext i8 %ez4 to i32
+  %ez5p = getelementptr inbounds [7 x i8], ptr @explicitzerobuf, i64 0, i64 5
+  %ez5 = load i8, ptr %ez5p
+  %ez5i = zext i8 %ez5 to i32
+  %p6e = call i32 (ptr, ...) @printf(ptr @fmt_explicit_bzero, i32 %ez2i,
+                                     i32 %ez3i, i32 %ez4i, i32 %ez5i)
 
   %mp = call ptr @mempcpy(ptr @mpdst, ptr @src, i64 5)
   %mpend = getelementptr inbounds [16 x i8], ptr @mpdst, i64 0, i64 5

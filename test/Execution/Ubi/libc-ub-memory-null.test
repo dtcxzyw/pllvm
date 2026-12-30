@@ -4,6 +4,7 @@
 ; RUN: %not %pllvm --ubi --ubi-entry null_mempcpy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMPCPY
 ; RUN: %not %pllvm --ubi --ubi-entry null_bcopy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_BCOPY
 ; RUN: %not %pllvm --ubi --ubi-entry null_bzero %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_BZERO
+; RUN: %not %pllvm --ubi --ubi-entry null_explicit_bzero %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_EXPLICIT_BZERO
 ; RUN: %not %pllvm --ubi --ubi-entry null_memccpy %s -- 2>&1 | %FileCheck %s --check-prefix=NULL_MEMCCPY
 
 ; NULL_MEMCPY: UB: memcpy: null source pointer.
@@ -12,6 +13,7 @@
 ; NULL_MEMPCPY: UB: mempcpy: null source pointer.
 ; NULL_BCOPY: UB: bcopy: null source pointer.
 ; NULL_BZERO: UB: bzero: null destination pointer.
+; NULL_EXPLICIT_BZERO: UB: explicit_bzero: null destination pointer.
 ; NULL_MEMCCPY: UB: memccpy: null source pointer.
 
 @src = private constant [2 x i8] c"a\00"
@@ -23,6 +25,7 @@ declare ptr @memset(ptr, i32, i64)
 declare ptr @mempcpy(ptr, ptr, i64)
 declare void @bcopy(ptr, ptr, i64)
 declare void @bzero(ptr, i64)
+declare void @explicit_bzero(ptr, i64)
 declare ptr @memccpy(ptr, ptr, i32, i64)
 
 define i32 @null_memcpy() {
@@ -58,6 +61,12 @@ entry:
 define i32 @null_bzero() {
 entry:
   call void @bzero(ptr null, i64 0)
+  ret i32 0
+}
+
+define i32 @null_explicit_bzero() {
+entry:
+  call void @explicit_bzero(ptr null, i64 0)
   ret i32 0
 }
 

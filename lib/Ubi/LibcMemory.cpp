@@ -56,6 +56,7 @@ const MemoryFunction MemoryFunctions[] = {
     {"mempcpy", MemoryOp::Mempcpy, CType::Ptr, MempcpyParams},
     {"bcopy", MemoryOp::Bcopy, CType::Void, BcopyParams},
     {"bzero", MemoryOp::Bzero, CType::Void, BzeroParams},
+    {"explicit_bzero", MemoryOp::Bzero, CType::Void, BzeroParams},
     {"memccpy", MemoryOp::Memccpy, CType::Ptr, MemccpyParams},
 };
 
@@ -175,7 +176,7 @@ std::optional<AnyValue> Libc::callMemory(Function &Callee, CallBase &CB,
   }
   case MemoryOp::Bzero: {
     const AnyValue &Dest = Args[0];
-    if (!checkNonNullPointer(Dest, "bzero", "destination", Exec, Ctx))
+    if (!checkNonNullPointer(Dest, Function->Name, "destination", Exec, Ctx))
       return AnyValue::poison();
     Exec.executeMemSet(Dest, AnyValue(APInt(8, 0)), Args[1]);
     return AnyValue();
