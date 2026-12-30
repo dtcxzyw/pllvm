@@ -334,7 +334,11 @@ std::optional<AnyValue> Libc::callUio(Function &Callee, CallBase &CB,
         return AnyValue::poison();
     }
 
-    std::vector<uint8_t> Data(static_cast<size_t>(Total));
+    AlignedByteBuffer Data(static_cast<size_t>(Total));
+    if (!Data.valid()) {
+      setErrno(ErrnoNoMem);
+      return SsizeResult(-1);
+    }
     std::vector<struct iovec> HostIovs(static_cast<size_t>(IovCnt));
     uint64_t Cursor = 0;
     for (int I = 0; I != IovCnt; ++I) {
@@ -353,6 +357,8 @@ std::optional<AnyValue> Libc::callUio(Function &Callee, CallBase &CB,
     }
 
     ssize_t Result = 0;
+    off_t WriteOffset = 0;
+    bool TrackWriteOffset = false;
     errno = 0;
 #if defined(_WIN32)
     (void)HostIovs;
@@ -361,11 +367,17 @@ std::optional<AnyValue> Libc::callUio(Function &Callee, CallBase &CB,
 #else
     if (IsPositioned) {
       off_t Offset = static_cast<off_t>(Args[3].asInteger().getSExtValue());
-      if (IsWrite)
+      if (IsWrite) {
+        WriteOffset = Offset;
+        TrackWriteOffset = true;
         Result = ::pwritev(*HostFd, HostIovs.data(), IovCnt, Offset);
-      else
+      } else {
         Result = ::preadv(*HostFd, HostIovs.data(), IovCnt, Offset);
+      }
     } else if (IsWrite) {
+      if (!MmapRegions.empty())
+        WriteOffset = ::lseek(*HostFd, 0, SEEK_CUR);
+      TrackWriteOffset = true;
       Result = ::writev(*HostFd, HostIovs.data(), IovCnt);
     } else {
       Result = ::readv(*HostFd, HostIovs.data(), IovCnt);
@@ -376,14 +388,20 @@ std::optional<AnyValue> Libc::callUio(Function &Callee, CallBase &CB,
       return SsizeResult(-1);
     }
 
+    if (IsWrite && Result > 0 && TrackWriteOffset && WriteOffset >= 0)
+      updateFileMappings(*HostFd, static_cast<uint64_t>(WriteOffset),
+                         ArrayRef<uint8_t>(Data.data(), Result));
+
     if (!IsWrite) {
       uint64_t Remaining = static_cast<uint64_t>(Result);
       uint64_t Offset = 0;
       for (const GuestIov &Entry : Iovs) {
         uint64_t Chunk = std::min(Remaining, Entry.Len);
         if (Chunk != 0 &&
-            !storeBytes(Entry.Base,
-                        ArrayRef<uint8_t>(Data).slice(Offset, Chunk), Exec))
+            !storeBytes(
+                Entry.Base,
+                ArrayRef<uint8_t>(Data.data(), Result).slice(Offset, Chunk),
+                Exec))
           return AnyValue::poison();
         Offset += Entry.Len;
         Remaining -= Chunk;

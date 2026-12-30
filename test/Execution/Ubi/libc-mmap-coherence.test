@@ -1,0 +1,73 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: bytes=xyZZ
+
+target triple = "x86_64-unknown-linux-gnu"
+
+%iovec = type { ptr, i64 }
+
+@hello = private constant [5 x i8] c"hello"
+@cap = private constant [5 x i8] c"HELLO"
+@xy = private constant [2 x i8] c"xy"
+@zz = private constant [2 x i8] c"ZZ"
+@iov = global %iovec { ptr @xy, i64 2 }
+@fmt = private constant [16 x i8] c"bytes=%c%c%c%c\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @lseek(i32, i64, i32)
+declare i64 @pwrite(i32, ptr, i64, i64)
+declare i64 @writev(i32, ptr, i32)
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32 @munmap(ptr, i64)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  ; O_RDWR | O_CREAT | O_TRUNC = 578.
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 420)
+  %w = call i64 @write(i32 %fd, ptr @hello, i64 5)
+  %l0 = call i64 @lseek(i32 %fd, i64 5, i32 0)
+  %l1 = call i64 @lseek(i32 %fd, i64 0, i32 0)
+  ; MAP_SHARED = 1, PROT_READ = 1.
+  %map = call ptr @mmap(ptr null, i64 16, i32 1, i32 1, i32 %fd, i64 0)
+  %cmp0 = icmp ne ptr %map, inttoptr (i64 -1 to ptr)
+  ; pwrite updates the whole shared mapping.
+  %pw = call i64 @pwrite(i32 %fd, ptr @cap, i64 5, i64 0)
+  ; writev at offset 0 replaces the first two bytes through the mapping.
+  %l2 = call i64 @lseek(i32 %fd, i64 0, i32 0)
+  %wv = call i64 @writev(i32 %fd, ptr @iov, i32 1)
+  ; write at offset 2 replaces the next two bytes.
+  %l3 = call i64 @lseek(i32 %fd, i64 2, i32 0)
+  %w3 = call i64 @write(i32 %fd, ptr @zz, i64 2)
+
+  %b0p = getelementptr i8, ptr %map, i64 0
+  %b1p = getelementptr i8, ptr %map, i64 1
+  %b2p = getelementptr i8, ptr %map, i64 2
+  %b3p = getelementptr i8, ptr %map, i64 3
+  %b0 = load i8, ptr %b0p, align 1
+  %b1 = load i8, ptr %b1p, align 1
+  %b2 = load i8, ptr %b2p, align 1
+  %b3 = load i8, ptr %b3p, align 1
+  %b0i = zext i8 %b0 to i32
+  %b1i = zext i8 %b1 to i32
+  %b2i = zext i8 %b2 to i32
+  %b3i = zext i8 %b3 to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %b0i, i32 %b1i, i32 %b2i,
+                                   i32 %b3i)
+  %un = call i32 @munmap(ptr %map, i64 16)
+  %cl = call i32 @close(i32 %fd)
+  %ok = zext i1 %cmp0 to i32
+  %unused = add i32 %ok, %un
+  %unused2 = add i32 %unused, %cl
+  %unused3 = add i64 %pw, %wv
+  %unused4 = add i64 %unused3, %w3
+  %unused5 = add i64 %unused4, %l2
+  %unused6 = add i64 %unused5, %l3
+  %unused7 = add i64 %unused6, %l0
+  %unused8 = add i64 %unused7, %l1
+  %unused9 = add i64 %unused8, %w
+  ret i32 0
+}

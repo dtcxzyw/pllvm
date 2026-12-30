@@ -148,15 +148,21 @@ std::optional<AnyValue> Libc::read(ArrayRef<AnyValue> Args,
            .first)
     return AnyValue::poison();
 
-  std::vector<uint8_t> Buffer(Count);
+  AlignedByteBuffer Buffer(static_cast<size_t>(Count));
+  if (!Buffer.valid()) {
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(getSSizeTBits()));
+  }
   errno = 0;
   ssize_t Result = ::read(*HostFd, Buffer.data(), static_cast<size_t>(Count));
   if (Result < 0) {
     setErrno(errno);
     return AnyValue(APInt::getAllOnes(getSSizeTBits()));
   }
-  Buffer.resize(static_cast<size_t>(Result));
-  if (!Buffer.empty() && !storeBytes(Args[1], Buffer, Exec))
+  if (Result != 0 &&
+      !storeBytes(Args[1],
+                  ArrayRef<uint8_t>(Buffer.data(), static_cast<size_t>(Result)),
+                  Exec))
     return AnyValue::poison();
   return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
 }
@@ -178,12 +184,22 @@ std::optional<AnyValue> Libc::write(ArrayRef<AnyValue> Args,
   if (!Bytes)
     return AnyValue::poison();
 
+  off_t StartOffset = MmapRegions.empty() ? 0 : ::lseek(*HostFd, 0, SEEK_CUR);
+  AlignedByteBuffer Buffer(static_cast<size_t>(Count));
+  if (!Buffer.valid()) {
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(getSSizeTBits()));
+  }
+  std::memcpy(Buffer.data(), Bytes->data(), static_cast<size_t>(Count));
   errno = 0;
-  ssize_t Result = ::write(*HostFd, Bytes->data(), static_cast<size_t>(Count));
+  ssize_t Result = ::write(*HostFd, Buffer.data(), static_cast<size_t>(Count));
   if (Result < 0) {
     setErrno(errno);
     return AnyValue(APInt::getAllOnes(getSSizeTBits()));
   }
+  if (Result > 0 && StartOffset >= 0)
+    updateFileMappings(*HostFd, static_cast<uint64_t>(StartOffset),
+                       ArrayRef<uint8_t>(Bytes->data(), Result));
   return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
 }
 
@@ -247,6 +263,8 @@ std::optional<AnyValue> Libc::mmap(ArrayRef<AnyValue> Args,
   }
 
   std::vector<uint8_t> FileBytes;
+  uint64_t FileDev = 0;
+  uint64_t FileIno = 0;
   int OwnedFd = -1;
   bool WriteBack = false;
   auto Fail = [&](int Error) {
@@ -269,6 +287,8 @@ std::optional<AnyValue> Libc::mmap(ArrayRef<AnyValue> Args,
       return Fail(errno);
     if (!S_ISREG(HostStat.st_mode))
       return Fail(ErrnoNoDev);
+    FileDev = static_cast<uint64_t>(HostStat.st_dev);
+    FileIno = static_cast<uint64_t>(HostStat.st_ino);
 
     uint64_t Offset = static_cast<uint64_t>(RawOffset);
     uint64_t FileSize =
@@ -326,11 +346,42 @@ std::optional<AnyValue> Libc::mmap(ArrayRef<AnyValue> Args,
   Region.Length = MappedLength;
   Region.LogicalLength = LogicalLength;
   Region.FileOffset = static_cast<uint64_t>(RawOffset);
+  Region.FileDev = FileDev;
+  Region.FileIno = FileIno;
   Region.OwnedFd = OwnedFd;
+  Region.Shared = Shared;
   Region.WriteBack = WriteBack;
   uint64_t Address = Obj->getAddress();
   MmapRegions.try_emplace(Address, std::move(Region));
   return AnyValue(Ctx.deriveFromMemoryObject(Obj));
+}
+
+void Libc::updateFileMappings(int HostFd, uint64_t FileOffset,
+                              ArrayRef<uint8_t> Bytes) {
+  if (Bytes.empty() || MmapRegions.empty())
+    return;
+  struct stat HostStat;
+  if (::fstat(HostFd, &HostStat) < 0)
+    return;
+  uint64_t StatDev = static_cast<uint64_t>(HostStat.st_dev);
+  uint64_t StatIno = static_cast<uint64_t>(HostStat.st_ino);
+  if (FileOffset > std::numeric_limits<uint64_t>::max() - Bytes.size())
+    return;
+  uint64_t WriteEnd = FileOffset + Bytes.size();
+  for (auto &Entry : MmapRegions) {
+    MmapRegion &Region = Entry.second;
+    if (!Region.Shared || Region.FileDev != StatDev ||
+        Region.FileIno != StatIno)
+      continue;
+    uint64_t RegionEnd = Region.FileOffset + Region.LogicalLength;
+    uint64_t Start = std::max(Region.FileOffset, FileOffset);
+    uint64_t End = std::min(RegionEnd, WriteEnd);
+    if (Start >= End)
+      continue;
+    Ctx.storeRawBytes(*Region.Object, Start - Region.FileOffset,
+                      Bytes.data() + (Start - FileOffset),
+                      static_cast<size_t>(End - Start));
+  }
 }
 
 std::optional<AnyValue> Libc::munmap(ArrayRef<AnyValue> Args,
@@ -410,6 +461,113 @@ std::optional<AnyValue> Libc::munmap(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
+std::optional<AnyValue> Libc::msync(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "msync", "address", Exec, Ctx))
+    return AnyValue::poison();
+  uint64_t Address = Args[0].asPointer().address().getZExtValue();
+  uint64_t Length = Args[1].asInteger().getZExtValue();
+  int Flags = static_cast<int>(Args[2].asInteger().getSExtValue());
+
+  long HostPageRaw = ::sysconf(_SC_PAGESIZE);
+  uint64_t PageSize =
+      HostPageRaw > 0 ? static_cast<uint64_t>(HostPageRaw) : uint64_t{4096};
+  if (Length == 0 || Address % PageSize != 0 || (Flags & ~0x7) != 0 ||
+      (Flags & 0x5) == 0 || (Flags & 0x5) == 0x5) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  uint64_t RoundedLength = 0;
+  if (!roundUpToPage(Length, PageSize, RoundedLength)) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  if (Address > std::numeric_limits<uint64_t>::max() - RoundedLength) {
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  uint64_t RangeEnd = Address + RoundedLength;
+
+  bool Found = false;
+  for (auto &Entry : MmapRegions) {
+    MmapRegion &Region = Entry.second;
+    uint64_t VaStart = Entry.first;
+    uint64_t VaEnd = VaStart + Region.Length;
+    uint64_t Start = std::max(VaStart, Address);
+    uint64_t End = std::min(VaEnd, RangeEnd);
+    if (Start >= End)
+      continue;
+    Found = true;
+    if (!Region.WriteBack)
+      continue;
+    uint64_t OffsetInRegion = Start - VaStart;
+    if (OffsetInRegion >= Region.LogicalLength)
+      continue;
+    uint64_t Count =
+        std::min(End - Start, Region.LogicalLength - OffsetInRegion);
+    std::vector<uint8_t> Data(static_cast<size_t>(Count));
+    ArrayRef<Byte> Bytes = Region.Object->getBytes();
+    for (uint64_t I = 0; I != Count; ++I) {
+      const Byte &B = Bytes[OffsetInRegion + I];
+      if (B.ConcreteMask != 0xFF) {
+        Exec.reportImmediateUB()
+            << "msync: writing an undefined byte to a shared mapping.";
+        return AnyValue::poison();
+      }
+      Data[I] = B.Value;
+    }
+    uint64_t FileOffset = Region.FileOffset + OffsetInRegion;
+    size_t Done = 0;
+    while (Done < Data.size()) {
+      if (FileOffset >
+          static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - Done) {
+        setErrno(ErrnoOverflow);
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      }
+      errno = 0;
+      ssize_t Result =
+          ::pwrite(Region.OwnedFd, Data.data() + Done, Data.size() - Done,
+                   static_cast<off_t>(FileOffset + Done));
+      if (Result < 0) {
+        if (errno == EINTR)
+          continue;
+        setErrno(errno);
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      }
+      if (Result == 0) {
+        setErrno(ErrnoIo);
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      }
+      Done += static_cast<size_t>(Result);
+    }
+  }
+  if (!Found) {
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::madvise(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "madvise", "address", Exec, Ctx))
+    return AnyValue::poison();
+  uint64_t Length = Args[1].asInteger().getZExtValue();
+  int Advice = static_cast<int>(Args[2].asInteger().getSExtValue());
+  if (Advice < 0 || Advice > 23) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  if (Length == 0)
+    return AnyValue(APInt(Exec.getIntSize(), 0));
+  auto [Obj, Offset] =
+      Exec.verifyMemAccess(Args[0].asPointer(), Length, Align(1), false);
+  (void)Offset;
+  if (!Obj)
+    return AnyValue::poison();
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
 std::optional<AnyValue> Libc::mremap(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   uint64_t NewLength = Args[2].asInteger().getZExtValue();
@@ -467,16 +625,18 @@ std::optional<AnyValue> Libc::mremap(ArrayRef<AnyValue> Args,
     if (Old.FileOffset > std::numeric_limits<uint64_t>::max() - CopySize)
       return FailNew(ErrnoOverflow);
     uint64_t BaseOffset = Old.FileOffset + CopySize;
-    std::vector<uint8_t> Data(static_cast<size_t>(ToRead));
+    AlignedByteBuffer Data(static_cast<size_t>(ToRead));
+    if (!Data.valid())
+      return FailNew(ErrnoNoMem);
     size_t Done = 0;
-    while (Done < Data.size()) {
+    while (Done < static_cast<size_t>(ToRead)) {
       if (BaseOffset >
           static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - Done)
         return FailNew(ErrnoOverflow);
       errno = 0;
-      ssize_t Result =
-          ::pread(Old.OwnedFd, Data.data() + Done, Data.size() - Done,
-                  static_cast<off_t>(BaseOffset + Done));
+      ssize_t Result = ::pread(Old.OwnedFd, Data.data() + Done,
+                               static_cast<size_t>(ToRead) - Done,
+                               static_cast<off_t>(BaseOffset + Done));
       if (Result < 0) {
         if (errno == EINTR)
           continue;
@@ -495,7 +655,10 @@ std::optional<AnyValue> Libc::mremap(ArrayRef<AnyValue> Args,
   NewRegion.Length = MappedLength;
   NewRegion.LogicalLength = NewLength;
   NewRegion.FileOffset = Old.FileOffset;
+  NewRegion.FileDev = Old.FileDev;
+  NewRegion.FileIno = Old.FileIno;
   NewRegion.OwnedFd = Old.OwnedFd;
+  NewRegion.Shared = Old.Shared;
   NewRegion.WriteBack = Old.WriteBack;
   Old.OwnedFd = -1;
   MmapRegion OldRegion = std::move(Old);

@@ -10,11 +10,35 @@
 #include "llvm/UBAwareInterpreter/Value.h"
 
 #include <cstdint>
+#include <limits>
+#include <vector>
 
 namespace pllvm::ubi {
 
 using namespace llvm;
 using namespace llvm::ubi;
+
+/// Temporary host byte buffer whose data pointer is 4096-byte aligned so host
+/// O_DIRECT file I/O succeeds when the guest buffer is page aligned.
+class AlignedByteBuffer {
+  std::vector<uint8_t> Storage;
+  uint8_t *Data = nullptr;
+
+public:
+  explicit AlignedByteBuffer(size_t Size) {
+    constexpr size_t Alignment = 4096;
+    if (Size > std::numeric_limits<size_t>::max() - (Alignment - 1))
+      return;
+    Storage.resize(Size + Alignment - 1);
+    uintptr_t Address = reinterpret_cast<uintptr_t>(Storage.data());
+    Address = (Address + Alignment - 1) & ~(uintptr_t(Alignment) - 1);
+    Data = reinterpret_cast<uint8_t *>(Address);
+  }
+
+  uint8_t *data() { return Data; }
+  const uint8_t *data() const { return Data; }
+  bool valid() const { return Data != nullptr; }
+};
 
 /// Convert a guest floating-point value to the host long double when the host
 /// representation can hold it exactly.

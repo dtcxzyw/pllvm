@@ -55,6 +55,7 @@ add_library(pllvmUbi STATIC
   LibcString.cpp
   LibcSyslog.cpp
   LibcTermios.cpp
+  LibcThread.cpp
   LibcStdlib.cpp
   LibcStdioVa.cpp
   LibcTime.cpp

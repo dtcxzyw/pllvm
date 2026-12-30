@@ -1,0 +1,62 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: sync=0 data=msyn ok=0
+; CHECK-NEXT: badflags=-1 errno=22
+; CHECK-NEXT: madvise=0 bad=-1 errno=22
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@msg = private constant [5 x i8] c"msyn\00"
+@buf = global [5 x i8] zeroinitializer
+@fmt = private constant [23 x i8] c"sync=%d data=%s ok=%d\0A\00"
+@fmt_bad = private constant [22 x i8] c"badflags=%d errno=%d\0A\00"
+@fmt_adv = private constant [28 x i8] c"madvise=%d bad=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @ftruncate(i32, i64)
+declare i64 @pread(i32, ptr, i64, i64)
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32 @munmap(ptr, i64)
+declare i32 @msync(ptr, i64, i32)
+declare i32 @madvise(ptr, i64, i32)
+declare i32 @strcmp(ptr, ptr)
+declare ptr @__errno_location()
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 420)
+  %tr = call i32 @ftruncate(i32 %fd, i64 4096)
+  ; MAP_SHARED = 1, PROT_READ | PROT_WRITE = 3.
+  %map = call ptr @mmap(ptr null, i64 4096, i32 3, i32 1, i32 %fd, i64 0)
+
+  ; Write directly through the shared mapping and flush with MS_SYNC = 4.
+  store i32 1853453165, ptr %map, align 1
+  %sync = call i32 @msync(ptr %map, i64 4096, i32 4)
+  %rd = call i64 @pread(i32 %fd, ptr @buf, i64 4, i64 0)
+  %cmp = call i32 @strcmp(ptr @buf, ptr @msg)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %sync, ptr @buf, i32 %cmp)
+
+  %errp = call ptr @__errno_location()
+  store i32 0, ptr %errp, align 4
+  %bad = call i32 @msync(ptr %map, i64 4096, i32 0)
+  %e1 = load i32, ptr %errp, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %bad, i32 %e1)
+
+  %adv = call i32 @madvise(ptr %map, i64 4096, i32 1)
+  store i32 0, ptr %errp, align 4
+  %advbad = call i32 @madvise(ptr %map, i64 4096, i32 99)
+  %e2 = load i32, ptr %errp, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_adv, i32 %adv, i32 %advbad,
+                                    i32 %e2)
+
+  %un = call i32 @munmap(ptr %map, i64 4096)
+  %cl = call i32 @close(i32 %fd)
+  %unused = add i32 %un, %cl
+  %tri = zext i32 %tr to i64
+  %unused2 = add i64 %rd, %tri
+  %unused3 = add i32 %unused, %cmp
+  ret i32 0
+}

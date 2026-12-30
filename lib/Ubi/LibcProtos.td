@@ -594,6 +594,20 @@ def Munmap : LibcFunc {
   let Params = [Ptr, SizeT];
 }
 
+// int msync(void *addr, size_t length, int flags);
+def Msync : LibcFunc {
+  let Name = "msync";
+  let Return = Int;
+  let Params = [Ptr, SizeT, Int];
+}
+
+// int madvise(void *addr, size_t length, int advice);
+def Madvise : LibcFunc {
+  let Name = "madvise";
+  let Return = Int;
+  let Params = [Ptr, SizeT, Int];
+}
+
 // void *mremap(void *old_address, size_t old_size, size_t new_size, int flags,
 //              ...);
 def Mremap : LibcFunc {
@@ -1402,4 +1416,113 @@ def Strcoll : LibcFunc {
   let Name = "strcoll";
   let Return = Int;
   let Params = [Ptr, Ptr];
+}
+
+// Single-threaded pthread shims used by libraries that link pthreads
+// unconditionally. Thread creation and condition variables are intentionally
+// not implemented.
+//
+// pthread_t pthread_self(void);
+def PthreadSelf : LibcFunc {
+  let Name = "pthread_self";
+  let Return = Long;
+  let Params = [];
+}
+
+// int pthread_key_create(pthread_key_t *key, void (*destructor)(void *));
+def PthreadKeyCreate : LibcFunc {
+  let Name = "pthread_key_create";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int pthread_key_delete(pthread_key_t key);
+def PthreadKeyDelete : LibcFunc {
+  let Name = "pthread_key_delete";
+  let Return = Int;
+  let Params = [Int];
+}
+
+// void *pthread_getspecific(pthread_key_t key);
+def PthreadGetSpecific : LibcFunc {
+  let Name = "pthread_getspecific";
+  let Return = Ptr;
+  let Params = [Int];
+}
+
+// int pthread_setspecific(pthread_key_t key, const void *value);
+def PthreadSetSpecific : LibcFunc {
+  let Name = "pthread_setspecific";
+  let Return = Int;
+  let Params = [Int, Ptr];
+}
+
+// int pthread_mutexattr_init(pthread_mutexattr_t *attr);
+def PthreadMutexAttrInit : LibcFunc {
+  let Name = "pthread_mutexattr_init";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int pthread_mutexattr_destroy(pthread_mutexattr_t *attr);
+def PthreadMutexAttrDestroy : LibcFunc {
+  let Name = "pthread_mutexattr_destroy";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int pthread_mutexattr_setpshared(pthread_mutexattr_t *attr, int pshared);
+def PthreadMutexAttrSetPshared : LibcFunc {
+  let Name = "pthread_mutexattr_setpshared";
+  let Return = Int;
+  let Params = [Ptr, Int];
+}
+
+// int pthread_mutexattr_setrobust(pthread_mutexattr_t *attr, int robustness);
+def PthreadMutexAttrSetRobust : LibcFunc {
+  let Name = "pthread_mutexattr_setrobust";
+  let Return = Int;
+  let Params = [Ptr, Int];
+}
+
+// int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr);
+def PthreadMutexInit : LibcFunc {
+  let Name = "pthread_mutex_init";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int pthread_mutex_destroy(pthread_mutex_t *mutex);
+def PthreadMutexDestroy : LibcFunc {
+  let Name = "pthread_mutex_destroy";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int pthread_mutex_lock(pthread_mutex_t *mutex);
+def PthreadMutexLock : LibcFunc {
+  let Name = "pthread_mutex_lock";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int pthread_mutex_trylock(pthread_mutex_t *mutex);
+def PthreadMutexTrylock : LibcFunc {
+  let Name = "pthread_mutex_trylock";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int pthread_mutex_unlock(pthread_mutex_t *mutex);
+def PthreadMutexUnlock : LibcFunc {
+  let Name = "pthread_mutex_unlock";
+  let Return = Int;
+  let Params = [Ptr];
+}
+
+// int pthread_mutex_consistent(pthread_mutex_t *mutex);
+def PthreadMutexConsistent : LibcFunc {
+  let Name = "pthread_mutex_consistent";
+  let Return = Int;
+  let Params = [Ptr];
 }

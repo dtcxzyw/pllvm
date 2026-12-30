@@ -1342,6 +1342,22 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return Poison;
 
     switch (Entry->Func) {
+    case LibcFunc::PthreadSelf:
+    case LibcFunc::PthreadKeyCreate:
+    case LibcFunc::PthreadKeyDelete:
+    case LibcFunc::PthreadGetSpecific:
+    case LibcFunc::PthreadSetSpecific:
+    case LibcFunc::PthreadMutexAttrInit:
+    case LibcFunc::PthreadMutexAttrDestroy:
+    case LibcFunc::PthreadMutexAttrSetPshared:
+    case LibcFunc::PthreadMutexAttrSetRobust:
+    case LibcFunc::PthreadMutexInit:
+    case LibcFunc::PthreadMutexDestroy:
+    case LibcFunc::PthreadMutexLock:
+    case LibcFunc::PthreadMutexTrylock:
+    case LibcFunc::PthreadMutexUnlock:
+    case LibcFunc::PthreadMutexConsistent:
+      return callThread(Callee, CB, Args, Exec);
     case LibcFunc::ClockGetTime:
       return clockGetTime(Args, Exec, /*Time64=*/false);
     case LibcFunc::ClockGetTime64:
@@ -1456,6 +1472,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return mmap(Args, Exec);
     case LibcFunc::Munmap:
       return munmap(Args, Exec);
+    case LibcFunc::Msync:
+      return msync(Args, Exec);
+    case LibcFunc::Madvise:
+      return madvise(Args, Exec);
     case LibcFunc::Mremap:
       return mremap(Args, Exec);
     case LibcFunc::Access:

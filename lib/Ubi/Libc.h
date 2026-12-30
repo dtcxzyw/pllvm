@@ -113,6 +113,9 @@ private:
   std::optional<AnyValue> callSignal(Function &Callee, CallBase &CB,
                                      ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec);
+  std::optional<AnyValue> callThread(Function &Callee, CallBase &CB,
+                                     ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
   static constexpr int ErrnoNoMem = 12;
@@ -287,6 +290,8 @@ private:
                                 bool Is64 = false);
   std::optional<AnyValue> mmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> munmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> msync(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> madvise(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> mremap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -350,6 +355,8 @@ private:
   loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec);
   bool storeBytes(const AnyValue &Ptr, ArrayRef<uint8_t> Bytes,
                   ExecutorBase &Exec);
+  void updateFileMappings(int HostFd, uint64_t FileOffset,
+                          ArrayRef<uint8_t> Bytes);
   std::optional<std::vector<uint8_t>> readStringUpTo(const AnyValue &Ptr,
                                                      uint64_t Max,
                                                      bool &Terminated,
@@ -397,7 +404,10 @@ private:
     uint64_t Length = 0;
     uint64_t LogicalLength = 0;
     uint64_t FileOffset = 0;
+    uint64_t FileDev = 0;
+    uint64_t FileIno = 0;
     int OwnedFd = -1;
+    bool Shared = false;
     bool WriteBack = false;
   };
   DenseMap<uint64_t, MmapRegion> MmapRegions;
@@ -405,6 +415,8 @@ private:
   std::optional<Pointer> StrtokNext;
   std::optional<Pointer> GetoptNext;
   uint32_t RandState = 1;
+  DenseMap<uint32_t, AnyValue> ThreadSpecific;
+  uint32_t NextThreadKey = 0;
   IntrusiveRefCntPtr<MemoryObject> TmLocalObj;
   IntrusiveRefCntPtr<MemoryObject> TmGmObj;
   IntrusiveRefCntPtr<MemoryObject> DirentBuf;

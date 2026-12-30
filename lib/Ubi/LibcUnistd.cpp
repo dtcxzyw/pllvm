@@ -702,7 +702,11 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
       if (!Obj)
         return AnyValue::poison();
 
-      std::vector<uint8_t> Buffer(static_cast<size_t>(Count));
+      AlignedByteBuffer Buffer(static_cast<size_t>(Count));
+      if (!Buffer.valid()) {
+        setErrno(ErrnoNoMem);
+        return SsizeResult(-1);
+      }
       errno = 0;
       ssize_t Result =
           ::pread(*HostFd, Buffer.data(), static_cast<size_t>(Count), Offset);
@@ -719,13 +723,22 @@ std::optional<AnyValue> Libc::callUnistd(Function &Callee, CallBase &CB,
     auto Bytes = loadBytes(Args[1], Count, Exec);
     if (!Bytes)
       return AnyValue::poison();
+    AlignedByteBuffer Buffer(static_cast<size_t>(Count));
+    if (!Buffer.valid()) {
+      setErrno(ErrnoNoMem);
+      return SsizeResult(-1);
+    }
+    std::memcpy(Buffer.data(), Bytes->data(), static_cast<size_t>(Count));
     errno = 0;
     ssize_t Result =
-        ::pwrite(*HostFd, Bytes->data(), static_cast<size_t>(Count), Offset);
+        ::pwrite(*HostFd, Buffer.data(), static_cast<size_t>(Count), Offset);
     if (Result < 0) {
       setErrno(errno);
       return SsizeResult(-1);
     }
+    if (Result > 0)
+      updateFileMappings(*HostFd, static_cast<uint64_t>(Offset),
+                         ArrayRef<uint8_t>(Bytes->data(), Result));
     return SsizeResult(static_cast<int64_t>(Result));
   }
   case UnistdOp::FDataSync: {

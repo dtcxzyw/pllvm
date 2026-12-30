@@ -1,0 +1,100 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: key=0 0 1 val=42
+; CHECK-NEXT: badkey=22 22
+; CHECK-NEXT: attr=0 0 22 0 22 0
+; CHECK-NEXT: mutex=0 0 0 0 0 0 0 0
+; CHECK-NEXT: self=1
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@key1 = global i32 -1, align 4
+@key2 = global i32 -1, align 4
+@attr = global [4 x i8] zeroinitializer, align 4
+@mutex = global [40 x i8] zeroinitializer, align 8
+@value = global i32 42, align 4
+@fmt_key = private constant [21 x i8] c"key=%d %d %d val=%d\0A\00"
+@fmt_badkey = private constant [14 x i8] c"badkey=%d %d\0A\00"
+@fmt_attr = private constant [24 x i8] c"attr=%d %d %d %d %d %d\0A\00"
+@fmt_mutex = private constant [31 x i8] c"mutex=%d %d %d %d %d %d %d %d\0A\00"
+@fmt_self = private constant [9 x i8] c"self=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i64 @pthread_self()
+declare i32 @pthread_key_create(ptr, ptr)
+declare i32 @pthread_key_delete(i32)
+declare ptr @pthread_getspecific(i32)
+declare i32 @pthread_setspecific(i32, ptr)
+declare i32 @pthread_mutexattr_init(ptr)
+declare i32 @pthread_mutexattr_destroy(ptr)
+declare i32 @pthread_mutexattr_setpshared(ptr, i32)
+declare i32 @pthread_mutexattr_setrobust(ptr, i32)
+declare i32 @pthread_mutex_init(ptr, ptr)
+declare i32 @pthread_mutex_destroy(ptr)
+declare i32 @pthread_mutex_lock(ptr)
+declare i32 @pthread_mutex_trylock(ptr)
+declare i32 @pthread_mutex_unlock(ptr)
+declare i32 @pthread_mutex_consistent(ptr)
+
+define i32 @main() {
+entry:
+  %c1 = call i32 @pthread_key_create(ptr @key1, ptr null)
+  %c2 = call i32 @pthread_key_create(ptr @key2, ptr null)
+  %k1 = load i32, ptr @key1, align 4
+  %k2 = load i32, ptr @key2, align 4
+  %ne = icmp ne i32 %k1, %k2
+  %nei = zext i1 %ne to i32
+  %empty = call ptr @pthread_getspecific(i32 %k1)
+  %wasempty = icmp eq ptr %empty, null
+  %wasemptyi = zext i1 %wasempty to i32
+  %set = call i32 @pthread_setspecific(i32 %k1, ptr @value)
+  %got = call ptr @pthread_getspecific(i32 %k1)
+  %val = load i32, ptr %got, align 4
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_key, i32 %k1, i32 %set,
+                                    i32 %wasemptyi, i32 %val)
+
+  ; The second key remains independent and unset.
+  %got2 = call ptr @pthread_getspecific(i32 %k2)
+  %empty2 = icmp eq ptr %got2, null
+  %empty2i = zext i1 %empty2 to i32
+  %del1 = call i32 @pthread_key_delete(i32 %k1)
+  %setdeleted = call i32 @pthread_setspecific(i32 %k1, ptr @value)
+  %delagain = call i32 @pthread_key_delete(i32 %k1)
+  %del2 = call i32 @pthread_key_delete(i32 %k2)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_badkey, i32 %setdeleted,
+                                    i32 %delagain)
+  %unused = add i32 %empty2i, %del1
+  %unused2 = add i32 %c1, %c2
+  %unused3 = add i32 %unused, %unused2
+  %unused4 = add i32 %unused3, %del2
+
+  %ai = call i32 @pthread_mutexattr_init(ptr @attr)
+  %aps = call i32 @pthread_mutexattr_setpshared(ptr @attr, i32 1)
+  %apsbad = call i32 @pthread_mutexattr_setpshared(ptr @attr, i32 2)
+  %ar = call i32 @pthread_mutexattr_setrobust(ptr @attr, i32 1)
+  %arbad = call i32 @pthread_mutexattr_setrobust(ptr @attr, i32 2)
+  %ad = call i32 @pthread_mutexattr_destroy(ptr @attr)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_attr, i32 %ai, i32 %aps,
+                                    i32 %apsbad, i32 %ar, i32 %arbad, i32 %ad)
+
+  %mi = call i32 @pthread_mutex_init(ptr @mutex, ptr @attr)
+  %ml = call i32 @pthread_mutex_lock(ptr @mutex)
+  %mt = call i32 @pthread_mutex_trylock(ptr @mutex)
+  %mc = call i32 @pthread_mutex_consistent(ptr @mutex)
+  %mu = call i32 @pthread_mutex_unlock(ptr @mutex)
+  %md = call i32 @pthread_mutex_destroy(ptr @mutex)
+  %mi2 = call i32 @pthread_mutex_init(ptr @mutex, ptr null)
+  %ml2 = call i32 @pthread_mutex_lock(ptr @mutex)
+  %mu2 = call i32 @pthread_mutex_unlock(ptr @mutex)
+  %md2 = call i32 @pthread_mutex_destroy(ptr @mutex)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_mutex, i32 %mi, i32 %ml, i32 %mt,
+                                    i32 %mc, i32 %mu, i32 %md, i32 %mi2, i32 %ml2)
+  %unused5 = add i32 %mu2, %md2
+  %unused6 = add i32 %unused4, %unused5
+
+  %self = call i64 @pthread_self()
+  %selfne = icmp ne i64 %self, 0
+  %selfnei = zext i1 %selfne to i32
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_self, i32 %selfnei)
+  %unused7 = add i32 %unused6, %selfnei
+  ret i32 0
+}
