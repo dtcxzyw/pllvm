@@ -1,0 +1,10 @@
+; RUN: %not %pllvm --check %s 2>&1 | %FileCheck %s
+; CHECK: error: invalid instruction: aggregate index must be an integer literal
+
+const $ONE = i64 1
+
+define i64 @f() {
+entry:
+  %x = extractvalue { i64, i64 } zeroinitializer, $ONE
+  ret i64 %x
+}

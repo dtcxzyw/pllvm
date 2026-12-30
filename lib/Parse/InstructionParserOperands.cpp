@@ -234,7 +234,16 @@ void InstructionParserImpl::parseAggregateIndices(
       continue;
     }
     uint64_t Index = 0;
-    Cursor.spelling().getAsInteger(10, Index);
+    TokenIndex IndexToken = Cursor.getIndex();
+    if (!Cursor.at(TokenKind::Integer) ||
+        Cursor.spelling().getAsInteger(10, Index)) {
+      Context.Host.reportError(DiagnosticID::err_invalid_instruction,
+                               IndexToken,
+                               {"aggregate index must be an integer literal"});
+      Cursor.advance();
+      Indices.push_back(0);
+      continue;
+    }
     Cursor.advance();
     Indices.push_back(static_cast<unsigned>(Index));
     Current = indexedType(Current, Index);
