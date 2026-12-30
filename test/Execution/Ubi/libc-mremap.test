@@ -1,0 +1,83 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry bad_flags %s -- 2>&1 | %FileCheck %s --check-prefix=BAD
+; CHECK: anon=1 preserve=1 zero=1 unmap=0
+; CHECK-NEXT: file=1 first=65 second=66 unmap=0
+; BAD: mremap: only MREMAP_MAYMOVE is supported.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@fmt_anon = private constant [38 x i8] c"anon=%d preserve=%d zero=%d unmap=%d\0A\00"
+@fmt_file = private constant [36 x i8] c"file=%d first=%d second=%d unmap=0\0A\00"
+@one = private constant [1 x i8] c"A"
+@two = private constant [1 x i8] c"B"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @lseek(i32, i64, i32)
+declare i32 @ftruncate(i32, i64)
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32 @munmap(ptr, i64)
+declare ptr @mremap(ptr, i64, i64, i32, ...)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  ; Anonymous mapping: content survives growth and new bytes are zero.
+  %anon = call ptr @mmap(ptr null, i64 4096, i32 3, i32 34, i32 -1, i64 0)
+  store i8 77, ptr %anon, align 1
+  %endp = getelementptr i8, ptr %anon, i64 4095
+  store i8 88, ptr %endp, align 1
+  %grown = call ptr (ptr, i64, i64, i32, ...) @mremap(ptr %anon, i64 4096,
+                                                       i64 8192, i32 1)
+  %gok = icmp ne ptr %grown, inttoptr (i64 -1 to ptr)
+  %goki = zext i1 %gok to i32
+  %first = load i8, ptr %grown, align 1
+  %lastp = getelementptr i8, ptr %grown, i64 4095
+  %last = load i8, ptr %lastp, align 1
+  %pres1 = icmp eq i8 %first, 77
+  %pres2 = icmp eq i8 %last, 88
+  %pres = and i1 %pres1, %pres2
+  %presi = zext i1 %pres to i32
+  %newp = getelementptr i8, ptr %grown, i64 4096
+  %newb = load i8, ptr %newp, align 1
+  %zero = icmp eq i8 %newb, 0
+  %zeroi = zext i1 %zero to i32
+  %aun = call i32 @munmap(ptr %grown, i64 8192)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_anon, i32 %goki, i32 %presi,
+                                    i32 %zeroi, i32 %aun)
+
+  ; File mapping: growing remap reads the new file bytes after the old range.
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 420)
+  %ft1 = call i32 @ftruncate(i32 %fd, i64 4096)
+  %w1 = call i64 @write(i32 %fd, ptr @one, i64 1)
+  %seek0 = call i64 @lseek(i32 %fd, i64 0, i32 0)
+  %map = call ptr @mmap(ptr null, i64 4096, i32 1, i32 1, i32 %fd, i64 0)
+  %seek1 = call i64 @lseek(i32 %fd, i64 4096, i32 0)
+  %w2 = call i64 @write(i32 %fd, ptr @two, i64 1)
+  %ft2 = call i32 @ftruncate(i32 %fd, i64 8192)
+  %nmapped = call ptr (ptr, i64, i64, i32, ...) @mremap(ptr %map, i64 4096,
+                                                         i64 8192, i32 1)
+  %nok = icmp ne ptr %nmapped, inttoptr (i64 -1 to ptr)
+  %noki = zext i1 %nok to i32
+  %fchar = load i8, ptr %nmapped, align 1
+  %fchari = zext i8 %fchar to i32
+  %secondp = getelementptr i8, ptr %nmapped, i64 4096
+  %schar = load i8, ptr %secondp, align 1
+  %schari = zext i8 %schar to i32
+  %fun = call i32 @munmap(ptr %nmapped, i64 8192)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_file, i32 %noki, i32 %fchari,
+                                    i32 %schari)
+  %cl = call i32 @close(i32 %fd)
+  ret i32 0
+}
+
+define i32 @bad_flags() {
+entry:
+  %m = call ptr @mmap(ptr null, i64 4096, i32 3, i32 34, i32 -1, i64 0)
+  %r = call ptr (ptr, i64, i64, i32, ...) @mremap(ptr %m, i64 4096, i64 8192,
+                                                   i32 0)
+  ret i32 0
+}

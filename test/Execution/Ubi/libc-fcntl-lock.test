@@ -1,0 +1,74 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry missing_lock_arg %s -- 2>&1 | %FileCheck %s --check-prefix=MISSING
+; CHECK: lock=0 unlock=0
+; CHECK-NEXT: getlk=0 type=2 start=0 len=0 pid=0
+; CHECK-NEXT: badtype=-1 errno=22 badfd=-1 errno=9
+; MISSING: UB: fcntl: missing argument for command 6.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+; Linux x86_64 struct flock: { short type, short whence, pad,
+; off_t start, off_t len, pid_t pid } (size 32).
+@flock = global [32 x i8] zeroinitializer, align 8
+@fmt_lock = private constant [19 x i8] c"lock=%d unlock=%d\0A\00"
+@fmt_getlk = private constant [45 x i8] c"getlk=%d type=%d start=%lld len=%lld pid=%d\0A\00"
+@fmt_bad = private constant [39 x i8] c"badtype=%d errno=%d badfd=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @fcntl(i32, i32, ...)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 420)
+
+  ; F_WRLCK=1, F_UNLCK=2, SEEK_SET=0.
+  %typep = getelementptr [32 x i8], ptr @flock, i64 0, i64 0
+  %whencep = getelementptr [32 x i8], ptr @flock, i64 0, i64 2
+  store i16 1, ptr %typep, align 2
+  store i16 0, ptr %whencep, align 2
+  ; F_SETLK=6: lock, then unlock the whole descriptor.
+  %lock = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 6, ptr @flock)
+  store i16 2, ptr %typep, align 2
+  %unlock = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 6, ptr @flock)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_lock, i32 %lock, i32 %unlock)
+
+  ; F_GETLK=5 returns F_UNLCK for an uncontended lock.
+  store i16 1, ptr %typep, align 2
+  %getlk = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 5, ptr @flock)
+  %type = load i16, ptr %typep, align 2
+  %typei = sext i16 %type to i32
+  %startp = getelementptr [32 x i8], ptr @flock, i64 0, i64 8
+  %lenp = getelementptr [32 x i8], ptr @flock, i64 0, i64 16
+  %pidp = getelementptr [32 x i8], ptr @flock, i64 0, i64 24
+  %start = load i64, ptr %startp, align 8
+  %len = load i64, ptr %lenp, align 8
+  %pid = load i32, ptr %pidp, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_getlk, i32 %getlk, i32 %typei,
+                                    i64 %start, i64 %len, i32 %pid)
+
+  ; Defined errors: invalid lock type and bad descriptor.
+  %errp = call ptr @__errno_location()
+  store i16 99, ptr %typep, align 2
+  store i32 0, ptr %errp, align 4
+  %badtype = call i32 (i32, i32, ...) @fcntl(i32 %fd, i32 6, ptr @flock)
+  %e1 = load i32, ptr %errp, align 4
+  store i16 1, ptr %typep, align 2
+  store i32 0, ptr %errp, align 4
+  %badfd = call i32 (i32, i32, ...) @fcntl(i32 999, i32 6, ptr @flock)
+  %e2 = load i32, ptr %errp, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %badtype, i32 %e1,
+                                    i32 %badfd, i32 %e2)
+  %cl = call i32 @close(i32 %fd)
+  ret i32 0
+}
+
+define i32 @missing_lock_arg() {
+entry:
+  %r = call i32 (i32, i32, ...) @fcntl(i32 0, i32 6)
+  ret i32 0
+}

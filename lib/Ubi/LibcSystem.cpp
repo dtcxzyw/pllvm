@@ -6,8 +6,12 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/IR/DerivedTypes.h"
+#include "llvm/IR/Type.h"
 #include "llvm/Support/Alignment.h"
+#include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
@@ -34,14 +38,71 @@ constexpr int LinuxFGetFl = 3;
 constexpr int LinuxFSetFl = 4;
 constexpr int LinuxFSetOwn = 8;
 constexpr int LinuxFGetOwn = 9;
+constexpr int LinuxFGetLk = 5;
+constexpr int LinuxFSetLk = 6;
+constexpr int LinuxFSetLkw = 7;
 constexpr int LinuxFDupFdCloexec = 1030;
+constexpr int LinuxFrdlck = 0;
+constexpr int LinuxFwrclk = 1;
+constexpr int LinuxFunlck = 2;
+
+struct FlockLayout {
+  uint64_t StartOffset = 0;
+  uint64_t LenOffset = 0;
+  uint64_t PidOffset = 0;
+  uint64_t Size = 0;
+  uint64_t Align = 1;
+  unsigned OffBits = 0;
+  unsigned IntBits = 0;
+};
 
 // Linux struct utsname: six 65-byte character arrays.
 constexpr uint64_t UtsFieldSize = 65;
 constexpr uint64_t UtsFieldCount = 6;
 constexpr uint64_t UtsSize = UtsFieldSize * UtsFieldCount;
-
 } // namespace
+
+static std::optional<FlockLayout> getFlockLayout(const TargetABI &ABI) {
+  std::optional<CTypeInfo> OffInfo = ABI.getCType(CType::OffT);
+  std::optional<CTypeInfo> IntInfo = ABI.getCType(CType::Int);
+  if (!OffInfo || !IntInfo || OffInfo->Align == 0 || IntInfo->Align == 0 ||
+      OffInfo->Size == 0 || IntInfo->Size == 0)
+    return std::nullopt;
+  uint64_t StartOffset = alignTo(uint64_t{4}, OffInfo->Align);
+  uint64_t LenOffset = StartOffset + OffInfo->Size;
+  uint64_t PidOffset = alignTo(LenOffset + OffInfo->Size, IntInfo->Align);
+  uint64_t Align =
+      std::max<uint64_t>({uint64_t{2}, OffInfo->Align, IntInfo->Align});
+  uint64_t Size = alignTo(PidOffset + IntInfo->Size, Align);
+  return FlockLayout{StartOffset,
+                     LenOffset,
+                     PidOffset,
+                     Size,
+                     Align,
+                     static_cast<unsigned>(OffInfo->Size * 8),
+                     static_cast<unsigned>(IntInfo->Size * 8)};
+}
+
+static std::optional<int64_t> loadFlockField(Context &Ctx, ExecutorBase &Exec,
+                                             MemoryObject &Obj, uint64_t Offset,
+                                             unsigned Bits, StringRef Name) {
+  Type *Ty = Type::getIntNTy(Ctx.getContext(), Bits);
+  bool Undefined = false;
+  AnyValue Value = Ctx.load(Obj, Offset, Ty, &Undefined);
+  if (Undefined || !Value.isInteger()) {
+    Exec.reportImmediateUB()
+        << "fcntl: undefined " << Name << " in struct flock.";
+    return std::nullopt;
+  }
+  return Value.asInteger().getSExtValue();
+}
+
+static void storeFlockField(Context &Ctx, MemoryObject &Obj, uint64_t Offset,
+                            unsigned Bits, int64_t Value) {
+  Type *Ty = Type::getIntNTy(Ctx.getContext(), Bits);
+  Ctx.store(Obj, Offset,
+            AnyValue(APInt(Bits, static_cast<uint64_t>(Value), true)), Ty);
+}
 
 static void copyUtsField(MutableArrayRef<uint8_t> Buffer, uint64_t Offset,
                          const char *Value) {
@@ -60,6 +121,7 @@ std::optional<AnyValue> Libc::fcntl(ArrayRef<AnyValue> Args,
   int Cmd = static_cast<int>(Args[1].asInteger().getSExtValue());
   int HostCmd;
   bool NeedsArg = false;
+  bool LockArg = false;
   switch (Cmd) {
   case LinuxFDupFd:
     HostCmd = F_DUPFD;
@@ -105,12 +167,24 @@ std::optional<AnyValue> Libc::fcntl(ArrayRef<AnyValue> Args,
     setErrno(ErrnoInvalid);
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
 #endif
+  case LinuxFGetLk:
+    HostCmd = F_GETLK;
+    LockArg = true;
+    break;
+  case LinuxFSetLk:
+    HostCmd = F_SETLK;
+    LockArg = true;
+    break;
+  case LinuxFSetLkw:
+    HostCmd = F_SETLKW;
+    LockArg = true;
+    break;
   default:
     setErrno(ErrnoInvalid);
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
   }
 
-  if (NeedsArg && Args.size() < 3) {
+  if ((NeedsArg || LockArg) && Args.size() < 3) {
     Exec.reportImmediateUB()
         << "fcntl: missing argument for command " << Cmd << ".";
     return AnyValue::poison();
@@ -118,7 +192,96 @@ std::optional<AnyValue> Libc::fcntl(ArrayRef<AnyValue> Args,
 
   errno = 0;
   int Result;
-  if (NeedsArg) {
+  if (LockArg) {
+    std::optional<FlockLayout> Layout = getFlockLayout(*ABI);
+    if (!Layout) {
+      Exec.reportError() << "fcntl: unsupported target ABI for struct flock.";
+      return AnyValue::poison();
+    }
+    if (!checkNonNullPointer(Args[2], "fcntl", "flock", Exec, Ctx))
+      return AnyValue::poison();
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Args[2].asPointer(), Layout->Size,
+                             Align(Layout->Align), /*IsStore=*/true);
+    if (!Obj)
+      return AnyValue::poison();
+
+    std::optional<int64_t> GuestType =
+        loadFlockField(Ctx, Exec, *Obj, Offset, 16, "l_type");
+    std::optional<int64_t> GuestWhence =
+        loadFlockField(Ctx, Exec, *Obj, Offset + 2, 16, "l_whence");
+    std::optional<int64_t> GuestStart =
+        loadFlockField(Ctx, Exec, *Obj, Offset + Layout->StartOffset,
+                       Layout->OffBits, "l_start");
+    std::optional<int64_t> GuestLen = loadFlockField(
+        Ctx, Exec, *Obj, Offset + Layout->LenOffset, Layout->OffBits, "l_len");
+    if (!GuestType || !GuestWhence || !GuestStart || !GuestLen)
+      return AnyValue::poison();
+
+    int HostType = 0;
+    switch (*GuestType) {
+    case LinuxFrdlck:
+      HostType = F_RDLCK;
+      break;
+    case LinuxFwrclk:
+      HostType = F_WRLCK;
+      break;
+    case LinuxFunlck:
+      HostType = F_UNLCK;
+      break;
+    default:
+      setErrno(ErrnoInvalid);
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    }
+    int HostWhence = 0;
+    switch (*GuestWhence) {
+    case 0:
+      HostWhence = SEEK_SET;
+      break;
+    case 1:
+      HostWhence = SEEK_CUR;
+      break;
+    case 2:
+      HostWhence = SEEK_END;
+      break;
+    default:
+      setErrno(ErrnoInvalid);
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    }
+
+    struct flock HostLock{};
+    HostLock.l_type = static_cast<short>(HostType);
+    HostLock.l_whence = static_cast<short>(HostWhence);
+    HostLock.l_start = static_cast<off_t>(*GuestStart);
+    HostLock.l_len = static_cast<off_t>(*GuestLen);
+    HostLock.l_pid = 0;
+
+    Result = ::fcntl(*HostFd, HostCmd, &HostLock);
+    if (Result >= 0 && Cmd == LinuxFGetLk) {
+      int GuestType = LinuxFunlck;
+      switch (HostLock.l_type) {
+      case F_RDLCK:
+        GuestType = LinuxFrdlck;
+        break;
+      case F_WRLCK:
+        GuestType = LinuxFwrclk;
+        break;
+      case F_UNLCK:
+        GuestType = LinuxFunlck;
+        break;
+      default:
+        break;
+      }
+      storeFlockField(Ctx, *Obj, Offset, 16, GuestType);
+      storeFlockField(Ctx, *Obj, Offset + 2, 16, HostLock.l_whence);
+      storeFlockField(Ctx, *Obj, Offset + Layout->StartOffset, Layout->OffBits,
+                      HostLock.l_start);
+      storeFlockField(Ctx, *Obj, Offset + Layout->LenOffset, Layout->OffBits,
+                      HostLock.l_len);
+      storeFlockField(Ctx, *Obj, Offset + Layout->PidOffset, Layout->IntBits,
+                      HostLock.l_pid);
+    }
+  } else if (NeedsArg) {
     // F_SETOWN and F_SETFD/F_SETFL take an int; F_DUPFD takes the minimum
     // descriptor, so a plain int conversion is correct for every case.
     int Arg = static_cast<int>(Args[2].asInteger().getSExtValue());

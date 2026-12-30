@@ -33,6 +33,7 @@ constexpr int MmapMapPrivate = 2;
 constexpr int MmapMapFixed = 0x10;
 constexpr int MmapMapAnonymous = 0x20;
 constexpr int MmapMapFixedNoreplace = 0x100000;
+constexpr int MremapMayMove = 1;
 constexpr int ErrnoNoDev = 19;
 } // namespace
 
@@ -262,11 +263,11 @@ std::optional<AnyValue> Libc::mmap(ArrayRef<AnyValue> Args,
       int AccessMode = ::fcntl(*HostFd, F_GETFL);
       if (AccessMode >= 0 && (AccessMode & O_ACCMODE) == O_RDONLY)
         return Fail(EACCES);
-      OwnedFd = ::dup(*HostFd);
-      if (OwnedFd < 0)
-        return Fail(errno);
       WriteBack = true;
     }
+    OwnedFd = ::dup(*HostFd);
+    if (OwnedFd < 0)
+      return Fail(errno);
 
     uint64_t ToRead = 0;
     if (Offset < FileSize) {
@@ -393,6 +394,105 @@ std::optional<AnyValue> Libc::munmap(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
   }
   return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::mremap(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  uint64_t NewLength = Args[2].asInteger().getZExtValue();
+  int Flags = static_cast<int>(Args[3].asInteger().getSExtValue());
+  if (NewLength == 0) {
+    setErrno(ErrnoInvalid);
+    return mapFailed(Ctx);
+  }
+  if ((Flags & ~MremapMayMove) != 0 || (Flags & MremapMayMove) == 0) {
+    Exec.reportError() << "mremap: only MREMAP_MAYMOVE is supported.";
+    return AnyValue::poison();
+  }
+
+  uint64_t Address = Args[0].asPointer().address().getZExtValue();
+  auto It = MmapRegions.find(Address);
+  if (It == MmapRegions.end()) {
+    setErrno(ErrnoInvalid);
+    return mapFailed(Ctx);
+  }
+  long HostPageRaw = ::sysconf(_SC_PAGESIZE);
+  uint64_t PageSize =
+      HostPageRaw > 0 ? static_cast<uint64_t>(HostPageRaw) : uint64_t{4096};
+  uint64_t MappedLength = 0;
+  if (!roundUpToPage(NewLength, PageSize, MappedLength)) {
+    setErrno(ErrnoNoMem);
+    return mapFailed(Ctx);
+  }
+
+  auto NewObj = Ctx.allocate(MappedLength, PageSize, "mremap", 0,
+                             MemInitKind::Zeroed, MemAllocKind::Malloc);
+  if (!NewObj) {
+    setErrno(ErrnoNoMem);
+    return mapFailed(Ctx);
+  }
+  auto FailNew = [&](int Error) {
+    (void)Ctx.free(*NewObj);
+    setErrno(Error);
+    return mapFailed(Ctx);
+  };
+
+  MmapRegion &Old = It->second;
+  uint64_t CopySize = std::min<uint64_t>(Old.LogicalLength, NewLength);
+  if (CopySize != 0) {
+    ArrayRef<Byte> OldBytes = Old.Object->getBytes();
+    MutableArrayRef<Byte> NewBytes = NewObj->getBytes();
+    for (uint64_t I = 0; I != CopySize; ++I)
+      NewBytes[I] = OldBytes[I];
+  }
+  if (Old.OwnedFd >= 0 && NewLength > CopySize) {
+    uint64_t ToRead = NewLength - CopySize;
+    if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+      if (ToRead > std::numeric_limits<size_t>::max())
+        return FailNew(ErrnoNoMem);
+    }
+    if (Old.FileOffset > std::numeric_limits<uint64_t>::max() - CopySize)
+      return FailNew(ErrnoOverflow);
+    uint64_t BaseOffset = Old.FileOffset + CopySize;
+    std::vector<uint8_t> Data(static_cast<size_t>(ToRead));
+    size_t Done = 0;
+    while (Done < Data.size()) {
+      if (BaseOffset >
+          static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - Done)
+        return FailNew(ErrnoOverflow);
+      errno = 0;
+      ssize_t Result =
+          ::pread(Old.OwnedFd, Data.data() + Done, Data.size() - Done,
+                  static_cast<off_t>(BaseOffset + Done));
+      if (Result < 0) {
+        if (errno == EINTR)
+          continue;
+        return FailNew(errno);
+      }
+      if (Result == 0)
+        break;
+      Done += static_cast<size_t>(Result);
+    }
+    if (Done != 0)
+      Ctx.storeRawBytes(*NewObj, CopySize, Data.data(), Done);
+  }
+
+  MmapRegion NewRegion;
+  NewRegion.Object = NewObj;
+  NewRegion.Length = MappedLength;
+  NewRegion.LogicalLength = NewLength;
+  NewRegion.FileOffset = Old.FileOffset;
+  NewRegion.OwnedFd = Old.OwnedFd;
+  NewRegion.WriteBack = Old.WriteBack;
+  Old.OwnedFd = -1;
+  MmapRegion OldRegion = std::move(Old);
+  MmapRegions.erase(It);
+  uint64_t NewAddress = NewObj->getAddress();
+  MmapRegions.try_emplace(NewAddress, std::move(NewRegion));
+  if (!Ctx.free(*OldRegion.Object)) {
+    Exec.reportError() << "mremap: failed to release old mapping.";
+    return AnyValue::poison();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(NewObj));
 }
 
 std::optional<AnyValue> Libc::access(ArrayRef<AnyValue> Args,

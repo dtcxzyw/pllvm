@@ -542,11 +542,28 @@ def Mmap : LibcFunc {
   let Params = [Ptr, SizeT, Int, Int, Int, OffT];
 }
 
+// void *mmap64(void *addr, size_t length, int prot, int flags, int fd,
+//              off64_t offset);
+def Mmap64 : LibcFunc {
+  let Name = "mmap64";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT, Int, Int, Int, LongLong];
+}
+
 // int munmap(void *addr, size_t length);
 def Munmap : LibcFunc {
   let Name = "munmap";
   let Return = Int;
   let Params = [Ptr, SizeT];
+}
+
+// void *mremap(void *old_address, size_t old_size, size_t new_size, int flags,
+//              ...);
+def Mremap : LibcFunc {
+  let Name = "mremap";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT, SizeT, Int];
+  let VarArg = 1;
 }
 
 // int access(const char *path, int mode);
@@ -1068,6 +1085,14 @@ def Fcntl : LibcFunc {
   let VarArg = 1;
 }
 
+// int fcntl64(int fd, int cmd, ...);
+def Fcntl64 : LibcFunc {
+  let Name = "fcntl64";
+  let Return = Int;
+  let Params = [Int, Int];
+  let VarArg = 1;
+}
+
 // long sysconf(int name);
 def Sysconf : LibcFunc {
   let Name = "sysconf";
@@ -1181,6 +1206,13 @@ def Ftruncate : LibcFunc {
   let Name = "ftruncate";
   let Return = Int;
   let Params = [Int, OffT];
+}
+
+// int ftruncate64(int fd, off64_t length);
+def Ftruncate64 : LibcFunc {
+  let Name = "ftruncate64";
+  let Return = Int;
+  let Params = [Int, LongLong];
 }
 
 // int truncate(const char *path, off_t length);

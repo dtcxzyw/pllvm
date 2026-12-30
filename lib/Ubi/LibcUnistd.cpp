@@ -107,6 +107,8 @@ static const CType PtrIntParams[] = {CType::Ptr, CType::Int};
 static const CType IntIntParams[] = {CType::Int, CType::Int};
 static const CType IntPtrSizeOffParams[] = {CType::Int, CType::Ptr,
                                             CType::SizeT, CType::OffT};
+static const CType IntPtrSizeOff64Params[] = {CType::Int, CType::Ptr,
+                                              CType::SizeT, CType::LongLong};
 static const CType CopyFileRangeParams[] = {
     CType::Int, CType::Ptr, CType::Int, CType::Ptr, CType::SizeT, CType::Int};
 static const CType SyncFileRangeParams[] = {CType::Int, CType::OffT,
@@ -135,6 +137,8 @@ static const UnistdProto UnistdProtos[] = {
     {"dup3", UnistdOp::Dup3, CType::Int, IntIntIntParams},
     {"pread", UnistdOp::PreRead, CType::SSizeT, IntPtrSizeOffParams},
     {"pwrite", UnistdOp::PreWrite, CType::SSizeT, IntPtrSizeOffParams},
+    {"pread64", UnistdOp::PreRead, CType::SSizeT, IntPtrSizeOff64Params},
+    {"pwrite64", UnistdOp::PreWrite, CType::SSizeT, IntPtrSizeOff64Params},
     {"fdatasync", UnistdOp::FDataSync, CType::Int, IntParam},
     {"copy_file_range", UnistdOp::CopyFileRange, CType::SSizeT,
      CopyFileRangeParams},

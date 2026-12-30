@@ -272,6 +272,7 @@ private:
                                 bool Is64 = false);
   std::optional<AnyValue> mmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> munmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> mremap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> rename(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

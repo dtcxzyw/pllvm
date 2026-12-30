@@ -1417,9 +1417,12 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     case LibcFunc::Lseek64:
       return lseek(Args, Exec, /*Is64=*/true);
     case LibcFunc::Mmap:
+    case LibcFunc::Mmap64:
       return mmap(Args, Exec);
     case LibcFunc::Munmap:
       return munmap(Args, Exec);
+    case LibcFunc::Mremap:
+      return mremap(Args, Exec);
     case LibcFunc::Access:
       return access(Args, Exec);
     case LibcFunc::Unlink:
@@ -1443,6 +1446,7 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     case LibcFunc::Fsync:
       return fsync(Args, Exec);
     case LibcFunc::Ftruncate:
+    case LibcFunc::Ftruncate64:
       return ftruncate(Args, Exec);
     case LibcFunc::Truncate:
       return truncate(Args, Exec);
@@ -1515,6 +1519,7 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
     case LibcFunc::GetoptLongOnly:
       return getoptLongOnly(Args, Exec);
     case LibcFunc::Fcntl:
+    case LibcFunc::Fcntl64:
       return fcntl(Args, Exec);
     case LibcFunc::Sysconf:
       return sysconf(Args, Exec);
