@@ -279,8 +279,6 @@ def command_run(args: argparse.Namespace) -> int:
     if not binary.exists():
         raise SystemExit(f"pllvm: binary '{binary}' was not built")
     run_args = list(args.args)
-    if run_args[:1] == ["--"]:
-        run_args = run_args[1:]
     environment = _run_environment(args)
     pgo_output = None
     build_json = package_output_dir(root, profile, args.target) / "build.json"
@@ -349,8 +347,6 @@ def _run_target_command(args: argparse.Namespace, kind: str) -> int:
     name = getattr(args, "name", None)
     profile = args.profile or default_profile or ("release" if args.release else "dev")
     run_args = list(args.args)
-    if run_args[:1] == ["--"]:
-        run_args = run_args[1:]
     environment = _run_environment(args)
     any_target = False
     failure = 0
@@ -439,8 +435,6 @@ def command_test(args: argparse.Namespace) -> int:
 
     profile = args.profile or ("release" if args.release else "dev")
     run_args = list(getattr(args, "args", []))
-    if run_args[:1] == ["--"]:
-        run_args = run_args[1:]
     filters = [args.filter] if getattr(args, "filter", None) else []
     skip = list(getattr(args, "skip", None) or [])
     list_tests = bool(getattr(args, "list_tests", False))
@@ -1371,8 +1365,6 @@ def command_ubi(args: argparse.Namespace) -> int:
         raise SystemExit("pllvm: ubi did not produce any LLVM IR modules")
 
     run_args = list(args.args)
-    if run_args[:1] == ["--"]:
-        run_args = run_args[1:]
     command = [
         compiler(),
         "--ubi",

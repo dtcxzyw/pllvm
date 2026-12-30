@@ -471,6 +471,36 @@ def test_ubi_parser_and_passthrough():
     assert passthrough == ["alpha", "beta"]
 
 
+def test_package_ubi_preserves_guest_dashdash(tmp_path, monkeypatch):
+    from pllvm_pkg import commands
+
+    root = tmp_path / "app"
+    (root / "src").mkdir(parents=True)
+    (root / "pllvm.toml").write_text(
+        '[package]\nname = "app"\nversion = "0.1.0"\n'
+        '[[bin]]\nname = "hello"\npath = "src/main.pll"\n'
+    )
+    (root / "src" / "main.pll").write_text("define i32 @main() { ret i32 0 }\n")
+    ir = root / "build" / "dev" / "cache" / "prebuilt" / "hello.ll"
+    ir.parent.mkdir(parents=True)
+    ir.write_text("; dummy IR\n")
+
+    monkeypatch.setattr(commands, "command_build", lambda args: 0)
+    monkeypatch.setattr(commands, "compiler", lambda: "pllvm")
+    captured = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.chdir(root)
+    assert cli.main(["ubi", "--bin", "hello", "--", "--", "--flag"]) == 0
+    command_line = captured["command"]
+    separator = command_line.index("--")
+    assert command_line[separator + 1 :] == ["--", "--flag"]
+
+
 def test_build_parser_accepts_remark_options():
     args = cli.build_parser().parse_args(
         cli._normalize_remark_arguments(
