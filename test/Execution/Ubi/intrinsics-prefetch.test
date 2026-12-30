@@ -1,0 +1,15 @@
+; RUN: %pllvm --ubi %s
+
+target triple = "x86_64-unknown-linux-gnu"
+
+declare void @llvm.prefetch.p0(ptr, i32 immarg, i32 immarg, i32 immarg)
+declare ptr @malloc(i64)
+
+define i32 @main() {
+entry:
+  %p = call ptr @malloc(i64 1)
+  call void @llvm.prefetch.p0(ptr %p, i32 0, i32 3, i32 1)
+  call void @llvm.prefetch.p0(ptr null, i32 1, i32 0, i32 0)
+  call void @llvm.prefetch.p0(ptr poison, i32 0, i32 0, i32 0)
+  ret i32 0
+}

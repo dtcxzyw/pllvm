@@ -182,6 +182,9 @@ public:
       }
       copyVaList(Exec, Args[0], Args[1]);
       return AnyValue();
+    case Intrinsic::prefetch:
+      // Prefetch is only a performance hint and has no observable effect.
+      return AnyValue();
     case Intrinsic::get_rounding:
       return AnyValue(APInt(
           32, static_cast<int>(Exec.getContext().getCurrentRoundingMode()),
