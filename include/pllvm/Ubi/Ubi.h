@@ -64,8 +64,9 @@ struct Options {
   uint64_t MaxMemory = std::numeric_limits<uint32_t>::max();
   /// Maximum number of instructions. Zero disables the limit.
   uint32_t MaxSteps = 0;
-  /// Maximum guest call-stack depth. Zero disables the limit.
-  uint32_t MaxStackDepth = 256;
+  /// Maximum guest call-stack depth. Zero disables the limit. Real programs
+  /// often recurse through a few thousand frames while parsing nested input.
+  uint32_t MaxStackDepth = 4096;
   /// Value of llvm.vscale for scalable vectors.
   uint32_t VScale = 4;
   /// Fuse llvm.fmuladd.* intrinsic calls.

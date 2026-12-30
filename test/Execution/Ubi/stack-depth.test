@@ -1,0 +1,26 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: depth=512 result=512
+
+@fmt = private constant [20 x i8] c"depth=%d result=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %r = call i32 @recurse(i32 512)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 512, i32 %r)
+  ret i32 0
+}
+
+define i32 @recurse(i32 %n) noinline {
+entry:
+  %done = icmp eq i32 %n, 0
+  br i1 %done, label %base, label %step
+base:
+  ret i32 0
+step:
+  %dec = sub i32 %n, 1
+  %next = call i32 @recurse(i32 %dec)
+  %sum = add i32 %next, 1
+  ret i32 %sum
+}
