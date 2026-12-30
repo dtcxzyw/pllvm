@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -150,3 +151,27 @@ int g(void) { return 2; }
     assert "const $GREEN = i32 2" in out
     assert "ret i32 $GREEN" in out
     assert "ret i32 2" in out
+
+
+def test_rewrite_distinguishes_redefined_macro_values(tmp_path):
+    clang = _clang()
+    ir = _compile(
+        tmp_path,
+        """\
+#define K 1
+#define P(x) ((x) + K)
+int f(int x) { return P(x); }
+#undef K
+#define K 2
+int g(int x) { return P(x); }
+""",
+    )
+
+    out = _rewrite(tmp_path, clang, ir)
+
+    assert "const $K = i32 1" in out
+    assert "const $K_2 = i32 2" in out
+    f_body = out.split("define dso_local i32 @f")[1].split("}")[0]
+    g_body = out.split("define dso_local i32 @g")[1].split("}")[0]
+    assert re.search(r"\$K(?!_)", f_body)
+    assert "$K_2" in g_body

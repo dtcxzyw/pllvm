@@ -355,13 +355,8 @@ def _type_before(text: str, position: int) -> int | None:
     return width
 
 
-def _constant_name(macro: str, width: int, used: set[str]) -> str:
-    base = f"${macro}"
-    if base not in used:
-        name = base
-    else:
-        base = f"${macro}_{width}"
-        name = base
+def _unique_constant_name(base: str, used: set[str]) -> str:
+    name = base
     suffix = 1
     while name in used:
         suffix += 1
@@ -370,11 +365,37 @@ def _constant_name(macro: str, width: int, used: set[str]) -> str:
     return name
 
 
+def _constant_for(
+    candidate: Use,
+    width: int,
+    names: dict[tuple[str, int, int], str],
+    bases: dict[tuple[str, int], str],
+    widths: dict[tuple[str, int], dict[int, int]],
+    used_names: set[str],
+) -> str:
+    key = (candidate.macro.name, candidate.value, width)
+    if key in names:
+        return names[key]
+    group = (candidate.macro.name, candidate.value)
+    base = bases.get(group)
+    if base is None:
+        base = _unique_constant_name(f"${candidate.macro.name}", used_names)
+        bases[group] = base
+        widths[group] = {}
+        name = base
+    else:
+        name = _unique_constant_name(f"{base}_{width}", used_names)
+    names[key] = name
+    widths[group][width] = candidate.value
+    return name
+
+
 def _rewrite_constants(
     line: str,
     candidates: list[Use],
-    names: dict[tuple[str, int], str],
-    widths: dict[str, dict[int, int]],
+    names: dict[tuple[str, int, int], str],
+    bases: dict[tuple[str, int], str],
+    widths: dict[tuple[str, int], dict[int, int]],
     used_names: set[str],
     value_counts: list[tuple[int, int | None]] | None = None,
 ) -> str:
@@ -421,15 +442,10 @@ def _rewrite_constants(
                 return match.group(0)
             for candidate in candidates:
                 if _matches(value, candidate.value, width):
-                    key = (candidate.macro.name, width)
-                    if key not in names:
-                        names[key] = _constant_name(
-                            candidate.macro.name, width, used_names
-                        )
-                        widths.setdefault(candidate.macro.name, {})[width] = (
-                            candidate.value
-                        )
-                    return f"i{width} {names[key]}"
+                    name = _constant_for(
+                        candidate, width, names, bases, widths, used_names
+                    )
+                    return f"i{width} {name}"
             return match.group(0)
 
         part = _TYPED_TOKEN.sub(replace_typed, part)
@@ -454,17 +470,14 @@ def _rewrite_constants(
                 if candidate_width is None:
                     continue
                 if _matches(value, candidate.value, candidate_width):
-                    key = (candidate.macro.name, candidate_width)
-                    if key not in names:
-                        names[key] = _constant_name(
-                            candidate.macro.name,
-                            candidate_width,
-                            used_names,
-                        )
-                        widths.setdefault(candidate.macro.name, {})[candidate_width] = (
-                            candidate.value
-                        )
-                    return names[key]
+                    return _constant_for(
+                        candidate,
+                        candidate_width,
+                        names,
+                        bases,
+                        widths,
+                        used_names,
+                    )
             return token
 
         parts[index] = _TOKEN.sub(replace_bare, part)
@@ -541,8 +554,9 @@ def rewrite(
     source_lines = portlib.source_line_map(ir_lines)
     line_value_counts = _line_value_counts(ir_lines, source_lines)
     switch_starts = _switch_starts(document, uses)
-    names: dict[tuple[str, int], str] = {}
-    widths: dict[str, dict[int, int]] = {}
+    names: dict[tuple[str, int, int], str] = {}
+    bases: dict[tuple[str, int], str] = {}
+    widths: dict[tuple[str, int], dict[int, int]] = {}
     used_names: set[str] = set()
     output: list[str] = []
     current_source_line: int | None = None
@@ -577,7 +591,9 @@ def rewrite(
             current_source_line if in_switch else source_line
         )
         output.append(
-            _rewrite_constants(line, candidates, names, widths, used_names, counts)
+            _rewrite_constants(
+                line, candidates, names, bases, widths, used_names, counts
+            )
         )
         if in_switch and "]" in line:
             in_switch = False
@@ -586,23 +602,26 @@ def rewrite(
     if not names:
         return ir_text
     prefix: list[str] = []
-    for macro_name, by_width in widths.items():
+    for group, by_width in widths.items():
+        macro_name, macro_value = group
         if len(by_width) == 1:
-            width, value = next(iter(by_width.items()))
-            prefix.append(f"const {names[(macro_name, width)]} = i{width} {value}")
+            width = next(iter(by_width))
+            name = names[(macro_name, macro_value, width)]
+            prefix.append(f"const {name} = i{width} {macro_value}")
         else:
-            meta = f"@__pllvm_port_macro_{macro_name}"
-            value = next(iter(by_width.values()))
+            base = bases[group]
+            meta = f"@__pllvm_port_macro_{base[1:]}"
             prefix.extend(
                 [
                     f"meta define i128 {meta}() {{",
                     "entry:",
-                    f"  ret i128 {value}",
+                    f"  ret i128 {macro_value}",
                     "}",
                     "",
                 ]
             )
             for width in sorted(by_width):
-                prefix.append(f"const {names[(macro_name, width)]} = i{width} {meta}()")
+                name = names[(macro_name, macro_value, width)]
+                prefix.append(f"const {name} = i{width} {meta}()")
     prefix.append("")
     return "\n".join([*prefix, *output]) + "\n"

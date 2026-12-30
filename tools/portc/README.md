@@ -214,7 +214,9 @@ generation and have no runtime cost.
 Mapping is deliberately conservative. It uses clang's `spellingLoc` and
 `expansionLoc` to attribute each literal to a macro use; literals with no
 macro origin, ambiguous lines with the same value from another expression, and
-function-like or expression macros are left as literals. This prevents an
+function-like or expression macros are left as literals. A macro name redefined
+to a different integer value in the same translation unit gets a separate
+constant for each value. This prevents an
 unrelated `42` from changing when `#define FOO 42` changes. A module whose
 rewritten form fails pllvm validation falls back to the original literals with
 a warning; other modules are unaffected.
