@@ -83,6 +83,8 @@ private:
   std::optional<AnyValue> callSyslog(Function &Callee, CallBase &CB,
                                      ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec);
+  std::optional<AnyValue> getrandom(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                    StringRef Name);
   std::optional<AnyValue> callEvent(Function &Callee, CallBase &CB,
                                     ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec);

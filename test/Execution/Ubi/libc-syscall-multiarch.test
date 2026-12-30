@@ -1,0 +1,3 @@
+; RUN: %pllvm --ubi %S/Inputs/libc-syscall-aarch64.ll | %FileCheck %s
+; RUN: %pllvm --ubi %S/Inputs/libc-syscall-i386.ll | %FileCheck %s
+; CHECK: random=16

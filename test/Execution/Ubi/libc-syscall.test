@@ -1,0 +1,42 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry missing_args %s -- 2>&1 | %FileCheck %s --check-prefix=MISSING
+; RUN: %not %pllvm --ubi --ubi-entry bad_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=BAD_BUFFER
+; CHECK: random=16
+; CHECK-NEXT: nosys=-1 errno=38
+; MISSING: UB: syscall: missing getrandom arguments.
+; BAD_BUFFER: UB: syscall: invalid getrandom arguments.
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@buf = global [16 x i8] zeroinitializer, align 8
+@fmt = private constant [11 x i8] c"random=%d\0A\00"
+@fmt2 = private constant [19 x i8] c"nosys=%d errno=%d\0A\00"
+
+declare i64 @syscall(i64, ...)
+declare ptr @__errno_location()
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %n = call i64 (i64, ...) @syscall(i64 318, ptr @buf, i64 16, i32 0)
+  %n32 = trunc i64 %n to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %n32)
+  %bad = call i64 (i64, ...) @syscall(i64 999, i64 0)
+  %bad32 = trunc i64 %bad to i32
+  %ep = call ptr @__errno_location()
+  %errno = load i32, ptr %ep
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %bad32, i32 %errno)
+  ret i32 0
+}
+
+define i32 @missing_args() {
+entry:
+  %n = call i64 (i64, ...) @syscall(i64 318, ptr @buf)
+  ret i32 0
+}
+
+define i32 @bad_buffer() {
+entry:
+  %n = call i64 (i64, ...) @syscall(i64 318, i64 0, i64 16, i32 0)
+  ret i32 0
+}

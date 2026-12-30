@@ -64,6 +64,7 @@ enum class SyslogFunc {
   Fstatfs,
   Getrandom,
   Getentropy,
+  Syscall,
   Arc4random,
   Arc4randomBuf,
   Arc4randomUniform,
@@ -84,6 +85,7 @@ constexpr CType SysinfoParams[] = {CType::Ptr};
 constexpr CType StatfsParams[] = {CType::Ptr, CType::Ptr};
 constexpr CType FstatfsParams[] = {CType::Int, CType::Ptr};
 constexpr CType GetrandomParams[] = {CType::Ptr, CType::SizeT, CType::Int};
+constexpr CType SyscallParams[] = {CType::Long};
 constexpr CType GetentropyParams[] = {CType::Ptr, CType::SizeT};
 constexpr CType Arc4randomBufParams[] = {CType::Ptr, CType::SizeT};
 constexpr CType Arc4randomUniformParams[] = {CType::Int};
@@ -98,6 +100,7 @@ constexpr SyslogProto Protos[] = {
     {"fstatfs", SyslogFunc::Fstatfs, CType::Int, FstatfsParams, false},
     {"getrandom", SyslogFunc::Getrandom, CType::SSizeT, GetrandomParams, false},
     {"getentropy", SyslogFunc::Getentropy, CType::Int, GetentropyParams, false},
+    {"syscall", SyslogFunc::Syscall, CType::Long, SyscallParams, true},
     {"arc4random", SyslogFunc::Arc4random, CType::Int, {}, false},
     {"arc4random_buf", SyslogFunc::Arc4randomBuf, CType::Void,
      Arc4randomBufParams, false},
@@ -310,6 +313,37 @@ static int hostStatfs(const char *Path, bool IsFstatfs, int HostFd,
 #endif
 }
 
+static std::optional<uint64_t> getGetRandomSyscallNumber(const Module &M) {
+  if (!isLinuxGuest(M))
+    return std::nullopt;
+  Triple T = getGuestTriple(M);
+  switch (T.getArch()) {
+  case Triple::x86_64:
+    return 318;
+  case Triple::x86:
+    return 355;
+  case Triple::aarch64:
+  case Triple::aarch64_be:
+  case Triple::aarch64_32:
+  case Triple::riscv32:
+  case Triple::riscv64:
+  case Triple::riscv64be:
+    return 278;
+  case Triple::arm:
+  case Triple::thumb:
+    return 384;
+  case Triple::ppc:
+  case Triple::ppcle:
+  case Triple::ppc64:
+  case Triple::ppc64le:
+    return 359;
+  case Triple::systemz:
+    return 349;
+  default:
+    return std::nullopt;
+  }
+}
+
 static ssize_t hostGetRandom(void *Buffer, size_t Count, unsigned Flags,
                              int &HostErrno) {
 #if defined(__linux__)
@@ -376,6 +410,59 @@ static void storeInteger(Context &Ctx, MemoryObject &Obj, uint64_t Offset,
 
 static AnyValue allOnes(unsigned Bits) {
   return AnyValue(APInt::getAllOnes(Bits));
+}
+
+std::optional<AnyValue> Libc::getrandom(ArrayRef<AnyValue> Args,
+                                        ExecutorBase &Exec, StringRef Name) {
+  unsigned SSBits = getSSizeTBits();
+  if (SSBits == 0) {
+    Exec.reportError() << Name << ": unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  if (Args.size() < 3 || !Args[0].isPointer() || !Args[1].isInteger() ||
+      !Args[2].isInteger()) {
+    Exec.reportImmediateUB() << Name << ": invalid getrandom arguments.";
+    return AnyValue::poison();
+  }
+
+  uint64_t Count = Args[1].asInteger().getZExtValue();
+  unsigned Flags = static_cast<unsigned>(Args[2].asInteger().getZExtValue());
+  if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+    if (Count > std::numeric_limits<size_t>::max()) {
+      setErrno(ErrnoInvalid);
+      return allOnes(SSBits);
+    }
+  }
+
+  uint8_t *Buffer = nullptr;
+  size_t HostCount = 0;
+  std::vector<uint8_t> Bytes;
+  MemoryObject *Obj = nullptr;
+  uint64_t Offset = 0;
+  if (Count != 0) {
+    if (!checkNonNullPointer(Args[0], Name, "buffer", Exec, Ctx))
+      return AnyValue::poison();
+    auto [StoreObj, StoreOffset] =
+        Exec.verifyMemAccess(Args[0].asPointer(), Count, Align(1), true);
+    if (!StoreObj)
+      return AnyValue::poison();
+    Obj = StoreObj;
+    Offset = StoreOffset;
+    HostCount = static_cast<size_t>(Count);
+    Bytes.resize(HostCount);
+    Buffer = Bytes.data();
+  }
+
+  int HostErrno = 0;
+  ssize_t Result = hostGetRandom(Buffer, HostCount, Flags, HostErrno);
+  if (Result < 0) {
+    setErrno(HostErrno);
+    return allOnes(SSBits);
+  }
+  if (Result > 0)
+    Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), static_cast<size_t>(Result));
+  return AnyValue(APInt(SSBits, static_cast<uint64_t>(Result),
+                        /*isSigned=*/true));
 }
 
 std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
@@ -602,52 +689,27 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
     return AnyValue(APInt(Exec.getIntSize(), 0));
   }
 
-  case SyslogFunc::Getrandom: {
-    unsigned SSBits = getSSizeTBits();
-    if (SSBits == 0) {
-      Exec.reportError() << "getrandom: unsupported target ABI.";
+  case SyslogFunc::Getrandom:
+    return getrandom(Args, Exec, "getrandom");
+
+  case SyslogFunc::Syscall: {
+    uint64_t Number = Args[0].asInteger().getZExtValue();
+    std::optional<uint64_t> GetRandomNumber =
+        getGetRandomSyscallNumber(Ctx.getModule());
+    unsigned LongBits = getSSizeTBits();
+    if (LongBits == 0) {
+      Exec.reportError() << "syscall: unsupported target ABI.";
       return AnyValue::poison();
     }
-
-    uint64_t Count = Args[1].asInteger().getZExtValue();
-    unsigned Flags = static_cast<unsigned>(Args[2].asInteger().getZExtValue());
-    if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
-      if (Count > std::numeric_limits<size_t>::max()) {
-        setErrno(ErrnoInvalid);
-        return allOnes(SSBits);
-      }
+    if (!GetRandomNumber || Number != *GetRandomNumber) {
+      setErrno(ErrnoNoSys);
+      return allOnes(LongBits);
     }
-
-    uint8_t *Buffer = nullptr;
-    size_t HostCount = 0;
-    std::vector<uint8_t> Bytes;
-    MemoryObject *Obj = nullptr;
-    uint64_t Offset = 0;
-    if (Count != 0) {
-      if (!checkNonNullPointer(Args[0], "getrandom", "buffer", Exec, Ctx))
-        return AnyValue::poison();
-      auto [StoreObj, StoreOffset] =
-          Exec.verifyMemAccess(Args[0].asPointer(), Count, Align(1), true);
-      if (!StoreObj)
-        return AnyValue::poison();
-      Obj = StoreObj;
-      Offset = StoreOffset;
-      HostCount = static_cast<size_t>(Count);
-      Bytes.resize(HostCount);
-      Buffer = Bytes.data();
+    if (Args.size() < 4) {
+      Exec.reportImmediateUB() << "syscall: missing getrandom arguments.";
+      return AnyValue::poison();
     }
-
-    int HostErrno = 0;
-    ssize_t Result = hostGetRandom(Buffer, HostCount, Flags, HostErrno);
-    if (Result < 0) {
-      setErrno(HostErrno);
-      return allOnes(SSBits);
-    }
-    if (Result > 0)
-      Ctx.storeRawBytes(*Obj, Offset, Bytes.data(),
-                        static_cast<size_t>(Result));
-    return AnyValue(APInt(SSBits, static_cast<uint64_t>(Result),
-                          /*isSigned=*/true));
+    return getrandom(Args.drop_front(1), Exec, "syscall");
   }
 
   case SyslogFunc::Getentropy: {
