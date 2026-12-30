@@ -401,6 +401,11 @@ def _rewrite_constants(
 ) -> str:
     if not candidates:
         return line
+    # extractvalue and insertvalue indices are fixed aggregate positions, not
+    # value literals. clang-generated IR can place them on a source line that
+    # also uses an integer macro, so never rewrite these structural operands.
+    if re.search(r"\b(?:extractvalue|insertvalue)\b", line):
+        return line
     names_for_value: dict[int, set[str]] = {}
     for candidate in candidates:
         names_for_value.setdefault(candidate.value, set()).add(candidate.macro.name)

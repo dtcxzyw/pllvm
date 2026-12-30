@@ -175,3 +175,21 @@ int g(int x) { return P(x); }
     g_body = out.split("define dso_local i32 @g")[1].split("}")[0]
     assert re.search(r"\$K(?!_)", f_body)
     assert "$K_2" in g_body
+
+
+def test_rewrite_does_not_rewrite_aggregate_indices(tmp_path):
+    clang = _clang()
+    ir = _compile(
+        tmp_path,
+        """\
+enum Tag { TAG_ONE = 1 };
+struct Pair { long a; long b; };
+struct Pair make(long x) { return (struct Pair){ x, TAG_ONE }; }
+long use(long x) { return make(x).b; }
+""",
+    )
+
+    out = _rewrite(tmp_path, clang, ir)
+
+    assert re.search(r"extractvalue \{ i64, i64 \} %[^,]+, 1\b", out)
+    assert not re.search(r"extractvalue \{ i64, i64 \} %[^,]+, \$", out)
