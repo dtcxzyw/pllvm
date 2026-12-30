@@ -1082,7 +1082,10 @@ void Sema::Impl::applyDefaultAttributes(semir::Function &Function,
       // alwaysinline functions optimizable at -O0 so the always inliner can
       // still process them.
       if (!Find("alwaysinline")) {
-        Add("optnone");
+        // An explicit size optimization attribute is incompatible with
+        // optnone. Preserve the source attribute instead of adding optnone.
+        if (!Find("optsize") && !Find("minsize"))
+          Add("optnone");
         Add("noinline");
       }
     } else if (Options.OptLevel == "s") {

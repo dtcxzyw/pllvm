@@ -1,0 +1,27 @@
+; RUN: %pllvm --emit-llvm-text -O0 %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; A function that already carries a size optimization attribute must not
+; receive the conflicting O0 default optnone attribute.
+
+; CHECK: define i32 @sized(i32 %x) #[[SIZED:[0-9]+]]
+; CHECK: define i32 @minimal(i32 %x) #[[MINIMAL:[0-9]+]]
+; CHECK: define i32 @plain(i32 %x) #[[PLAIN:[0-9]+]]
+; CHECK-DAG: attributes #[[SIZED]] = { noinline optsize }
+; CHECK-DAG: attributes #[[MINIMAL]] = { minsize noinline }
+; CHECK-DAG: attributes #[[PLAIN]] = { noinline optnone }
+
+define i32 @sized(i32 %x) optsize {
+entry:
+  ret i32 %x
+}
+
+define i32 @minimal(i32 %x) minsize {
+entry:
+  ret i32 %x
+}
+
+define i32 @plain(i32 %x) {
+entry:
+  ret i32 %x
+}
