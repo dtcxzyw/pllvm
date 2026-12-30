@@ -64,6 +64,9 @@ enum class SyslogFunc {
   Fstatfs,
   Getrandom,
   Getentropy,
+  Arc4random,
+  Arc4randomBuf,
+  Arc4randomUniform,
 };
 
 struct SyslogProto {
@@ -82,6 +85,8 @@ constexpr CType StatfsParams[] = {CType::Ptr, CType::Ptr};
 constexpr CType FstatfsParams[] = {CType::Int, CType::Ptr};
 constexpr CType GetrandomParams[] = {CType::Ptr, CType::SizeT, CType::Int};
 constexpr CType GetentropyParams[] = {CType::Ptr, CType::SizeT};
+constexpr CType Arc4randomBufParams[] = {CType::Ptr, CType::SizeT};
+constexpr CType Arc4randomUniformParams[] = {CType::Int};
 
 constexpr SyslogProto Protos[] = {
     {"openlog", SyslogFunc::Openlog, CType::Void, OpenlogParams, false},
@@ -93,6 +98,11 @@ constexpr SyslogProto Protos[] = {
     {"fstatfs", SyslogFunc::Fstatfs, CType::Int, FstatfsParams, false},
     {"getrandom", SyslogFunc::Getrandom, CType::SSizeT, GetrandomParams, false},
     {"getentropy", SyslogFunc::Getentropy, CType::Int, GetentropyParams, false},
+    {"arc4random", SyslogFunc::Arc4random, CType::Int, {}, false},
+    {"arc4random_buf", SyslogFunc::Arc4randomBuf, CType::Void,
+     Arc4randomBufParams, false},
+    {"arc4random_uniform", SyslogFunc::Arc4randomUniform, CType::Int,
+     Arc4randomUniformParams, false},
 };
 
 /// Guest offsets of the Linux struct sysinfo fields that do not follow the
@@ -336,6 +346,22 @@ static ssize_t hostGetRandom(void *Buffer, size_t Count, unsigned Flags,
   HostErrno = 0;
   return static_cast<ssize_t>(Count);
 #endif
+}
+
+static bool fillHostRandom(void *Buffer, size_t Count, int &HostErrno) {
+  uint8_t *Out = static_cast<uint8_t *>(Buffer);
+  size_t Done = 0;
+  while (Done < Count) {
+    int Error = 0;
+    ssize_t Result = hostGetRandom(Out + Done, Count - Done, 0, Error);
+    if (Result <= 0) {
+      HostErrno = Error != 0 ? Error : 5;
+      return false;
+    }
+    Done += static_cast<size_t>(Result);
+  }
+  HostErrno = 0;
+  return true;
 }
 
 /// Stores the low Bits bits of Value at Offset. The host record was zeroed
@@ -653,6 +679,60 @@ std::optional<AnyValue> Libc::callSyslog(Function &Callee, CallBase &CB,
     }
     Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), Bytes.size());
     return AnyValue(APInt(Exec.getIntSize(), 0));
+  }
+
+  case SyslogFunc::Arc4random: {
+    uint32_t Value = 0;
+    int HostErrno = 0;
+    if (!fillHostRandom(&Value, sizeof(Value), HostErrno)) {
+      Exec.reportError() << "arc4random: failed to obtain random bytes.";
+      return AnyValue::poison();
+    }
+    return AnyValue(APInt(Exec.getIntSize(), Value));
+  }
+
+  case SyslogFunc::Arc4randomBuf: {
+    uint64_t Count = Args[1].asInteger().getZExtValue();
+    if (Count == 0)
+      return AnyValue();
+    if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+      if (Count > std::numeric_limits<size_t>::max()) {
+        Exec.reportError() << "arc4random_buf: buffer size is too large.";
+        return AnyValue();
+      }
+    }
+    if (!checkNonNullPointer(Args[0], "arc4random_buf", "buffer", Exec, Ctx))
+      return AnyValue::poison();
+    auto [Obj, Offset] =
+        Exec.verifyMemAccess(Args[0].asPointer(), Count, Align(1), true);
+    if (!Obj)
+      return AnyValue::poison();
+
+    std::vector<uint8_t> Bytes(static_cast<size_t>(Count));
+    int HostErrno = 0;
+    if (!fillHostRandom(Bytes.data(), Bytes.size(), HostErrno)) {
+      Exec.reportError() << "arc4random_buf: failed to obtain random bytes.";
+      return AnyValue();
+    }
+    Ctx.storeRawBytes(*Obj, Offset, Bytes.data(), Bytes.size());
+    return AnyValue();
+  }
+
+  case SyslogFunc::Arc4randomUniform: {
+    uint32_t Bound = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    if (Bound < 2)
+      return AnyValue(APInt(Exec.getIntSize(), 0));
+    uint32_t Threshold = (0u - Bound) % Bound;
+    uint32_t Value = 0;
+    do {
+      int HostErrno = 0;
+      if (!fillHostRandom(&Value, sizeof(Value), HostErrno)) {
+        Exec.reportError()
+            << "arc4random_uniform: failed to obtain random bytes.";
+        return AnyValue::poison();
+      }
+    } while (Value < Threshold);
+    return AnyValue(APInt(Exec.getIntSize(), Value % Bound));
   }
   }
   llvm_unreachable("unhandled syslog function");
