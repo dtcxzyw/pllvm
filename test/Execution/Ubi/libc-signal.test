@@ -1,6 +1,7 @@
 ; RUN: %pllvm --ubi %s | %FileCheck %s
 
 ; CHECK: signal-dfl=1
+; CHECK-NEXT: sysv-dfl=1
 ; CHECK-NEXT: member-empty=0
 ; CHECK-NEXT: member-fill=1
 ; CHECK-NEXT: member-clear=0
@@ -21,6 +22,7 @@ target triple = "x86_64-unknown-linux-gnu"
 @old_stack = global [24 x i8] zeroinitializer, align 8
 
 @fmt_signal_dfl = private constant [15 x i8] c"signal-dfl=%d\0A\00"
+@fmt_sysv_dfl = private constant [13 x i8] c"sysv-dfl=%d\0A\00"
 @fmt_member_empty = private constant [17 x i8] c"member-empty=%d\0A\00"
 @fmt_member_fill = private constant [16 x i8] c"member-fill=%d\0A\00"
 @fmt_member_clear = private constant [17 x i8] c"member-clear=%d\0A\00"
@@ -33,6 +35,7 @@ target triple = "x86_64-unknown-linux-gnu"
 
 declare i32 @printf(ptr, ...)
 declare ptr @signal(i32, ptr)
+declare ptr @__sysv_signal(i32, ptr)
 declare i32 @sigaction(i32, ptr, ptr)
 declare i32 @sigaltstack(ptr, ptr)
 declare i32 @sigemptyset(ptr)
@@ -53,6 +56,10 @@ entry:
   %old_is_dfl = icmp eq ptr %old, null
   %dfl = zext i1 %old_is_dfl to i32
   %r0 = call i32 (ptr, ...) @printf(ptr @fmt_signal_dfl, i32 %dfl)
+  %sysv_old = call ptr @__sysv_signal(i32 2, ptr @handler)
+  %sysv_is_dfl = icmp eq ptr %sysv_old, null
+  %sysv_dfl = zext i1 %sysv_is_dfl to i32
+  %r_sysv = call i32 (ptr, ...) @printf(ptr @fmt_sysv_dfl, i32 %sysv_dfl)
 
   %r1 = call i32 @sigemptyset(ptr @set)
   %m0 = call i32 @sigismember(ptr @set, i32 2)

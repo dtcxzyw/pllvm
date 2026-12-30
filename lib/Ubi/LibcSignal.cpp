@@ -51,6 +51,7 @@ static const CType PtrPtrParams[] = {CType::Ptr, CType::Ptr};
 
 static const SignalProto SignalProtos[] = {
     {"signal", SignalOp::Signal, CType::Ptr, IntPtrParams},
+    {"__sysv_signal", SignalOp::Signal, CType::Ptr, IntPtrParams},
     {"sigaction", SignalOp::Sigaction, CType::Int, IntPtrPtrParams},
     {"sigaltstack", SignalOp::Sigaltstack, CType::Int, PtrPtrParams},
     {"sigemptyset", SignalOp::Sigemptyset, CType::Int, PtrParam},
