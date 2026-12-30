@@ -1,0 +1,34 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: literal=1 global=1 runtime=0
+; CHECK-NEXT: computed=0
+
+@global = global i32 7
+@fmt = private constant [33 x i8] c"literal=%d global=%d runtime=%d\0A\00"
+@fmt2 = private constant [13 x i8] c"computed=%d\0A\00"
+
+declare i1 @llvm.is.constant.i32(i32)
+declare i1 @llvm.is.constant.p0(ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %lit = call i1 @llvm.is.constant.i32(i32 42)
+  %glob = call i1 @llvm.is.constant.p0(ptr @global)
+  %arg = add i32 1, 2
+  %argsink = call i32 @sink(i32 %arg)
+  %dyn = call i1 @llvm.is.constant.i32(i32 %arg)
+  %lit_i = zext i1 %lit to i32
+  %glob_i = zext i1 %glob to i32
+  %dyn_i = zext i1 %dyn to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %lit_i, i32 %glob_i, i32 %dyn_i)
+  %computed = call i32 @sink(i32 9)
+  %comp = call i1 @llvm.is.constant.i32(i32 %computed)
+  %comp_i = zext i1 %comp to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %comp_i)
+  ret i32 0
+}
+
+define i32 @sink(i32 %v) noinline {
+entry:
+  ret i32 %v
+}

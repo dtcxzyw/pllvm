@@ -185,6 +185,14 @@ public:
     case Intrinsic::prefetch:
       // Prefetch is only a performance hint and has no observable effect.
       return AnyValue();
+    case Intrinsic::is_constant: {
+      if (CB.arg_empty()) {
+        Exec.reportError() << "is.constant: missing operand.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      bool IsConstant = isa<Constant>(CB.getArgOperand(0));
+      return AnyValue(APInt(1, IsConstant));
+    }
     case Intrinsic::get_rounding:
       return AnyValue(APInt(
           32, static_cast<int>(Exec.getContext().getCurrentRoundingMode()),
