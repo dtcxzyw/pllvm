@@ -1,9 +1,17 @@
 ; RUN: %pllvm --emit-llvm-text %s -o %t.ll
 ; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %pllvm -g --emit-llvm-text %s -o %t.g.ll
+; RUN: %FileCheck %s --check-prefix=DEBUG --input-file=%t.g.ll
+; RUN: %pllvm -g %s -o %t
 
 ; clang emits these as special appending globals, not as functions.
 ; CHECK: @llvm.global_ctors = appending global
 ; CHECK: @llvm.global_dtors = appending global
+
+; Special LLVM globals have no object symbol, so debug info must not refer to
+; them or the debug relocation fails to link.
+; DEBUG-NOT: @llvm.global_ctors = {{.*}}!dbg
+; DEBUG-NOT: @llvm.global_dtors = {{.*}}!dbg
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @init, ptr null }]
 @llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @fini, ptr null }]

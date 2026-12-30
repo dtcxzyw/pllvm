@@ -297,6 +297,11 @@ void Lowering::emitGlobalDebugInfo(const semir::Global &Global,
   if (!DebugBuilder || Options.DebugLineTablesOnly || !CompileUnit ||
       Global.IsDeclaration || Variable->getName().empty())
     return;
+  // LLVM's special globals such as llvm.global_ctors and llvm.global_dtors are
+  // consumed by the backend and have no object symbol. A debug reference to
+  // them would leave an undefined symbol relocation in the object file.
+  if (Variable->getName().starts_with("llvm."))
+    return;
   // An explicit attachment controls the debug entry for this global.
   for (const semir::MetadataAttachment &Attachment : Global.MetadataAttachments)
     if (Sem.Names.get(Attachment.Kind) == "dbg")
