@@ -1,0 +1,30 @@
+; RUN: %pllvm --ubi %s -- %s | %FileCheck %s
+; CHECK: before=1 after=0
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@mode = private constant [2 x i8] c"r\00"
+@fmt = private constant [20 x i8] c"before=%d after=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @fseek(ptr, i64, i32)
+declare i32 @fgetc(ptr)
+declare i32 @feof(ptr)
+declare void @clearerr(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %f = call ptr @fopen(ptr %path, ptr @mode)
+  %sk = call i32 @fseek(ptr %f, i64 0, i32 2)
+  %ch = call i32 @fgetc(ptr %f)
+  %e1 = call i32 @feof(ptr %f)
+  call void @clearerr(ptr %f)
+  %e2 = call i32 @feof(ptr %f)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %e1, i32 %e2)
+  %c = call i32 @fclose(ptr %f)
+  ret i32 0
+}

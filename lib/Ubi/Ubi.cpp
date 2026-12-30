@@ -6,6 +6,7 @@
 #include "VaList.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/FloatingPointMode.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
@@ -181,6 +182,120 @@ public:
       }
       copyVaList(Exec, Args[0], Args[1]);
       return AnyValue();
+    case Intrinsic::get_rounding:
+      return AnyValue(APInt(
+          32, static_cast<int>(Exec.getContext().getCurrentRoundingMode()),
+          /*isSigned=*/true));
+    case Intrinsic::set_rounding: {
+      if (Args.empty()) {
+        Exec.reportError() << "set_rounding: missing rounding mode argument.";
+        return AnyValue();
+      }
+      if (Args[0].isPoison()) {
+        Exec.reportImmediateUB() << "set_rounding: poison rounding mode.";
+        return AnyValue();
+      }
+      if (!Args[0].isInteger() || Args[0].asInteger().getBitWidth() > 64) {
+        Exec.reportError() << "set_rounding: invalid rounding mode argument.";
+        return AnyValue();
+      }
+      RoundingMode Mode;
+      switch (Args[0].asInteger().getSExtValue()) {
+      case 0:
+        Mode = RoundingMode::TowardZero;
+        break;
+      case 1:
+        Mode = RoundingMode::NearestTiesToEven;
+        break;
+      case 2:
+        Mode = RoundingMode::TowardPositive;
+        break;
+      case 3:
+        Mode = RoundingMode::TowardNegative;
+        break;
+      case 4:
+        Mode = RoundingMode::NearestTiesToAway;
+        break;
+      default:
+        Exec.reportImmediateUB() << "set_rounding: invalid rounding mode.";
+        return AnyValue();
+      }
+      Exec.getContext().setCurrentRoundingMode(Mode);
+      return AnyValue();
+    }
+    case Intrinsic::stacksave: {
+      Frame *F = Exec.getCurrentFrame();
+      if (!F) {
+        Exec.reportError() << "stacksave: no active function frame.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      auto Token = C.allocate(1, 1, "stacksave", /*AS=*/0, MemInitKind::Zeroed,
+                              MemAllocKind::Stack);
+      if (!Token) {
+        Exec.reportError() << "stacksave: cannot allocate stack token.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      F->Allocas.push_back(Token);
+      return AnyValue(C.deriveFromMemoryObject(Token));
+    }
+    case Intrinsic::stackrestore: {
+      if (Args.empty()) {
+        Exec.reportError() << "stackrestore: missing stack pointer argument.";
+        return AnyValue();
+      }
+      if (Args[0].isPoison()) {
+        Exec.reportImmediateUB() << "stackrestore: poison stack pointer.";
+        return AnyValue();
+      }
+      if (!Args[0].isPointer()) {
+        Exec.reportError() << "stackrestore: argument is not a pointer.";
+        return AnyValue();
+      }
+      Frame *F = Exec.getCurrentFrame();
+      if (!F) {
+        Exec.reportError() << "stackrestore: no active function frame.";
+        return AnyValue();
+      }
+      auto [Obj, Offset] = Exec.verifyMemAccess(Args[0].asPointer(), 1,
+                                                Align(1), /*IsStore=*/false);
+      if (!Obj)
+        return AnyValue();
+      MemoryObject *Token = Obj;
+      if (Offset != 0 || Token->getAllocKind() != MemAllocKind::Stack ||
+          Token->getName() != "stacksave") {
+        Exec.reportImmediateUB()
+            << "stackrestore: pointer was not produced by stacksave.";
+        return AnyValue();
+      }
+      auto *It = llvm::find_if(F->Allocas, [&](const auto &Candidate) {
+        return Candidate.get() == Token;
+      });
+      if (It == F->Allocas.end()) {
+        Exec.reportImmediateUB()
+            << "stackrestore: saved stack pointer belongs to another frame.";
+        return AnyValue();
+      }
+      size_t Keep = static_cast<size_t>(It - F->Allocas.begin()) + 1;
+      for (size_t I = Keep; I != F->Allocas.size(); ++I)
+        F->Allocas[I]->setState(MemoryObjectState::Dead);
+      F->Allocas.resize(Keep);
+      return AnyValue();
+    }
+    case Intrinsic::threadlocal_address: {
+      if (Args.empty()) {
+        Exec.reportError() << "threadlocal.address: missing pointer operand.";
+        return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+      }
+      if (Args[0].isPoison())
+        return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+      if (!Args[0].isPointer()) {
+        Exec.reportError() << "threadlocal.address: operand is not a pointer.";
+        return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+      }
+      // UBI executes one guest thread, so a thread-local global has the same
+      // address as the underlying global object.
+      return Args[0];
+    }
     case Intrinsic::ptrmask: {
       if (Args.size() < 2) {
         Exec.reportError() << "ptrmask: missing operands.";

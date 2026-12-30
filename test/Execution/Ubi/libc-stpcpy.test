@@ -1,0 +1,33 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: p1=5 s=hello p2=3 p3=5
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@src = private constant [6 x i8] c"hello\00"
+@dst1 = global [8 x i8] zeroinitializer
+@dst2 = global [8 x i8] zeroinitializer
+@dst3 = global [8 x i8] zeroinitializer
+@fmt = private constant [30 x i8] c"p1=%lld s=%s p2=%lld p3=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @stpcpy(ptr, ptr)
+declare ptr @stpncpy(ptr, ptr, i64)
+
+define i32 @main() {
+entry:
+  %r1 = call ptr @stpcpy(ptr @dst1, ptr @src)
+  %b1 = ptrtoint ptr @dst1 to i64
+  %e1 = ptrtoint ptr %r1 to i64
+  %p1 = sub i64 %e1, %b1
+  %r2 = call ptr @stpncpy(ptr @dst2, ptr @src, i64 3)
+  %b2 = ptrtoint ptr @dst2 to i64
+  %e2 = ptrtoint ptr %r2 to i64
+  %p2 = sub i64 %e2, %b2
+  %r3 = call ptr @stpncpy(ptr @dst3, ptr @src, i64 7)
+  %b3 = ptrtoint ptr @dst3 to i64
+  %e3 = ptrtoint ptr %r3 to i64
+  %p3 = sub i64 %e3, %b3
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i64 %p1, ptr @dst1, i64 %p2,
+                                   i64 %p3)
+  ret i32 0
+}

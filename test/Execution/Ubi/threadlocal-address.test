@@ -1,0 +1,21 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: value=42 same=1
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@tls = thread_local global i32 0
+@fmt = private constant [18 x i8] c"value=%d same=%d\0A\00"
+
+declare ptr @llvm.threadlocal.address.p0(ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %addr = call ptr @llvm.threadlocal.address.p0(ptr @tls)
+  store i32 42, ptr %addr, align 4
+  %value = load i32, ptr @tls, align 4
+  %same = icmp eq ptr %addr, @tls
+  %samei = zext i1 %same to i32
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %value, i32 %samei)
+  ret i32 0
+}

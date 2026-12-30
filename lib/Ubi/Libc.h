@@ -155,6 +155,8 @@ private:
   std::optional<AnyValue> strncmp(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strcpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strncpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> stpcpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> stpncpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strcat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strncat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -253,6 +255,7 @@ private:
   std::optional<AnyValue> getchar(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> feof(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ferror(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> clearerr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ungetc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ftell(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

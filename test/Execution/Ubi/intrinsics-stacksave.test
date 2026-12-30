@@ -1,0 +1,28 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: first=42 second=7 restored=1
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@fmt = private constant [32 x i8] c"first=%d second=%d restored=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @llvm.stacksave.p0()
+declare void @llvm.stackrestore.p0(ptr)
+
+define i32 @main() {
+entry:
+  %s1 = call ptr @llvm.stacksave.p0()
+  %p = alloca i8, i64 8, align 1
+  store i8 42, ptr %p, align 1
+  %first = load i8, ptr %p, align 1
+  call void @llvm.stackrestore.p0(ptr %s1)
+  %s2 = call ptr @llvm.stacksave.p0()
+  %q = alloca i8, i64 8, align 1
+  store i8 7, ptr %q, align 1
+  %second = load i8, ptr %q, align 1
+  call void @llvm.stackrestore.p0(ptr %s2)
+  %fi = zext i8 %first to i32
+  %si = zext i8 %second to i32
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %fi, i32 %si, i32 1)
+  ret i32 0
+}

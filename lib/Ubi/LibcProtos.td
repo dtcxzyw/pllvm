@@ -254,6 +254,13 @@ def Ferror : LibcFunc {
   let Params = [Ptr];
 }
 
+// void clearerr(FILE *stream);
+def Clearerr : LibcFunc {
+  let Name = "clearerr";
+  let Return = Void;
+  let Params = [Ptr];
+}
+
 // int ungetc(int c, FILE *stream);
 def Ungetc : LibcFunc {
   let Name = "ungetc";
@@ -319,6 +326,20 @@ def Strcpy : LibcFunc {
 // char *strncpy(char *dest, const char *src, size_t n);
 def Strncpy : LibcFunc {
   let Name = "strncpy";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// char *stpcpy(char *dest, const char *src);
+def Stpcpy : LibcFunc {
+  let Name = "stpcpy";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *stpncpy(char *dest, const char *src, size_t n);
+def Stpncpy : LibcFunc {
+  let Name = "stpncpy";
   let Return = Ptr;
   let Params = [Ptr, Ptr, SizeT];
 }

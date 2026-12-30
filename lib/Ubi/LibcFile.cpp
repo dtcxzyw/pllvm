@@ -257,6 +257,15 @@ std::optional<AnyValue> Libc::ferror(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), std::ferror(File) != 0));
 }
 
+std::optional<AnyValue> Libc::clearerr(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+  std::clearerr(File);
+  return AnyValue();
+}
+
 std::optional<AnyValue> Libc::ungetc(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   std::FILE *File = getFile(Args[1], Exec);

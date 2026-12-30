@@ -1015,10 +1015,22 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
               *Arg, "printf",
               Length == "l" ? "'%ls' argument" : "'%s' argument", Exec, Ctx))
         return std::nullopt;
+      uint64_t Precision = 0;
+      if (HasPrecision && !PrecisionText.empty() &&
+          StringRef(PrecisionText).getAsInteger(10, Precision)) {
+        Exec.reportImmediateUB() << "printf: precision is too large.";
+        return std::nullopt;
+      }
+      if (HasPrecision && Precision > static_cast<uint64_t>(INT_MAX)) {
+        Exec.reportImmediateUB() << "printf: precision is too large.";
+        return std::nullopt;
+      }
       if (Length == "l") {
         Type *WideTy = Type::getInt32Ty(Ctx.getContext());
         std::string WideText;
         for (uint64_t Offset = 0;; Offset += 4) {
+          if (HasPrecision && WideText.size() >= Precision)
+            break;
           AnyValue Unit = Exec.load(addToPointer(Arg->asPointer(), Offset),
                                     Align(4), WideTy, /*NoUndef=*/true);
           if (!Unit.isInteger())
@@ -1038,10 +1050,26 @@ std::optional<int> Libc::formatMessage(ArrayRef<AnyValue> Args,
           return std::nullopt;
         continue;
       }
-      auto Str = Exec.readCString(Arg->asPointer());
-      if (!Str)
-        return std::nullopt;
-      if (!Print(Clean + "s", Str->c_str()))
+      std::string Str;
+      if (HasPrecision) {
+        Type *ByteTy = Type::getInt8Ty(Ctx.getContext());
+        for (uint64_t Offset = 0; Offset < Precision; ++Offset) {
+          AnyValue Byte = Exec.load(addToPointer(Arg->asPointer(), Offset),
+                                    Align(1), ByteTy, /*NoUndef=*/true);
+          if (!Byte.isInteger())
+            return std::nullopt;
+          uint64_t Ch = Byte.asInteger().getZExtValue();
+          if (Ch == 0)
+            break;
+          Str.push_back(static_cast<char>(Ch));
+        }
+      } else {
+        auto StrOrErr = Exec.readCString(Arg->asPointer());
+        if (!StrOrErr)
+          return std::nullopt;
+        Str = std::move(*StrOrErr);
+      }
+      if (!Print(Clean + "s", Str.c_str()))
         return std::nullopt;
       continue;
     }
@@ -1336,6 +1364,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return strcpy(Args, Exec);
     case LibcFunc::Strncpy:
       return strncpy(Args, Exec);
+    case LibcFunc::Stpcpy:
+      return stpcpy(Args, Exec);
+    case LibcFunc::Stpncpy:
+      return stpncpy(Args, Exec);
     case LibcFunc::Strcat:
       return strcat(Args, Exec);
     case LibcFunc::Strncat:
@@ -1659,6 +1691,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return feof(Args, Exec);
     case LibcFunc::Ferror:
       return ferror(Args, Exec);
+    case LibcFunc::Clearerr:
+      return clearerr(Args, Exec);
     case LibcFunc::Ungetc:
       return ungetc(Args, Exec);
     case LibcFunc::Puts:

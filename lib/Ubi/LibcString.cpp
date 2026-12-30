@@ -186,6 +186,53 @@ std::optional<AnyValue> Libc::strncpy(ArrayRef<AnyValue> Args,
   return Args[0];
 }
 
+std::optional<AnyValue> Libc::stpcpy(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "stpcpy", "destination", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "stpcpy", "source", Exec, Ctx))
+    return AnyValue::poison();
+
+  auto Src = Exec.readCString(Args[1].asPointer());
+  if (!Src)
+    return AnyValue::poison();
+
+  uint64_t Size = Src->size() + 1;
+  if (!checkNoOverlap(Args[0].asPointer(), Size, Args[1].asPointer(), Size,
+                      "stpcpy", "source", "destination", Exec))
+    return AnyValue::poison();
+
+  std::vector<uint8_t> Bytes(Src->begin(), Src->end());
+  Bytes.push_back(0);
+  if (!storeBytes(Args[0], Bytes, Exec))
+    return AnyValue::poison();
+  return addToPointer(Args[0].asPointer(), Src->size());
+}
+
+std::optional<AnyValue> Libc::stpncpy(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "stpncpy", "destination", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "stpncpy", "source", Exec, Ctx))
+    return AnyValue::poison();
+
+  uint64_t Max = Args[2].asInteger().getZExtValue();
+  bool Terminated = false;
+  auto Src = readStringUpTo(Args[1], Max, Terminated, Exec);
+  if (!Src)
+    return AnyValue::poison();
+
+  uint64_t SrcSize = Terminated ? Src->size() + 1 : Max;
+  if (!checkNoOverlap(Args[0].asPointer(), Max, Args[1].asPointer(), SrcSize,
+                      "stpncpy", "source", "destination", Exec))
+    return AnyValue::poison();
+
+  std::vector<uint8_t> Bytes = *Src;
+  Bytes.resize(Max, 0);
+  if (!storeBytes(Args[0], Bytes, Exec))
+    return AnyValue::poison();
+  uint64_t Offset = Terminated ? Src->size() : Max;
+  return addToPointer(Args[0].asPointer(), Offset);
+}
+
 std::optional<AnyValue> Libc::strcat(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "strcat", "destination", Exec, Ctx) ||
