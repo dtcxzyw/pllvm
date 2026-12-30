@@ -110,6 +110,27 @@ std::optional<AnyValue> Libc::fdopen(ArrayRef<AnyValue> Args,
   return AnyValue(Ctx.deriveFromMemoryObject(*Token));
 }
 
+std::optional<AnyValue> Libc::tmpfile(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+  errno = 0;
+  std::FILE *File = std::tmpfile();
+  if (!File) {
+    setErrno(errno);
+    return nullPointer();
+  }
+
+  auto Token = allocateFile("tmpfile", File);
+  if (!Token) {
+    consumeError(Token.takeError());
+    std::fclose(File);
+    setErrno(ErrnoNoMem);
+    return nullPointer();
+  }
+  return AnyValue(Ctx.deriveFromMemoryObject(*Token));
+}
+
 std::optional<AnyValue> Libc::fclose(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   std::FILE *File = getFile(Args[0], Exec);
@@ -316,6 +337,48 @@ std::optional<AnyValue> Libc::ftell(ArrayRef<AnyValue> Args,
   if (Result < 0 && errno != 0)
     setErrno(errno);
   unsigned Bits = static_cast<unsigned>(LongInfo->Size * 8);
+  return AnyValue(APInt(Bits, static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::fseeko(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec, bool Is64) {
+  (void)Is64;
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+
+  off_t Offset = static_cast<off_t>(Args[1].asInteger().getSExtValue());
+  int Whence = static_cast<int>(Args[2].asInteger().getSExtValue());
+  if (Whence != SEEK_SET && Whence != SEEK_CUR && Whence != SEEK_END) {
+    Exec.reportImmediateUB() << "fseeko: invalid whence.";
+    return AnyValue::poison();
+  }
+  errno = 0;
+  int Result = ::fseeko(File, Offset, Whence);
+  if (Result != 0 && errno != 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::ftello(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec, bool Is64) {
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+
+  unsigned Bits = Is64 ? 64 : getOffTBits();
+  if (Bits == 0) {
+    Exec.reportError() << "ftello: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  errno = 0;
+  off_t Result = ::ftello(File);
+  if (Result < 0) {
+    setErrno(errno);
+    return AnyValue(APInt::getAllOnes(Bits));
+  }
   return AnyValue(APInt(Bits, static_cast<uint64_t>(Result), true));
 }
 

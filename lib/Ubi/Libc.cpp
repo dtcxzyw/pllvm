@@ -1549,6 +1549,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return utimensat(Args, Exec);
     case LibcFunc::Futimens:
       return futimens(Args, Exec);
+    case LibcFunc::Utimes:
+      return utimes(Args, Exec);
     case LibcFunc::Getopt:
       return getopt(Args, Exec);
     case LibcFunc::GetoptLong:
@@ -1566,6 +1568,14 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return assertFail(Args, Exec);
     case LibcFunc::Fseek:
       return fseek(Args, Exec);
+    case LibcFunc::Fseeko:
+      return fseeko(Args, Exec, /*Is64=*/false);
+    case LibcFunc::Fseeko64:
+      return fseeko(Args, Exec, /*Is64=*/true);
+    case LibcFunc::Ftello:
+      return ftello(Args, Exec, /*Is64=*/false);
+    case LibcFunc::Ftello64:
+      return ftello(Args, Exec, /*Is64=*/true);
     case LibcFunc::Ftell:
       return ftell(Args, Exec);
     case LibcFunc::Rewind:
@@ -1612,6 +1622,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return llabs(Args, Exec);
     case LibcFunc::AlignedAlloc:
       return alignedAlloc(Args, Exec);
+    case LibcFunc::MallocUsableSize:
+      return mallocUsableSize(Args, Exec);
     case LibcFunc::PosixMemalign:
       return posixMemalign(Args, Exec);
     case LibcFunc::Reallocarray:
@@ -1672,6 +1684,9 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return fdopen(Args, Exec);
     case LibcFunc::Fdopen64:
       return fdopen(Args, Exec);
+    case LibcFunc::Tmpfile:
+    case LibcFunc::Tmpfile64:
+      return tmpfile(Args, Exec);
     case LibcFunc::Fclose:
       return fclose(Args, Exec);
     case LibcFunc::Fflush:

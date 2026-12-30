@@ -1,0 +1,96 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry non_heap %s -- 2>&1 | %FileCheck %s --check-prefix=NON_HEAP
+; RUN: %not %pllvm --ubi --ubi-entry freed %s -- 2>&1 | %FileCheck %s --check-prefix=FREED
+; RUN: %not %pllvm --ubi --ubi-entry interior %s -- 2>&1 | %FileCheck %s --check-prefix=INTERIOR
+; CHECK: null=0
+; CHECK-NEXT: malloc-large=1
+; CHECK-NEXT: malloc-small=1
+; CHECK-NEXT: realloc-large=1
+; NON_HEAP: UB: malloc_usable_size: non-heap allocation.
+; FREED: UB: malloc_usable_size: freed allocation.
+; INTERIOR: UB: malloc_usable_size: pointer does not point to the start of an allocation.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@global = global [16 x i8] zeroinitializer
+@fmt_null = private constant [10 x i8] c"null=%zu\0A\00"
+@fmt_malloc_large = private constant [17 x i8] c"malloc-large=%d\0A\00"
+@fmt_malloc_small = private constant [17 x i8] c"malloc-small=%d\0A\00"
+@fmt_realloc_large = private constant [18 x i8] c"realloc-large=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @malloc(i64)
+declare ptr @realloc(ptr, i64)
+declare void @free(ptr)
+declare i64 @malloc_usable_size(ptr)
+
+define i32 @main() {
+entry:
+  %null_size = call i64 @malloc_usable_size(ptr null)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt_null, i64 %null_size)
+
+  ; A fresh allocation reports at least the requested size and is writable.
+  %a = call ptr @malloc(i64 100)
+  %as = call i64 @malloc_usable_size(ptr %a)
+  %aok = icmp uge i64 %as, 100
+  %atail = getelementptr i8, ptr %a, i64 99
+  store i8 42, ptr %atail
+  %aload = load i8, ptr %atail
+  %adataok = icmp eq i8 %aload, 42
+  %aok1 = and i1 %aok, %adataok
+  %aoki = zext i1 %aok1 to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_malloc_large, i32 %aoki)
+  call void @free(ptr %a)
+
+  ; Small allocations also work.
+  %b = call ptr @malloc(i64 1)
+  %bs = call i64 @malloc_usable_size(ptr %b)
+  %bok = icmp uge i64 %bs, 1
+  %boki = zext i1 %bok to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_malloc_small, i32 %boki)
+  call void @free(ptr %b)
+
+  %p3 = call i32 @realloc_large()
+  ret i32 0
+}
+
+define i32 @realloc_large() {
+entry:
+  %a = call ptr @malloc(i64 8)
+  %b = call ptr @realloc(ptr %a, i64 200)
+  %as = call i64 @malloc_usable_size(ptr %b)
+  %aok = icmp uge i64 %as, 200
+  %tail = getelementptr i8, ptr %b, i64 199
+  store i8 7, ptr %tail
+  %load = load i8, ptr %tail
+  %dataok = icmp eq i8 %load, 7
+  %ok = and i1 %aok, %dataok
+  %i = zext i1 %ok to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_realloc_large, i32 %i)
+  call void @free(ptr %b)
+  ret i32 0
+}
+
+define i32 @freed() {
+entry:
+  %a = call ptr @malloc(i64 16)
+  call void @free(ptr %a)
+  %s = call i64 @malloc_usable_size(ptr %a)
+  ret i32 0
+}
+
+define i32 @non_heap() {
+entry:
+  %s = call i64 @malloc_usable_size(ptr @global)
+  ret i32 0
+}
+
+define i32 @interior() {
+entry:
+  %a = call ptr @malloc(i64 16)
+  %q = getelementptr i8, ptr %a, i64 1
+  %s = call i64 @malloc_usable_size(ptr %q)
+  call void @free(ptr %a)
+  ret i32 0
+}

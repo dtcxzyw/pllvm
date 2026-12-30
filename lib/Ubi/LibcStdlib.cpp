@@ -554,6 +554,42 @@ std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,
   return AnyValue(Ctx.deriveFromMemoryObject(Obj));
 }
 
+std::optional<AnyValue> Libc::mallocUsableSize(ArrayRef<AnyValue> Args,
+                                               ExecutorBase &Exec) {
+  unsigned Bits = getSizeTBits();
+  if (Bits == 0) {
+    Exec.reportError() << "malloc_usable_size: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+
+  const auto &Ptr = Args[0].asPointer();
+  if (Ptr.isNullPtr(0, Ctx.getDataLayout()))
+    return AnyValue(APInt(Bits, 0));
+
+  MemoryObject *Obj =
+      Ctx.checkProvenance(Ptr, [](const Provenance &) { return true; });
+  if (!Obj) {
+    Exec.reportImmediateUB()
+        << "malloc_usable_size: pointer with nullary provenance.";
+    return AnyValue::poison();
+  }
+  if (Ptr.address() != Obj->getAddress()) {
+    Exec.reportImmediateUB()
+        << "malloc_usable_size: pointer does not point to the start of an "
+           "allocation.";
+    return AnyValue::poison();
+  }
+  if (!Obj->isHeapAllocated()) {
+    Exec.reportImmediateUB() << "malloc_usable_size: non-heap allocation.";
+    return AnyValue::poison();
+  }
+  if (Obj->getState() == MemoryObjectState::Freed) {
+    Exec.reportImmediateUB() << "malloc_usable_size: freed allocation.";
+    return AnyValue::poison();
+  }
+  return AnyValue(APInt(Bits, Obj->getSize()));
+}
+
 std::optional<AnyValue> Libc::posixMemalign(ArrayRef<AnyValue> Args,
                                             ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "posix_memalign", "memptr", Exec, Ctx))

@@ -211,6 +211,7 @@ private:
   std::optional<AnyValue> utimensat(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec);
   std::optional<AnyValue> futimens(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> utimes(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
   std::optional<AnyValue> strtol(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strtoul(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -229,6 +230,8 @@ private:
   std::optional<AnyValue> llabs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> alignedAlloc(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec);
+  std::optional<AnyValue> mallocUsableSize(ArrayRef<AnyValue> Args,
+                                           ExecutorBase &Exec);
   std::optional<AnyValue> posixMemalign(ArrayRef<AnyValue> Args,
                                         ExecutorBase &Exec);
   std::optional<AnyValue> reallocarray(ArrayRef<AnyValue> Args,
@@ -261,7 +264,12 @@ private:
   std::optional<AnyValue> ungetc(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ftell(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> fseeko(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                 bool Is64);
+  std::optional<AnyValue> ftello(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                 bool Is64);
   std::optional<AnyValue> rewind(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> tmpfile(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> setbuf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> setvbuf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> freopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

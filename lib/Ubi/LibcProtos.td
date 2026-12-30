@@ -857,6 +857,34 @@ def Ftell : LibcFunc {
   let Params = [Ptr];
 }
 
+// int fseeko(FILE *stream, off_t offset, int whence);
+def Fseeko : LibcFunc {
+  let Name = "fseeko";
+  let Return = Int;
+  let Params = [Ptr, OffT, Int];
+}
+
+// int fseeko64(FILE *stream, off64_t offset, int whence);
+def Fseeko64 : LibcFunc {
+  let Name = "fseeko64";
+  let Return = Int;
+  let Params = [Ptr, LongLong, Int];
+}
+
+// off_t ftello(FILE *stream);
+def Ftello : LibcFunc {
+  let Name = "ftello";
+  let Return = OffT;
+  let Params = [Ptr];
+}
+
+// off64_t ftello64(FILE *stream);
+def Ftello64 : LibcFunc {
+  let Name = "ftello64";
+  let Return = LongLong;
+  let Params = [Ptr];
+}
+
 // void rewind(FILE *stream);
 def Rewind : LibcFunc {
   let Name = "rewind";
@@ -1010,6 +1038,25 @@ def AlignedAlloc : LibcFunc {
   let Params = [SizeT, SizeT];
 }
 
+// size_t malloc_usable_size(void *ptr);
+def MallocUsableSize : LibcFunc {
+  let Name = "malloc_usable_size";
+  let Return = SizeT;
+  let Params = [Ptr];
+}
+
+// FILE *tmpfile(void);
+def Tmpfile : LibcFunc {
+  let Name = "tmpfile";
+  let Return = Ptr;
+}
+
+// FILE *tmpfile64(void);
+def Tmpfile64 : LibcFunc {
+  let Name = "tmpfile64";
+  let Return = Ptr;
+}
+
 // int posix_memalign(void **memptr, size_t alignment, size_t size);
 def PosixMemalign : LibcFunc {
   let Name = "posix_memalign";
@@ -1119,6 +1166,13 @@ def Utimensat : LibcFunc {
   let Name = "utimensat";
   let Return = Int;
   let Params = [Int, Ptr, Ptr, Int];
+}
+
+// int utimes(const char *filename, const struct timeval times[2]);
+def Utimes : LibcFunc {
+  let Name = "utimes";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
 }
 
 // int futimens(int fd, const struct timespec times[2]);

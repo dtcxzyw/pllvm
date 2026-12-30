@@ -1,0 +1,46 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: write=3
+; CHECK-NEXT: tell=3
+; CHECK-NEXT: seek-char=98
+; CHECK-NEXT: ftello64=2
+; CHECK-NEXT: fseeko64-char=97
+; CHECK-NEXT: ftello64-end=1
+
+@data = private constant [4 x i8] c"abc\00"
+@fmt = private constant [12 x i8] c"write=%lld\0A\00"
+@fmt2 = private constant [11 x i8] c"tell=%lld\0A\00"
+@fmt3 = private constant [14 x i8] c"seek-char=%d\0A\00"
+@fmt4 = private constant [15 x i8] c"ftello64=%lld\0A\00"
+@fmt5 = private constant [18 x i8] c"fseeko64-char=%d\0A\00"
+@fmt6 = private constant [19 x i8] c"ftello64-end=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @tmpfile()
+declare i64 @fwrite(ptr, i64, i64, ptr)
+declare i64 @ftello(ptr)
+declare i32 @fseeko(ptr, i64, i32)
+declare i64 @ftello64(ptr)
+declare i32 @fseeko64(ptr, i64, i32)
+declare i32 @fgetc(ptr)
+declare i32 @fclose(ptr)
+
+define i32 @main() {
+entry:
+  %f = call ptr @tmpfile()
+  %w = call i64 @fwrite(ptr @data, i64 1, i64 3, ptr %f)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %w)
+  %t1 = call i64 @ftello(ptr %f)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i64 %t1)
+  %s1 = call i32 @fseeko(ptr %f, i64 1, i32 0)
+  %c1 = call i32 @fgetc(ptr %f)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt3, i32 %c1)
+  %t2 = call i64 @ftello64(ptr %f)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt4, i64 %t2)
+  %s2 = call i32 @fseeko64(ptr %f, i64 0, i32 0)
+  %c2 = call i32 @fgetc(ptr %f)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt5, i32 %c2)
+  %t3 = call i64 @ftello64(ptr %f)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt6, i64 %t3)
+  %cl = call i32 @fclose(ptr %f)
+  ret i32 0
+}
