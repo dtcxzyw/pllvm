@@ -534,6 +534,21 @@ def Lseek64 : LibcFunc {
   let Params = [Int, LongLong, Int];
 }
 
+// void *mmap(void *addr, size_t length, int prot, int flags, int fd,
+//            off_t offset);
+def Mmap : LibcFunc {
+  let Name = "mmap";
+  let Return = Ptr;
+  let Params = [Ptr, SizeT, Int, Int, Int, OffT];
+}
+
+// int munmap(void *addr, size_t length);
+def Munmap : LibcFunc {
+  let Name = "munmap";
+  let Return = Int;
+  let Params = [Ptr, SizeT];
+}
+
 // int access(const char *path, int mode);
 def Access : LibcFunc {
   let Name = "access";

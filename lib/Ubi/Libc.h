@@ -270,6 +270,8 @@ private:
   std::optional<AnyValue> write(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> lseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
                                 bool Is64 = false);
+  std::optional<AnyValue> mmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> munmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> rename(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -373,6 +375,15 @@ private:
   std::vector<std::string> Environment;
   std::vector<IntrusiveRefCntPtr<MemoryObject>> EnvironmentObjects;
   DenseMap<int, int> Fds;
+  struct MmapRegion {
+    IntrusiveRefCntPtr<MemoryObject> Object;
+    uint64_t Length = 0;
+    uint64_t LogicalLength = 0;
+    uint64_t FileOffset = 0;
+    int OwnedFd = -1;
+    bool WriteBack = false;
+  };
+  DenseMap<uint64_t, MmapRegion> MmapRegions;
   int NextFd = 3;
   std::optional<Pointer> StrtokNext;
   std::optional<Pointer> GetoptNext;

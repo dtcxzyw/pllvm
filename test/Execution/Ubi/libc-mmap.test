@@ -1,0 +1,110 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry partial_unmap %s -- 2>&1 | %FileCheck %s --check-prefix=PARTIAL
+; CHECK: private=1 cmp=0 unmap=0
+; CHECK-NEXT: anon=1 zero=1 byte=42 unmap=0
+; CHECK-NEXT: zero-len=1 errno=22 bad-fd=1 errno=9
+; CHECK-NEXT: shared=[hZllo mmap]
+; CHECK-NEXT: private-no-back=[hZllo mmap]
+; PARTIAL: munmap: partial unmapping is not supported.
+
+@hello = private constant [11 x i8] c"hello mmap\00"
+@fmt_private = private constant [28 x i8] c"private=%d cmp=%d unmap=%d\0A\00"
+@fmt_anon = private constant [34 x i8] c"anon=%d zero=%d byte=%d unmap=%d\0A\00"
+@fmt_errors = private constant [41 x i8] c"zero-len=%d errno=%d bad-fd=%d errno=%d\0A\00"
+@fmt_shared = private constant [13 x i8] c"shared=[%s]\0A\00"
+@fmt_private_no_back = private constant [22 x i8] c"private-no-back=[%s]\0A\00"
+
+@buf = global [16 x i8] zeroinitializer, align 8
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32 @munmap(ptr, i64)
+declare i32 @strcmp(ptr, ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+
+  ; O_RDWR | O_CREAT | O_TRUNC = 578, mode 0644 = 420.
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 578, i32 420)
+  %w = call i64 @write(i32 %fd, ptr @hello, i64 10)
+
+  ; Read-only private mapping of the file.
+  %map = call ptr @mmap(ptr null, i64 10, i32 1, i32 2, i32 %fd, i64 0)
+  %mapok = icmp ne ptr %map, inttoptr (i64 -1 to ptr)
+  %mapoki = zext i1 %mapok to i32
+  %cmp = call i32 @strcmp(ptr %map, ptr @hello)
+  %unmap = call i32 @munmap(ptr %map, i64 10)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_private, i32 %mapoki, i32 %cmp,
+                                    i32 %unmap)
+  %cl0 = call i32 @close(i32 %fd)
+
+  ; Anonymous private mapping is zero-initialized and writable.
+  ; MAP_PRIVATE | MAP_ANONYMOUS = 34.
+  %anon = call ptr @mmap(ptr null, i64 4096, i32 3, i32 34, i32 -1, i64 0)
+  %anok = icmp ne ptr %anon, inttoptr (i64 -1 to ptr)
+  %anoki = zext i1 %anok to i32
+  %zero = load i8, ptr %anon, align 1
+  %zeroi = zext i8 %zero to i32
+  %zero.ok = icmp eq i8 %zero, 0
+  %zeroi.ok = zext i1 %zero.ok to i32
+  %bytep = getelementptr i8, ptr %anon, i64 1
+  store i8 42, ptr %bytep, align 1
+  %byte = load i8, ptr %bytep, align 1
+  %bytei = zext i8 %byte to i32
+  %aun = call i32 @munmap(ptr %anon, i64 4096)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_anon, i32 %anoki, i32 %zeroi.ok,
+                                    i32 %bytei, i32 %aun)
+
+  ; Defined errors: zero length and a bad descriptor.
+  %errp = call ptr @__errno_location()
+  store i32 0, ptr %errp, align 4
+  %badlen = call ptr @mmap(ptr null, i64 0, i32 1, i32 2, i32 -1, i64 0)
+  %badlen.ok = icmp eq ptr %badlen, inttoptr (i64 -1 to ptr)
+  %badlen.i = zext i1 %badlen.ok to i32
+  %e1 = load i32, ptr %errp, align 4
+  store i32 0, ptr %errp, align 4
+  %badfd = call ptr @mmap(ptr null, i64 16, i32 1, i32 2, i32 999, i64 0)
+  %badfd.ok = icmp eq ptr %badfd, inttoptr (i64 -1 to ptr)
+  %badfd.i = zext i1 %badfd.ok to i32
+  %e2 = load i32, ptr %errp, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_errors, i32 %badlen.i, i32 %e1,
+                                    i32 %badfd.i, i32 %e2)
+
+  ; A shared writable mapping writes back on munmap.
+  %fd2 = call i32 (ptr, i32, ...) @open(ptr %path, i32 2)
+  %sh = call ptr @mmap(ptr null, i64 10, i32 3, i32 1, i32 %fd2, i64 0)
+  %sh1 = getelementptr i8, ptr %sh, i64 1
+  store i8 90, ptr %sh1, align 1
+  %shun = call i32 @munmap(ptr %sh, i64 10)
+  %cl1 = call i32 @close(i32 %fd2)
+  %fd3 = call i32 (ptr, i32, ...) @open(ptr %path, i32 0)
+  %rd1 = call i64 @read(i32 %fd3, ptr @buf, i64 16)
+  %cl2 = call i32 @close(i32 %fd3)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_shared, ptr @buf)
+
+  ; A private writable mapping does not write back.
+  %fd4 = call i32 (ptr, i32, ...) @open(ptr %path, i32 2)
+  %pr = call ptr @mmap(ptr null, i64 10, i32 3, i32 2, i32 %fd4, i64 0)
+  store i8 81, ptr %pr, align 1
+  %prun = call i32 @munmap(ptr %pr, i64 10)
+  %cl3 = call i32 @close(i32 %fd4)
+  %fd5 = call i32 (ptr, i32, ...) @open(ptr %path, i32 0)
+  %rd2 = call i64 @read(i32 %fd5, ptr @buf, i64 16)
+  %cl4 = call i32 @close(i32 %fd5)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_private_no_back, ptr @buf)
+  ret i32 0
+}
+
+define i32 @partial_unmap() {
+entry:
+  %map = call ptr @mmap(ptr null, i64 8192, i32 3, i32 34, i32 -1, i64 0)
+  %r = call i32 @munmap(ptr %map, i64 4096)
+  ret i32 0
+}

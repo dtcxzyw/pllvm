@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <optional>
 #include <string>
 #include <sys/stat.h>
@@ -21,6 +22,37 @@ namespace pllvm::ubi {
 
 using namespace llvm;
 using namespace llvm::ubi;
+
+namespace {
+
+constexpr int MmapProtRead = 1;
+constexpr int MmapProtWrite = 2;
+constexpr int MmapProtExec = 4;
+constexpr int MmapMapShared = 1;
+constexpr int MmapMapPrivate = 2;
+constexpr int MmapMapFixed = 0x10;
+constexpr int MmapMapAnonymous = 0x20;
+constexpr int MmapMapFixedNoreplace = 0x100000;
+constexpr int ErrnoNoDev = 19;
+} // namespace
+
+static AnyValue mapFailed(const Context &Ctx) {
+  unsigned Bits = Ctx.getDataLayout().getPointerSizeInBits(0);
+  return AnyValue(Pointer(APInt::getAllOnes(Bits)));
+}
+
+static bool roundUpToPage(uint64_t Value, uint64_t PageSize, uint64_t &Result) {
+  uint64_t Remainder = Value % PageSize;
+  if (Remainder == 0) {
+    Result = Value;
+    return true;
+  }
+  uint64_t Add = PageSize - Remainder;
+  if (Value > std::numeric_limits<uint64_t>::max() - Add)
+    return false;
+  Result = Value + Add;
+  return true;
+}
 
 std::optional<int> Libc::getHostFd(int GuestFd, ExecutorBase &Exec) {
   (void)Exec;
@@ -158,6 +190,209 @@ std::optional<AnyValue> Libc::lseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
   }
   return AnyValue(
       APInt(ResultBits, static_cast<uint64_t>(Result), /*isSigned=*/true));
+}
+
+std::optional<AnyValue> Libc::mmap(ArrayRef<AnyValue> Args,
+                                   ExecutorBase &Exec) {
+  uint64_t LogicalLength = Args[1].asInteger().getZExtValue();
+  int Prot = static_cast<int>(Args[2].asInteger().getSExtValue());
+  int Flags = static_cast<int>(Args[3].asInteger().getSExtValue());
+  int GuestFd = static_cast<int>(Args[4].asInteger().getSExtValue());
+  int64_t RawOffset = Args[5].asInteger().getSExtValue();
+
+  if ((Flags & (MmapMapFixed | MmapMapFixedNoreplace)) != 0) {
+    Exec.reportError() << "mmap: MAP_FIXED is not supported.";
+    return AnyValue::poison();
+  }
+  if (LogicalLength == 0 || RawOffset < 0 ||
+      RawOffset > std::numeric_limits<off_t>::max() ||
+      (Prot & ~(MmapProtRead | MmapProtWrite | MmapProtExec)) != 0) {
+    setErrno(ErrnoInvalid);
+    return mapFailed(Ctx);
+  }
+  bool Shared = (Flags & MmapMapShared) != 0;
+  bool Private = (Flags & MmapMapPrivate) != 0;
+  if (Shared == Private) {
+    setErrno(ErrnoInvalid);
+    return mapFailed(Ctx);
+  }
+  bool Anonymous = (Flags & MmapMapAnonymous) != 0;
+
+  long HostPageRaw = ::sysconf(_SC_PAGESIZE);
+  uint64_t PageSize =
+      HostPageRaw > 0 ? static_cast<uint64_t>(HostPageRaw) : uint64_t{4096};
+  if (static_cast<uint64_t>(RawOffset) % PageSize != 0) {
+    setErrno(ErrnoInvalid);
+    return mapFailed(Ctx);
+  }
+  uint64_t MappedLength = 0;
+  if (!roundUpToPage(LogicalLength, PageSize, MappedLength)) {
+    setErrno(ErrnoNoMem);
+    return mapFailed(Ctx);
+  }
+
+  std::vector<uint8_t> FileBytes;
+  int OwnedFd = -1;
+  bool WriteBack = false;
+  auto Fail = [&](int Error) {
+    if (OwnedFd >= 0) {
+      ::close(OwnedFd);
+      OwnedFd = -1;
+    }
+    setErrno(Error);
+    return mapFailed(Ctx);
+  };
+
+  if (!Anonymous) {
+    std::optional<int> HostFd = getHostFd(GuestFd, Exec);
+    if (!HostFd)
+      return mapFailed(Ctx);
+
+    struct stat HostStat;
+    errno = 0;
+    if (::fstat(*HostFd, &HostStat) < 0)
+      return Fail(errno);
+    if (!S_ISREG(HostStat.st_mode))
+      return Fail(ErrnoNoDev);
+
+    uint64_t Offset = static_cast<uint64_t>(RawOffset);
+    uint64_t FileSize =
+        HostStat.st_size > 0 ? static_cast<uint64_t>(HostStat.st_size) : 0;
+    if (Shared && (Prot & MmapProtWrite) != 0) {
+      int AccessMode = ::fcntl(*HostFd, F_GETFL);
+      if (AccessMode >= 0 && (AccessMode & O_ACCMODE) == O_RDONLY)
+        return Fail(EACCES);
+      OwnedFd = ::dup(*HostFd);
+      if (OwnedFd < 0)
+        return Fail(errno);
+      WriteBack = true;
+    }
+
+    uint64_t ToRead = 0;
+    if (Offset < FileSize) {
+      uint64_t Available = FileSize - Offset;
+      ToRead = LogicalLength < Available ? LogicalLength : Available;
+    }
+    if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+      if (ToRead > std::numeric_limits<size_t>::max())
+        return Fail(ErrnoNoMem);
+    }
+    FileBytes.resize(static_cast<size_t>(ToRead));
+    size_t Done = 0;
+    while (Done < FileBytes.size()) {
+      if (Offset >
+          static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - Done)
+        return Fail(ErrnoOverflow);
+      errno = 0;
+      ssize_t Result =
+          ::pread(*HostFd, FileBytes.data() + Done, FileBytes.size() - Done,
+                  static_cast<off_t>(Offset + Done));
+      if (Result < 0) {
+        if (errno == EINTR)
+          continue;
+        return Fail(errno);
+      }
+      if (Result == 0)
+        break;
+      Done += static_cast<size_t>(Result);
+    }
+    FileBytes.resize(Done);
+  }
+
+  auto Obj = Ctx.allocate(MappedLength, PageSize, "mmap", 0,
+                          MemInitKind::Zeroed, MemAllocKind::Malloc);
+  if (!Obj)
+    return Fail(ErrnoNoMem);
+  if (!FileBytes.empty())
+    Ctx.storeRawBytes(*Obj, 0, FileBytes.data(), FileBytes.size());
+
+  MmapRegion Region;
+  Region.Object = Obj;
+  Region.Length = MappedLength;
+  Region.LogicalLength = LogicalLength;
+  Region.FileOffset = static_cast<uint64_t>(RawOffset);
+  Region.OwnedFd = OwnedFd;
+  Region.WriteBack = WriteBack;
+  uint64_t Address = Obj->getAddress();
+  MmapRegions.try_emplace(Address, std::move(Region));
+  return AnyValue(Ctx.deriveFromMemoryObject(Obj));
+}
+
+std::optional<AnyValue> Libc::munmap(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  uint64_t Address = Args[0].asPointer().address().getZExtValue();
+  uint64_t Length = Args[1].asInteger().getZExtValue();
+  long HostPageRaw = ::sysconf(_SC_PAGESIZE);
+  uint64_t PageSize =
+      HostPageRaw > 0 ? static_cast<uint64_t>(HostPageRaw) : uint64_t{4096};
+  if (Length == 0 || Address % PageSize != 0) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  uint64_t RoundedLength = 0;
+  if (!roundUpToPage(Length, PageSize, RoundedLength)) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+
+  auto It = MmapRegions.find(Address);
+  if (It == MmapRegions.end()) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  MmapRegion &Region = It->second;
+  if (RoundedLength != Region.Length) {
+    Exec.reportError() << "munmap: partial unmapping is not supported.";
+    return AnyValue::poison();
+  }
+
+  if (Region.WriteBack) {
+    std::vector<uint8_t> Data(static_cast<size_t>(Region.LogicalLength));
+    ArrayRef<Byte> Bytes = Region.Object->getBytes();
+    for (uint64_t I = 0; I != Region.LogicalLength; ++I) {
+      if (Bytes[I].ConcreteMask != 0xFF) {
+        Exec.reportImmediateUB()
+            << "munmap: writing an undefined byte to a shared mapping.";
+        return AnyValue::poison();
+      }
+      Data[I] = Bytes[I].Value;
+    }
+    size_t Done = 0;
+    while (Done < Data.size()) {
+      if (Region.FileOffset >
+          static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - Done) {
+        setErrno(ErrnoOverflow);
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      }
+      errno = 0;
+      ssize_t Result =
+          ::pwrite(Region.OwnedFd, Data.data() + Done, Data.size() - Done,
+                   static_cast<off_t>(Region.FileOffset + Done));
+      if (Result < 0) {
+        if (errno == EINTR)
+          continue;
+        setErrno(errno);
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      }
+      if (Result == 0) {
+        setErrno(ErrnoIo);
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      }
+      Done += static_cast<size_t>(Result);
+    }
+    ::close(Region.OwnedFd);
+    Region.OwnedFd = -1;
+  }
+
+  MmapRegion Removed = std::move(It->second);
+  MmapRegions.erase(It);
+  if (Removed.OwnedFd >= 0)
+    ::close(Removed.OwnedFd);
+  if (!Ctx.free(*Removed.Object)) {
+    Exec.reportError() << "munmap: failed to release mapping.";
+    return AnyValue::poison();
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
 std::optional<AnyValue> Libc::access(ArrayRef<AnyValue> Args,
