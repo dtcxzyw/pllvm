@@ -1,0 +1,216 @@
+; RUN: %pllvm --ubi %s -- %t.d | %FileCheck %s
+; CHECK: one rc=0 count=2 offs=0 entries=1 tail=1
+; CHECK-NEXT: nomatch rc=3 count=0 null=1
+; CHECK-NEXT: nocheck rc=0 count=1 match=1
+; CHECK-NEXT: dooffs rc=0 count=1 offs=2 nulls=1 entry=1 tail=1
+; CHECK-NEXT: append rc=0 count=3 offs=2 entries=1
+; CHECK-NEXT: reuse rc=0 count=1 match=1
+; CHECK-NEXT: plain rc=0 count=2 entries=1
+; CHECK-NEXT: badflags rc=-1 errno=22
+; CHECK-NEXT: altdir=4
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@mode_w = private constant [2 x i8] c"w\00"
+@fmt_path = private constant [6 x i8] c"%s/%s\00"
+@fmt_pat = private constant [8 x i8] c"%s/*.%s\00"
+@name_a = private constant [4 x i8] c"a.c\00"
+@name_b = private constant [4 x i8] c"b.c\00"
+@name_c = private constant [6 x i8] c"c.txt\00"
+@name_m = private constant [8 x i8] c"missing\00"
+@ext_c = private constant [2 x i8] c"c\00"
+@ext_txt = private constant [4 x i8] c"txt\00"
+
+@path = global [512 x i8] zeroinitializer
+@pat = global [512 x i8] zeroinitializer
+@pat2 = global [512 x i8] zeroinitializer
+@pat3 = global [512 x i8] zeroinitializer
+@g = global [72 x i8] zeroinitializer, align 8
+
+@fmt_one = private constant [51 x i8] c"one rc=%d count=%lld offs=%lld entries=%d tail=%d\0A\00"
+@fmt_nomatch = private constant [34 x i8] c"nomatch rc=%d count=%lld null=%d\0A\00"
+@fmt_nocheck = private constant [35 x i8] c"nocheck rc=%d count=%lld match=%d\0A\00"
+@fmt_dooffs = private constant [61 x i8] c"dooffs rc=%d count=%lld offs=%lld nulls=%d entry=%d tail=%d\0A\00"
+@fmt_append = private constant [46 x i8] c"append rc=%d count=%lld offs=%lld entries=%d\0A\00"
+@fmt_reuse = private constant [33 x i8] c"reuse rc=%d count=%lld match=%d\0A\00"
+@fmt_plain = private constant [35 x i8] c"plain rc=%d count=%lld entries=%d\0A\00"
+@fmt_bad = private constant [25 x i8] c"badflags rc=%d errno=%d\0A\00"
+@fmt_alt = private constant [11 x i8] c"altdir=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @snprintf(ptr, i64, ptr, ...)
+declare i32 @mkdir(ptr, i32)
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @strcmp(ptr, ptr)
+declare ptr @__errno_location()
+declare i32 @glob64(ptr, i32, ptr, ptr)
+declare void @globfree64(ptr)
+declare i32 @glob(ptr, i32, ptr, ptr)
+declare void @globfree(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %basep = getelementptr ptr, ptr %argv, i64 1
+  %base = load ptr, ptr %basep, align 8
+  %mk = call i32 @mkdir(ptr %base, i32 448)
+
+  ; Create three files through formatted paths.
+  %n1 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_a)
+  %f1 = call ptr @fopen(ptr @path, ptr @mode_w)
+  %c1 = call i32 @fclose(ptr %f1)
+  %n2 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_b)
+  %f2 = call ptr @fopen(ptr @path, ptr @mode_w)
+  %c2 = call i32 @fclose(ptr %f2)
+  %n3 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_c)
+  %f3 = call ptr @fopen(ptr @path, ptr @mode_w)
+  %c3 = call i32 @fclose(ptr %f3)
+
+  ; Build patterns: *.c, *.txt, missing.
+  %p1 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @pat, i64 512, ptr @fmt_pat, ptr %base, ptr @ext_c)
+  %p2 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @pat2, i64 512, ptr @fmt_pat, ptr %base, ptr @ext_txt)
+  %p3 = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @pat3, i64 512, ptr @fmt_path, ptr %base, ptr @name_m)
+
+  ; Basic glob64.
+  %r1 = call i32 @glob64(ptr @pat, i32 0, ptr null, ptr @g)
+  %cnt1 = load i64, ptr @g, align 8
+  %pv1s = getelementptr i8, ptr @g, i64 8
+  %pv1 = load ptr, ptr %pv1s, align 8
+  %offs1s = getelementptr i8, ptr @g, i64 16
+  %offs1 = load i64, ptr %offs1s, align 8
+  %e1a = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_a)
+  %p10p = getelementptr ptr, ptr %pv1, i64 0
+  %p10 = load ptr, ptr %p10p, align 8
+  %cmp10 = call i32 @strcmp(ptr %p10, ptr @path)
+  %ok10 = icmp eq i32 %cmp10, 0
+  %e1b = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_b)
+  %p11p = getelementptr ptr, ptr %pv1, i64 1
+  %p11 = load ptr, ptr %p11p, align 8
+  %cmp11 = call i32 @strcmp(ptr %p11, ptr @path)
+  %ok11 = icmp eq i32 %cmp11, 0
+  %ok1 = and i1 %ok10, %ok11
+  %ok1i = zext i1 %ok1 to i32
+  %p12p = getelementptr ptr, ptr %pv1, i64 2
+  %p12 = load ptr, ptr %p12p, align 8
+  %tail1 = icmp eq ptr %p12, null
+  %tail1i = zext i1 %tail1 to i32
+  %q1 = call i32 (ptr, ...) @printf(ptr @fmt_one, i32 %r1, i64 %cnt1, i64 %offs1, i32 %ok1i, i32 %tail1i)
+  call void @globfree64(ptr @g)
+
+  ; No match.
+  %r2 = call i32 @glob64(ptr @pat3, i32 0, ptr null, ptr @g)
+  %cnt2 = load i64, ptr @g, align 8
+  %pv2s = getelementptr i8, ptr @g, i64 8
+  %pv2 = load ptr, ptr %pv2s, align 8
+  %null2 = icmp eq ptr %pv2, null
+  %null2i = zext i1 %null2 to i32
+  %q2 = call i32 (ptr, ...) @printf(ptr @fmt_nomatch, i32 %r2, i64 %cnt2, i32 %null2i)
+  call void @globfree64(ptr @g)
+
+  ; GLOB_NOCHECK returns the literal pattern.
+  %r3 = call i32 @glob64(ptr @pat3, i32 16, ptr null, ptr @g)
+  %cnt3 = load i64, ptr @g, align 8
+  %pv3s = getelementptr i8, ptr @g, i64 8
+  %pv3 = load ptr, ptr %pv3s, align 8
+  %p30p = getelementptr ptr, ptr %pv3, i64 0
+  %p30 = load ptr, ptr %p30p, align 8
+  %cmp3 = call i32 @strcmp(ptr %p30, ptr @pat3)
+  %ok3 = icmp eq i32 %cmp3, 0
+  %ok3i = zext i1 %ok3 to i32
+  %q3 = call i32 (ptr, ...) @printf(ptr @fmt_nocheck, i32 %r3, i64 %cnt3, i32 %ok3i)
+  call void @globfree64(ptr @g)
+
+  ; GLOB_DOOFFS reserves two null slots before the matches.
+  %offs4s = getelementptr i8, ptr @g, i64 16
+  store i64 2, ptr %offs4s, align 8
+  %r4 = call i32 @glob64(ptr @pat2, i32 8, ptr null, ptr @g)
+  %cnt4 = load i64, ptr @g, align 8
+  %offs4 = load i64, ptr %offs4s, align 8
+  %pv4s = getelementptr i8, ptr @g, i64 8
+  %pv4 = load ptr, ptr %pv4s, align 8
+  %p40p = getelementptr ptr, ptr %pv4, i64 0
+  %p40 = load ptr, ptr %p40p, align 8
+  %p41p = getelementptr ptr, ptr %pv4, i64 1
+  %p41 = load ptr, ptr %p41p, align 8
+  %n40 = icmp eq ptr %p40, null
+  %n41 = icmp eq ptr %p41, null
+  %nulls4 = and i1 %n40, %n41
+  %nulls4i = zext i1 %nulls4 to i32
+  %e4c = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_c)
+  %p42p = getelementptr ptr, ptr %pv4, i64 2
+  %p42 = load ptr, ptr %p42p, align 8
+  %cmp4 = call i32 @strcmp(ptr %p42, ptr @path)
+  %ok4 = icmp eq i32 %cmp4, 0
+  %ok4i = zext i1 %ok4 to i32
+  %p43p = getelementptr ptr, ptr %pv4, i64 3
+  %p43 = load ptr, ptr %p43p, align 8
+  %tail4 = icmp eq ptr %p43, null
+  %tail4i = zext i1 %tail4 to i32
+  %q4 = call i32 (ptr, ...) @printf(ptr @fmt_dooffs, i32 %r4, i64 %cnt4, i64 %offs4, i32 %nulls4i, i32 %ok4i, i32 %tail4i)
+
+  ; GLOB_APPEND adds *.c after the existing *.txt match.
+  %r5 = call i32 @glob64(ptr @pat, i32 40, ptr null, ptr @g)
+  %cnt5 = load i64, ptr @g, align 8
+  %offs5s = getelementptr i8, ptr @g, i64 16
+  %offs5 = load i64, ptr %offs5s, align 8
+  %pv5s = getelementptr i8, ptr @g, i64 8
+  %pv5 = load ptr, ptr %pv5s, align 8
+  %p52p = getelementptr ptr, ptr %pv5, i64 2
+  %p52 = load ptr, ptr %p52p, align 8
+  %cmp5c = call i32 @strcmp(ptr %p52, ptr @path)
+  %ok5c = icmp eq i32 %cmp5c, 0
+  %e5a = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_a)
+  %p53p = getelementptr ptr, ptr %pv5, i64 3
+  %p53 = load ptr, ptr %p53p, align 8
+  %cmp5a = call i32 @strcmp(ptr %p53, ptr @path)
+  %ok5a = icmp eq i32 %cmp5a, 0
+  %e5b = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_b)
+  %p54p = getelementptr ptr, ptr %pv5, i64 4
+  %p54 = load ptr, ptr %p54p, align 8
+  %cmp5b = call i32 @strcmp(ptr %p54, ptr @path)
+  %ok5b = icmp eq i32 %cmp5b, 0
+  %ok5ab = and i1 %ok5a, %ok5b
+  %ok5 = and i1 %ok5c, %ok5ab
+  %ok5i = zext i1 %ok5 to i32
+  %q5 = call i32 (ptr, ...) @printf(ptr @fmt_append, i32 %r5, i64 %cnt5, i64 %offs5, i32 %ok5i)
+  call void @globfree64(ptr @g)
+
+  ; The same glob_t can be reused after globfree.
+  %r6 = call i32 @glob64(ptr @pat2, i32 0, ptr null, ptr @g)
+  %cnt6 = load i64, ptr @g, align 8
+  %pv6s = getelementptr i8, ptr @g, i64 8
+  %pv6 = load ptr, ptr %pv6s, align 8
+  %p60p = getelementptr ptr, ptr %pv6, i64 0
+  %p60 = load ptr, ptr %p60p, align 8
+  %e6c = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_c)
+  %cmp6 = call i32 @strcmp(ptr %p60, ptr @path)
+  %ok6 = icmp eq i32 %cmp6, 0
+  %ok6i = zext i1 %ok6 to i32
+  %q6 = call i32 (ptr, ...) @printf(ptr @fmt_reuse, i32 %r6, i64 %cnt6, i32 %ok6i)
+  call void @globfree64(ptr @g)
+
+  ; Plain glob shares the implementation and layout.
+  %r7 = call i32 @glob(ptr @pat, i32 0, ptr null, ptr @g)
+  %cnt7 = load i64, ptr @g, align 8
+  %pv7s = getelementptr i8, ptr @g, i64 8
+  %pv7 = load ptr, ptr %pv7s, align 8
+  %p70p = getelementptr ptr, ptr %pv7, i64 0
+  %p70 = load ptr, ptr %p70p, align 8
+  %e7a = call i32 (ptr, i64, ptr, ...) @snprintf(ptr @path, i64 512, ptr @fmt_path, ptr %base, ptr @name_a)
+  %cmp7 = call i32 @strcmp(ptr %p70, ptr @path)
+  %ok7 = icmp eq i32 %cmp7, 0
+  %ok7i = zext i1 %ok7 to i32
+  %q7 = call i32 (ptr, ...) @printf(ptr @fmt_plain, i32 %r7, i64 %cnt7, i32 %ok7i)
+  call void @globfree(ptr @g)
+
+  ; Invalid flags and GLOB_ALTDIRFUNC.
+  %errp = call ptr @__errno_location()
+  store i32 0, ptr %errp, align 4
+  %r8 = call i32 @glob64(ptr @pat, i32 256, ptr null, ptr @g)
+  %e8 = load i32, ptr %errp, align 4
+  %q8 = call i32 (ptr, ...) @printf(ptr @fmt_bad, i32 %r8, i32 %e8)
+  %r9 = call i32 @glob64(ptr @pat, i32 512, ptr null, ptr @g)
+  %q9 = call i32 (ptr, ...) @printf(ptr @fmt_alt, i32 %r9)
+  ret i32 0
+}

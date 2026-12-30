@@ -57,6 +57,8 @@ private:
   std::optional<AnyValue> callDirent(Function &Callee, CallBase &CB,
                                      ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec);
+  std::optional<AnyValue> callGlob(Function &Callee, CallBase &CB,
+                                   ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> callMath(Function &Callee, CallBase &CB,
                                    ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> callPoll(Function &Callee, CallBase &CB,
