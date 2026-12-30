@@ -1570,6 +1570,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return ftell(Args, Exec);
     case LibcFunc::Rewind:
       return rewind(Args, Exec);
+    case LibcFunc::Setbuf:
+      return setbuf(Args, Exec);
     case LibcFunc::Setvbuf:
       return setvbuf(Args, Exec);
     case LibcFunc::Freopen:

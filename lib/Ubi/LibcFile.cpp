@@ -328,6 +328,21 @@ std::optional<AnyValue> Libc::rewind(ArrayRef<AnyValue> Args,
   return AnyValue();
 }
 
+std::optional<AnyValue> Libc::setbuf(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  std::FILE *File = getFile(Args[0], Exec);
+  if (!File)
+    return AnyValue::poison();
+
+  bool HasBuffer = !Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout());
+  errno = 0;
+  int Result = std::setvbuf(File, nullptr, HasBuffer ? _IOFBF : _IONBF,
+                            HasBuffer ? BUFSIZ : 0);
+  if (Result != 0 && errno != 0)
+    setErrno(errno);
+  return AnyValue();
+}
+
 std::optional<AnyValue> Libc::setvbuf(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
   std::FILE *File = getFile(Args[0], Exec);

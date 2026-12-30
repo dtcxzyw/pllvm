@@ -864,6 +864,13 @@ def Rewind : LibcFunc {
   let Params = [Ptr];
 }
 
+// void setbuf(FILE *stream, char *buf);
+def Setbuf : LibcFunc {
+  let Name = "setbuf";
+  let Return = Void;
+  let Params = [Ptr, Ptr];
+}
+
 // int setvbuf(FILE *stream, char *buf, int mode, size_t size);
 def Setvbuf : LibcFunc {
   let Name = "setvbuf";

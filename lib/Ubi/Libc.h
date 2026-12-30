@@ -260,6 +260,7 @@ private:
   std::optional<AnyValue> fseek(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> ftell(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> rewind(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> setbuf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> setvbuf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> freopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> getline(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

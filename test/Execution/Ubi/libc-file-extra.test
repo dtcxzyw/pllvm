@@ -6,6 +6,8 @@
 ; CHECK-NEXT: reread=2 cmp=0 ch=98
 ; CHECK-NEXT: freopen same=1 len=2 cmp=0
 ; CHECK-NEXT: setvbuf=0
+; CHECK-NEXT: setbuf=1
+; CHECK-NEXT: setbuf-null=1
 
 @mode_wb = private constant [3 x i8] c"wb\00"
 @mode_rb = private constant [3 x i8] c"rb\00"
@@ -19,6 +21,8 @@
 @fmt_reread = private constant [26 x i8] c"reread=%lld cmp=%d ch=%d\0A\00"
 @fmt_freopen = private constant [33 x i8] c"freopen same=%d len=%lld cmp=%d\0A\00"
 @fmt_setvbuf = private constant [12 x i8] c"setvbuf=%d\0A\00"
+@fmt_setbuf = private constant [11 x i8] c"setbuf=%d\0A\00"
+@fmt_setbuf_null = private constant [16 x i8] c"setbuf-null=%d\0A\00"
 
 @line = global ptr null, align 8
 @cap = global i64 0, align 8
@@ -35,6 +39,7 @@ declare i32 @fseek(ptr, i64, i32)
 declare void @rewind(ptr)
 declare i32 @fgetc(ptr)
 declare i32 @setvbuf(ptr, ptr, i32, i64)
+declare void @setbuf(ptr, ptr)
 declare ptr @freopen(ptr, ptr, ptr)
 declare i32 @strcmp(ptr, ptr)
 declare void @free(ptr)
@@ -90,5 +95,27 @@ entry:
   call void @free(ptr %l5)
 
   %p7 = call i32 (ptr, ...) @printf(ptr @fmt_setvbuf, i32 %sv)
+
+  %sbuf = call ptr @fopen(ptr %path, ptr @mode_rb)
+  call void @setbuf(ptr %sbuf, ptr @buf)
+  %ch2 = call i32 @fgetc(ptr %sbuf)
+  %sbc = call i32 @fclose(ptr %sbuf)
+  %sbok = icmp eq i32 %ch2, 97
+  %sboki = zext i1 %sbok to i32
+  %sbokc = icmp eq i32 %sbc, 0
+  %sbokci = zext i1 %sbokc to i32
+  %sbres = and i32 %sboki, %sbokci
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_setbuf, i32 %sbres)
+
+  %snbuf = call ptr @fopen(ptr %path, ptr @mode_rb)
+  call void @setbuf(ptr %snbuf, ptr null)
+  %ch3 = call i32 @fgetc(ptr %snbuf)
+  %snbc = call i32 @fclose(ptr %snbuf)
+  %snok = icmp eq i32 %ch3, 97
+  %snoki = zext i1 %snok to i32
+  %snokc = icmp eq i32 %snbc, 0
+  %snokci = zext i1 %snokc to i32
+  %snres = and i32 %snoki, %snokci
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_setbuf_null, i32 %snres)
   ret i32 0
 }
