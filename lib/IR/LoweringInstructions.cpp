@@ -601,6 +601,13 @@ Lowering::lowerInstructionImpl(semir::InstId InstId, BuilderT &Builder,
       Call->setFastMathFlags(getFastMath(InstId, Function, false));
     if (auto *CalleeFunction = dyn_cast<llvm::Function>(Values[0])) {
       Call->setAttributes(CalleeFunction->getAttributes());
+      // LLVM rejects a range attribute on a call-site argument whose callee
+      // parameter is immarg.  The copied declaration range is redundant for
+      // such constants, so drop it from the call site.
+      for (unsigned I = 0; I != CalleeFunction->arg_size(); ++I) {
+        if (CalleeFunction->hasParamAttribute(I, llvm::Attribute::ImmArg))
+          Call->removeParamAttr(I, llvm::Attribute::Range);
+      }
       Call->removeFnAttr(llvm::Attribute::Speculatable);
       Call->removeFnAttr(llvm::Attribute::AlwaysInline);
       Call->removeFnAttr(llvm::Attribute::NoInline);

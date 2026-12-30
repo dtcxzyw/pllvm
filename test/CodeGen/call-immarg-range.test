@@ -1,0 +1,29 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+; RUN: %llvm-as %t.ll -o %t.bc
+; CHECK-LABEL: define void @prefetch(ptr %p)
+; CHECK: call void @llvm.prefetch.p0(ptr %p, i32 immarg 0, i32 immarg 3, i32 immarg 1)
+; CHECK-NOT: range(i32
+; CHECK-LABEL: define i32 @bounded(i32 range(i32 -10, 10) %x)
+; CHECK-LABEL: define i32 @call_bounded(i32 %x)
+; CHECK: call i32 @bounded(i32 range(i32 -10, 10) %x)
+
+declare void @llvm.prefetch.p0(ptr, i32 immarg range(i32 0, 2), i32 immarg range(i32 0, 4), i32 immarg range(i32 0, 2))
+
+define void @prefetch(ptr %p) {
+entry:
+  call void @llvm.prefetch.p0(ptr %p, i32 0, i32 3, i32 1)
+  ret void
+}
+
+define i32 @bounded(i32 range(i32 -10, 10) %x) {
+entry:
+  %r = add i32 %x, 1
+  ret i32 %r
+}
+
+define i32 @call_bounded(i32 %x) {
+entry:
+  %r = call i32 @bounded(i32 %x)
+  ret i32 %r
+}
