@@ -520,6 +520,22 @@ def Open64 : LibcFunc {
   let VarArg = 1;
 }
 
+// int openat(int dirfd, const char *path, int flags, ...);
+def Openat : LibcFunc {
+  let Name = "openat";
+  let Return = Int;
+  let Params = [Int, Ptr, Int];
+  let VarArg = 1;
+}
+
+// int openat64(int dirfd, const char *path, int flags, ...);
+def Openat64 : LibcFunc {
+  let Name = "openat64";
+  let Return = Int;
+  let Params = [Int, Ptr, Int];
+  let VarArg = 1;
+}
+
 // int close(int fd);
 def Close : LibcFunc {
   let Name = "close";
@@ -599,6 +615,13 @@ def Unlink : LibcFunc {
   let Name = "unlink";
   let Return = Int;
   let Params = [Ptr];
+}
+
+// int unlinkat(int dirfd, const char *path, int flags);
+def Unlinkat : LibcFunc {
+  let Name = "unlinkat";
+  let Return = Int;
+  let Params = [Int, Ptr, Int];
 }
 
 // int rename(const char *oldpath, const char *newpath);

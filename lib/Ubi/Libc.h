@@ -267,7 +267,8 @@ private:
   std::optional<AnyValue> getenv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> setenv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unsetenv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
-  std::optional<AnyValue> open(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> open(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                               bool IsAt = false);
   std::optional<AnyValue> close(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> read(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> write(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -278,6 +279,7 @@ private:
   std::optional<AnyValue> mremap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> unlinkat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> rename(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> getcwd(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> chdir(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

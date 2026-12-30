@@ -1438,6 +1438,9 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return open(Args, Exec);
     case LibcFunc::Open64:
       return open(Args, Exec);
+    case LibcFunc::Openat:
+    case LibcFunc::Openat64:
+      return open(Args, Exec, /*IsAt=*/true);
     case LibcFunc::Close:
       return close(Args, Exec);
     case LibcFunc::Read:
@@ -1459,6 +1462,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return access(Args, Exec);
     case LibcFunc::Unlink:
       return unlink(Args, Exec);
+    case LibcFunc::Unlinkat:
+      return unlinkat(Args, Exec);
     case LibcFunc::Rename:
       return rename(Args, Exec);
     case LibcFunc::Getcwd:

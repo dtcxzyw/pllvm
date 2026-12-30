@@ -1,0 +1,89 @@
+; RUN: %pllvm --ubi %s -- %t.file %t.dir | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_openat_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-OPENAT
+; RUN: %not %pllvm --ubi --ubi-entry openat_missing_mode %s -- 2>&1 | %FileCheck %s --check-prefix=OPENAT-MODE
+; RUN: %not %pllvm --ubi --ubi-entry null_unlinkat_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-UNLINKAT
+; CHECK: mkdir=0 dirfd=1 f1=1 f2=1 read=3 cmp=0 unlinkat=0 rmdir=0 filefd=1 unlinkat_file=0 bad=-1 errno=9
+; NULL-OPENAT: UB: openat: null path pointer.
+; OPENAT-MODE: UB: openat: missing mode argument for O_CREAT.
+; NULL-UNLINKAT: UB: unlinkat: null path pointer.
+
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+@inner = private constant [6 x i8] c"inner\00"
+@payload = private constant [4 x i8] c"abc\00"
+@buf = global [4 x i8] zeroinitializer
+@fmt = private constant [112 x i8] c"mkdir=%d dirfd=%d f1=%d f2=%d read=%lld cmp=%d unlinkat=%d rmdir=%d filefd=%d unlinkat_file=%d bad=%d errno=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare i32 @mkdir(ptr, i32)
+declare i32 @rmdir(ptr)
+declare i32 @open(ptr, i32, ...)
+declare i32 @openat(i32, ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @read(i32, ptr, i64)
+declare i64 @write(i32, ptr, i64)
+declare i32 @unlinkat(i32, ptr, i32)
+declare i32 @strcmp(ptr, ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %filep = getelementptr ptr, ptr %argv, i64 1
+  %file = load ptr, ptr %filep, align 8
+  %dirp = getelementptr ptr, ptr %argv, i64 2
+  %dir = load ptr, ptr %dirp, align 8
+
+  %cleanfile = call i32 @unlinkat(i32 -100, ptr %file, i32 0)
+  %cleandir = call i32 @rmdir(ptr %dir)
+  %mkdir = call i32 @mkdir(ptr %dir, i32 448)
+  %dirfd = call i32 (ptr, i32, ...) @open(ptr %dir, i32 0)
+  %f1 = call i32 (i32, ptr, i32, ...) @openat(i32 %dirfd, ptr @inner, i32 65, i32 384)
+  %w1 = call i64 @write(i32 %f1, ptr @payload, i64 3)
+  %c1 = call i32 @close(i32 %f1)
+  %f2 = call i32 (i32, ptr, i32, ...) @openat(i32 %dirfd, ptr @inner, i32 0)
+  %rd = call i64 @read(i32 %f2, ptr @buf, i64 3)
+  %c2 = call i32 @close(i32 %f2)
+  %cmp = call i32 @strcmp(ptr @buf, ptr @payload)
+  %u1 = call i32 @unlinkat(i32 %dirfd, ptr @inner, i32 0)
+  %c3 = call i32 @close(i32 %dirfd)
+  %rmdir = call i32 @rmdir(ptr %dir)
+
+  %f3 = call i32 (i32, ptr, i32, ...) @openat(i32 -100, ptr %file, i32 65, i32 384)
+  %w2 = call i64 @write(i32 %f3, ptr @payload, i64 3)
+  %c4 = call i32 @close(i32 %f3)
+  %u2 = call i32 @unlinkat(i32 -100, ptr %file, i32 0)
+
+  %bad = call i32 (i32, ptr, i32, ...) @openat(i32 12345, ptr @inner, i32 0)
+  %errp = call ptr @__errno_location()
+  %err = load i32, ptr %errp, align 4
+
+  %dirfdok = icmp sge i32 %dirfd, 0
+  %f1ok = icmp sge i32 %f1, 0
+  %f2ok = icmp sge i32 %f2, 0
+  %f3ok = icmp sge i32 %f3, 0
+  %d0 = zext i1 %dirfdok to i32
+  %d1 = zext i1 %f1ok to i32
+  %d2 = zext i1 %f2ok to i32
+  %d3 = zext i1 %f3ok to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %mkdir, i32 %d0, i32 %d1, i32 %d2, i64 %rd, i32 %cmp, i32 %u1, i32 %rmdir, i32 %d3, i32 %u2, i32 %bad, i32 %err)
+  ret i32 0
+}
+
+define i32 @null_openat_path() {
+entry:
+  %r = call i32 (i32, ptr, i32, ...) @openat(i32 -100, ptr null, i32 0, i32 0)
+  ret i32 %r
+}
+
+define i32 @openat_missing_mode() {
+entry:
+  %r = call i32 (i32, ptr, i32, ...) @openat(i32 -100, ptr @inner, i32 65)
+  ret i32 %r
+}
+
+define i32 @null_unlinkat_path() {
+entry:
+  %r = call i32 @unlinkat(i32 -100, ptr null, i32 0)
+  ret i32 %r
+}

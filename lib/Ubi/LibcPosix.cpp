@@ -73,26 +73,40 @@ int Libc::registerFd(int HostFd) {
   return GuestFd;
 }
 
-std::optional<AnyValue> Libc::open(ArrayRef<AnyValue> Args,
-                                   ExecutorBase &Exec) {
-  if (!checkNonNullPointer(Args[0], "open", "path", Exec, Ctx))
+std::optional<AnyValue> Libc::open(ArrayRef<AnyValue> Args, ExecutorBase &Exec,
+                                   bool IsAt) {
+  size_t ArgBase = IsAt ? 1 : 0;
+  StringRef Name = IsAt ? "openat" : "open";
+  if (!checkNonNullPointer(Args[ArgBase], Name, "path", Exec, Ctx))
     return AnyValue::poison();
-  auto Path = Exec.readCString(Args[0].asPointer());
+  auto Path = Exec.readCString(Args[ArgBase].asPointer());
   if (!Path)
     return AnyValue::poison();
 
-  int Flags = static_cast<int>(Args[1].asInteger().getSExtValue());
+  int HostDirFd = AT_FDCWD;
+  if (IsAt) {
+    int GuestDirFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+    if (GuestDirFd != AT_FDCWD) {
+      std::optional<int> DirFd = getHostFd(GuestDirFd, Exec);
+      if (!DirFd)
+        return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+      HostDirFd = *DirFd;
+    }
+  }
+
+  int Flags = static_cast<int>(Args[ArgBase + 1].asInteger().getSExtValue());
   // Linux O_CREAT requires the variadic mode argument.
-  if ((Flags & 64) != 0 && Args.size() < 3) {
-    Exec.reportImmediateUB() << "open: missing mode argument for O_CREAT.";
+  if ((Flags & 64) != 0 && Args.size() < ArgBase + 3) {
+    Exec.reportImmediateUB() << Name << ": missing mode argument for O_CREAT.";
     return AnyValue::poison();
   }
   mode_t Mode = 0;
-  if (Args.size() > 2)
-    Mode = static_cast<mode_t>(Args[2].asInteger().getZExtValue());
+  if (Args.size() > ArgBase + 2)
+    Mode = static_cast<mode_t>(Args[ArgBase + 2].asInteger().getZExtValue());
 
   errno = 0;
-  int HostFd = ::open(Path->c_str(), Flags, Mode);
+  int HostFd = IsAt ? ::openat(HostDirFd, Path->c_str(), Flags, Mode)
+                    : ::open(Path->c_str(), Flags, Mode);
   if (HostFd < 0) {
     setErrno(errno);
     return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
@@ -520,6 +534,31 @@ std::optional<AnyValue> Libc::unlink(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
   errno = 0;
   int Result = ::unlink(Path->c_str());
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::unlinkat(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "unlinkat", "path", Exec, Ctx))
+    return AnyValue::poison();
+  auto Path = Exec.readCString(Args[1].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+
+  int HostDirFd = AT_FDCWD;
+  int GuestDirFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  if (GuestDirFd != AT_FDCWD) {
+    std::optional<int> DirFd = getHostFd(GuestDirFd, Exec);
+    if (!DirFd)
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    HostDirFd = *DirFd;
+  }
+  int Flags = static_cast<int>(Args[2].asInteger().getSExtValue());
+  errno = 0;
+  int Result = ::unlinkat(HostDirFd, Path->c_str(), Flags);
   if (Result < 0)
     setErrno(errno);
   return AnyValue(
