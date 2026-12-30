@@ -1,0 +1,44 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; CHECK: beyond-top-null=1
+; CHECK-NEXT: caller-match=1 caller-lower=1
+; CHECK-NEXT: level-from-main-null=1
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@fmt = private constant [33 x i8] c"caller-match=%d caller-lower=%d\0A\00"
+@fmt2 = private constant [20 x i8] c"beyond-top-null=%d\0A\00"
+@fmt3 = private constant [25 x i8] c"level-from-main-null=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @llvm.frameaddress.p0(i32 immarg)
+
+define i32 @main() {
+entry:
+  %m0 = call ptr @llvm.frameaddress.p0(i32 0)
+  %beyond = call ptr @llvm.frameaddress.p0(i32 1)
+  %beyond_null = icmp eq ptr %beyond, null
+  %beyond_i = zext i1 %beyond_null to i32
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %beyond_i)
+
+  %helper = call i32 @helper(ptr %m0)
+  ret i32 0
+}
+
+define i32 @helper(ptr %caller) {
+entry:
+  %h0 = call ptr @llvm.frameaddress.p0(i32 0)
+  %h1 = call ptr @llvm.frameaddress.p0(i32 1)
+  %match = icmp eq ptr %h1, %caller
+  %match_i = zext i1 %match to i32
+  %h0_int = ptrtoint ptr %h0 to i64
+  %caller_int = ptrtoint ptr %caller to i64
+  %lower = icmp ult i64 %h0_int, %caller_int
+  %lower_i = zext i1 %lower to i32
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %match_i, i32 %lower_i)
+
+  %beyond = call ptr @llvm.frameaddress.p0(i32 2)
+  %beyond_null = icmp eq ptr %beyond, null
+  %beyond_i = zext i1 %beyond_null to i32
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt3, i32 %beyond_i)
+  ret i32 0
+}

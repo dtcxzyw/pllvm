@@ -284,6 +284,50 @@ public:
       F->Allocas.resize(Keep);
       return AnyValue();
     }
+    case Intrinsic::frameaddress: {
+      if (Args.size() < 1) {
+        Exec.reportError() << "frameaddress: missing level argument.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      if (Args[0].isPoison()) {
+        Exec.reportImmediateUB() << "frameaddress: poison level.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      if (!Args[0].isInteger()) {
+        Exec.reportError() << "frameaddress: level is not an integer.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      Frame *Target = Exec.getCurrentFrame();
+      if (!Target) {
+        Exec.reportError() << "frameaddress: no active function frame.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      uint64_t Level = Args[0].asInteger().getZExtValue();
+      for (uint64_t I = 0; I != Level; ++I) {
+        if (!Target->LastFrame)
+          return AnyValue::getNullValue(C, CB.getType());
+        Target = Target->LastFrame;
+      }
+
+      // Model stack frames as a downward-growing range of synthetic addresses.
+      // Recursion deepens the chain and decreases the frame address, which is
+      // the direction stack-limit checks such as QuickJS's expect.
+      uint64_t Depth = 1;
+      for (Frame *P = Target; P->LastFrame; P = P->LastFrame)
+        ++Depth;
+      Type *RetTy = CB.getType();
+      unsigned AS = RetTy->getPointerAddressSpace();
+      const DataLayout &DL = C.getDataLayout();
+      unsigned Bits = DL.getPointerSizeInBits(AS);
+      constexpr uint64_t Stride = 4096;
+      APInt Base = APInt::getOneBitSet(Bits, Bits - 2);
+      APInt Offset(Bits, Depth);
+      bool Overflow = false;
+      Offset = Offset.umul_ov(APInt(Bits, Stride), Overflow);
+      if (Overflow || Offset.uge(Base))
+        return AnyValue::getNullValue(C, RetTy);
+      return AnyValue(Pointer(Base - Offset));
+    }
     case Intrinsic::threadlocal_address: {
       if (Args.empty()) {
         Exec.reportError() << "threadlocal.address: missing pointer operand.";
