@@ -133,14 +133,15 @@ Expected<Options> Options::parse(ArrayRef<const char *> Args) {
   Normalized.reserve(Args.size());
   bool InProgramArgs = false;
   for (size_t I = 0; I != Args.size(); ++I) {
-    // Everything after `--` is a program argument, not a compiler option.
+    // Everything after the first `--` is a program argument, including any
+    // later `--` tokens that belong to the guest command line.
     StringRef Arg = Args[I];
+    if (InProgramArgs)
+      continue;
     if (Arg == "--") {
       InProgramArgs = true;
       continue;
     }
-    if (InProgramArgs)
-      continue;
     // clang spells bare `-gz` as zlib compression. Keep the separate form when
     // the next argument is a compression kind so `-gz zlib` does not leave the
     // value behind as an input file.
@@ -550,15 +551,16 @@ Expected<Options> Options::parse(ArrayRef<const char *> Args) {
           Options.DwarfVersion.c_str());
   }
 
-  // `--` forwards arguments to a program run by the package tool.
+  // The first `--` forwards arguments to a program run by the package tool.
+  // Later `--` arguments belong to the guest and must be preserved.
   bool AfterDashDash = false;
   for (size_t I = 0; I != Args.size(); ++I) {
-    if (StringRef(Args[I]) == "--") {
-      AfterDashDash = true;
+    if (!AfterDashDash) {
+      if (StringRef(Args[I]) == "--")
+        AfterDashDash = true;
       continue;
     }
-    if (AfterDashDash)
-      Options.RunArgs.push_back(Args[I]);
+    Options.RunArgs.push_back(Args[I]);
   }
 
   StringMap<StringRef> CfgValues;

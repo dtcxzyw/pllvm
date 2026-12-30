@@ -1,0 +1,21 @@
+; RUN: %pllvm --ubi %s -- alpha -- beta -- gamma | %FileCheck %s
+; CHECK: argc=6 args=alpha|--|beta|--|gamma|
+
+@fmt = private constant [30 x i8] c"argc=%d args=%s|%s|%s|%s|%s|\0A\00"
+declare i32 @printf(ptr, ...)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %p1 = getelementptr ptr, ptr %argv, i64 1
+  %a1 = load ptr, ptr %p1, align 8
+  %p2 = getelementptr ptr, ptr %argv, i64 2
+  %a2 = load ptr, ptr %p2, align 8
+  %p3 = getelementptr ptr, ptr %argv, i64 3
+  %a3 = load ptr, ptr %p3, align 8
+  %p4 = getelementptr ptr, ptr %argv, i64 4
+  %a4 = load ptr, ptr %p4, align 8
+  %p5 = getelementptr ptr, ptr %argv, i64 5
+  %a5 = load ptr, ptr %p5, align 8
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %argc, ptr %a1, ptr %a2, ptr %a3, ptr %a4, ptr %a5)
+  ret i32 0
+}
