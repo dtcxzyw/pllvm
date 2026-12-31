@@ -98,6 +98,8 @@ struct GlobGuest {
 struct GlobState {
   HostGlobPtr Host{new glob_t()};
   GlobGuest Guest;
+  uint64_t GuestOffs = 0;
+  bool GuestDoOffs = false;
 
   GlobState() { std::memset(Host.get(), 0, sizeof(glob_t)); }
 };
@@ -207,9 +209,9 @@ static bool releaseGlobGuest(Context &Ctx, ExecutorBase &Exec, GlobState &State,
 }
 
 static std::optional<GlobGuest> buildGlobGuest(Context &Ctx, glob_t &Host,
-                                               const CTypeInfo &PtrInfo) {
+                                               const CTypeInfo &PtrInfo,
+                                               uint64_t Offs) {
   uint64_t PtrSize = PtrInfo.Size;
-  uint64_t Offs = Host.gl_offs;
   uint64_t PathCount = Host.gl_pathc;
   if (Offs > std::numeric_limits<uint64_t>::max() - PathCount - 1)
     return std::nullopt;
@@ -232,13 +234,13 @@ static std::optional<GlobGuest> buildGlobGuest(Context &Ctx, glob_t &Host,
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   for (uint64_t I = 0; I != PathCount; ++I) {
     uint64_t Slot = Offs + I;
-    if (Slot >= Slots || !Host.gl_pathv || !Host.gl_pathv[Slot]) {
+    if (Slot >= Slots || !Host.gl_pathv || !Host.gl_pathv[I]) {
       for (auto &Obj : Result.Strings)
         Ctx.free(*Obj);
       Ctx.free(*Result.Pathv);
       return std::nullopt;
     }
-    StringRef Path(Host.gl_pathv[Slot]);
+    StringRef Path(Host.gl_pathv[I]);
     auto Str = Ctx.allocate(Path.size() + 1, 16, "glob", 0,
                             MemInitKind::Uninitialized, MemAllocKind::Malloc);
     if (!Str) {
@@ -357,14 +359,18 @@ std::optional<AnyValue> Libc::callGlob(Function &Callee, CallBase &CB,
     }
 
     if (!PreserveOnError) {
-      if (Flags & GlobFlagDoOffs)
-        State->Host->gl_offs = static_cast<size_t>(RequestedOffs);
-      else
-        State->Host->gl_offs = 0;
+      State->GuestDoOffs = (Flags & GlobFlagDoOffs) != 0;
+      State->GuestOffs =
+          State->GuestDoOffs ? static_cast<uint64_t>(RequestedOffs) : 0;
     }
+    // ASan's glob interceptor does not handle GLOB_DOOFFS+NULL slots. Ask the
+    // host for an unoffset list and apply the guest offset when translating.
+    State->Host->gl_offs = 0;
 
     errno = 0;
-    int Result = ::glob(Pattern->c_str(), Flags, nullptr, State->Host.get());
+    int HostFlags = Flags & ~GlobFlagDoOffs;
+    int Result =
+        ::glob(Pattern->c_str(), HostFlags, nullptr, State->Host.get());
     int HostErrno = errno;
 
     if (Result != 0) {
@@ -379,7 +385,7 @@ std::optional<AnyValue> Libc::callGlob(Function &Callee, CallBase &CB,
     }
 
     std::optional<GlobGuest> Guest =
-        buildGlobGuest(Ctx, *State->Host, *PtrInfo);
+        buildGlobGuest(Ctx, *State->Host, *PtrInfo, State->GuestOffs);
     if (!Guest) {
       if (PreserveOnError) {
         if (!releaseGlobGuest(Ctx, Exec, *State, Proto->Name))
@@ -399,10 +405,12 @@ std::optional<AnyValue> Libc::callGlob(Function &Callee, CallBase &CB,
 
     State->Guest = std::move(*Guest);
     uint64_t PathCount = State->Host->gl_pathc;
-    uint64_t Offs = State->Host->gl_offs;
+    uint64_t Offs = State->GuestOffs;
     AnyValue PathvValue =
         AnyValue(Ctx.deriveFromMemoryObject(State->Guest.Pathv));
     uint32_t OutFlags = static_cast<uint32_t>(State->Host->gl_flags);
+    if (State->GuestDoOffs)
+      OutFlags |= GlobFlagDoOffs;
     storeGlobStruct(Ctx, *StructObj, StructOffset, *Layout, *SizeInfo, *IntInfo,
                     PathCount, PathvValue, Offs, OutFlags);
 
