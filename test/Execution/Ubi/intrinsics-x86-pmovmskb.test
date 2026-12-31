@@ -1,0 +1,47 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: zero=0x0000
+; CHECK-NEXT: ones=0xffff
+; CHECK-NEXT: high=0x8000
+; CHECK-NEXT: alternating=0x5555
+; CHECK-NEXT: positive=0x0000
+
+@fmt = private constant [11 x i8] c"%s=0x%04x\0A\00"
+@zero = private constant [5 x i8] c"zero\00"
+@ones = private constant [5 x i8] c"ones\00"
+@high = private constant [5 x i8] c"high\00"
+@alternating = private constant [12 x i8] c"alternating\00"
+@positive = private constant [9 x i8] c"positive\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @llvm.x86.sse2.pmovmskb.128(<16 x i8>)
+
+define void @show(ptr %name, i32 %mask) {
+entry:
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, ptr %name, i32 %mask)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %zero_mask = call i32 @llvm.x86.sse2.pmovmskb.128(<16 x i8> zeroinitializer)
+  call void @show(ptr @zero, i32 %zero_mask)
+  %ones_mask = call i32 @llvm.x86.sse2.pmovmskb.128(
+      <16 x i8> <i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1,
+                  i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1, i8 -1>)
+  call void @show(ptr @ones, i32 %ones_mask)
+  %high_mask = call i32 @llvm.x86.sse2.pmovmskb.128(
+      <16 x i8> <i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0,
+                  i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 0, i8 -128>)
+  call void @show(ptr @high, i32 %high_mask)
+  %alternating_mask = call i32 @llvm.x86.sse2.pmovmskb.128(
+      <16 x i8> <i8 -128, i8 127, i8 -128, i8 127, i8 -128, i8 127,
+                  i8 -128, i8 127, i8 -128, i8 127, i8 -128, i8 127,
+                  i8 -128, i8 127, i8 -128, i8 127>)
+  call void @show(ptr @alternating, i32 %alternating_mask)
+  %positive_mask = call i32 @llvm.x86.sse2.pmovmskb.128(
+      <16 x i8> <i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127,
+                  i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127,
+                  i8 127, i8 127>)
+  call void @show(ptr @positive, i32 %positive_mask)
+  ret i32 0
+}

@@ -15,6 +15,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/Error.h"
@@ -376,6 +377,30 @@ public:
       // UBI executes one guest thread, so a thread-local global has the same
       // address as the underlying global object.
       return Args[0];
+    }
+    case Intrinsic::x86_sse2_pmovmskb_128: {
+      if (Args.size() != 1) {
+        Exec.reportError() << "pmovmskb: expected one vector operand.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      if (Args[0].isPoison())
+        return AnyValue::getPoisonValue(C, CB.getType());
+      if (!Args[0].isAggregate() || Args[0].asAggregate().size() != 16) {
+        Exec.reportError() << "pmovmskb: operand is not a 16-lane vector.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      uint64_t Mask = 0;
+      for (auto [Index, Lane] : enumerate(Args[0].asAggregate())) {
+        if (Lane.isPoison())
+          return AnyValue::getPoisonValue(C, CB.getType());
+        if (!Lane.isInteger() || Lane.asInteger().getBitWidth() != 8) {
+          Exec.reportError() << "pmovmskb: vector lane is not an i8.";
+          return AnyValue::getPoisonValue(C, CB.getType());
+        }
+        if (Lane.asInteger().isNegative())
+          Mask |= uint64_t{1} << Index;
+      }
+      return AnyValue(APInt(32, Mask));
     }
     case Intrinsic::ptrmask: {
       if (Args.size() < 2) {
