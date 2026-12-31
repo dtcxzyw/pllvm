@@ -490,10 +490,10 @@ std::optional<AnyValue> Libc::gettimeofday(ArrayRef<AnyValue> Args,
         Exec.verifyMemAccess(TvPtr, Layout->Size, Align(Layout->Align), true);
     if (!Obj)
       return AnyValue::poison();
-    Ctx.store(*Obj, Layout->Fields[0].Offset,
+    Ctx.store(*Obj, Offset + Layout->Fields[0].Offset,
               AnyValue(APInt(TimeBits, static_cast<uint64_t>(SecVal), true)),
               Type::getIntNTy(Ctx.getContext(), TimeBits));
-    Ctx.store(*Obj, Layout->Fields[1].Offset,
+    Ctx.store(*Obj, Offset + Layout->Fields[1].Offset,
               AnyValue(APInt(LongBits, UsecVal)),
               Type::getIntNTy(Ctx.getContext(), LongBits));
   }

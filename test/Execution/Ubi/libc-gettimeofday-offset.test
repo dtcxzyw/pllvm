@@ -1,0 +1,35 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: rc=0 tag=1 tail=1 sec=0 usec=1000
+
+%struct.timeval = type { i64, i64 }
+%struct.timer = type { i64, %struct.timeval, i64 }
+
+@timer = global %struct.timer zeroinitializer, align 8
+@fmt = private constant [41 x i8] c"rc=%d tag=%d tail=%d sec=%lld usec=%lld\0A\00"
+
+declare i32 @gettimeofday(ptr, ptr)
+declare i64 @time(ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %tagp = getelementptr inbounds nuw i8, ptr @timer, i64 0
+  store i64 1311768467463790320, ptr %tagp, align 8
+  %tailp = getelementptr inbounds nuw i8, ptr @timer, i64 24
+  store i64 1107183920641016216, ptr %tailp, align 8
+  %ignored = call i64 @time(ptr null)
+  %tv = getelementptr inbounds nuw i8, ptr @timer, i64 8
+  %rc = call i32 @gettimeofday(ptr %tv, ptr null)
+  %tag = load i64, ptr %tagp, align 8
+  %tail = load i64, ptr %tailp, align 8
+  %tagok = icmp eq i64 %tag, 1311768467463790320
+  %tailok = icmp eq i64 %tail, 1107183920641016216
+  %tagi = zext i1 %tagok to i32
+  %taili = zext i1 %tailok to i32
+  %secp = getelementptr inbounds nuw i8, ptr @timer, i64 8
+  %sec = load i64, ptr %secp, align 8
+  %usecp = getelementptr inbounds nuw i8, ptr @timer, i64 16
+  %usec = load i64, ptr %usecp, align 8
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %rc, i32 %tagi, i32 %taili, i64 %sec, i64 %usec)
+  ret i32 0
+}
