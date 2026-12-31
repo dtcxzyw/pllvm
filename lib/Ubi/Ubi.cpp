@@ -185,6 +185,32 @@ public:
     case Intrinsic::prefetch:
       // Prefetch is only a performance hint and has no observable effect.
       return AnyValue();
+    case Intrinsic::modf: {
+      if (Args.empty() || Args[0].isPoison()) {
+        Exec.reportError() << "modf: missing or poison operand.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      if (!Args[0].isFloat()) {
+        Exec.reportError() << "modf: operand is not floating-point.";
+        return AnyValue::getPoisonValue(C, CB.getType());
+      }
+      APFloat Value = Args[0].asFloat();
+      APFloat IntPart = Value;
+      APFloat FracPart = Value;
+      if (Value.isInfinity()) {
+        FracPart = APFloat::getZero(Value.getSemantics(), Value.isNegative());
+      } else if (Value.isFinite() && !Value.isZero()) {
+        IntPart.roundToIntegral(RoundingMode::TowardZero);
+        FracPart = Value;
+        FracPart.subtract(IntPart, RoundingMode::NearestTiesToEven);
+        if (FracPart.isZero())
+          FracPart = APFloat::getZero(Value.getSemantics(), Value.isNegative());
+      }
+      std::vector<AnyValue> Parts;
+      Parts.push_back(AnyValue(std::move(FracPart)));
+      Parts.push_back(AnyValue(std::move(IntPart)));
+      return AnyValue(std::move(Parts));
+    }
     case Intrinsic::is_constant: {
       if (CB.arg_empty()) {
         Exec.reportError() << "is.constant: missing operand.";

@@ -1,0 +1,38 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: pos: frac=0.500000 int=3.000000
+; CHECK-NEXT: neg: frac=-0.500000 int=-3.000000
+; CHECK-NEXT: zero: frac=-0.000000 int=-0.000000
+; CHECK-NEXT: inf: frac=0.000000 int=inf
+; CHECK-NEXT: ninf: frac=-0.000000 int=-inf
+; CHECK-NEXT: nan: frac=nan int=nan
+
+@fmt = private constant [20 x i8] c"%s: frac=%f int=%f\0A\00"
+@pos = private constant [4 x i8] c"pos\00"
+@neg = private constant [4 x i8] c"neg\00"
+@zero = private constant [5 x i8] c"zero\00"
+@inf = private constant [4 x i8] c"inf\00"
+@ninf = private constant [5 x i8] c"ninf\00"
+@nan = private constant [4 x i8] c"nan\00"
+
+declare i32 @printf(ptr, ...)
+declare { double, double } @llvm.modf.f64(double)
+
+define void @show(ptr %name, double %x) {
+entry:
+  %r = call { double, double } @llvm.modf.f64(double %x)
+  %frac = extractvalue { double, double } %r, 0
+  %int = extractvalue { double, double } %r, 1
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, ptr %name, double %frac, double %int)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  call void @show(ptr @pos, double 3.5)
+  call void @show(ptr @neg, double -3.5)
+  call void @show(ptr @zero, double -0.0)
+  call void @show(ptr @inf, double 0x7FF0000000000000)
+  call void @show(ptr @ninf, double 0xFFF0000000000000)
+  call void @show(ptr @nan, double 0x7FF8000000000000)
+  ret i32 0
+}
