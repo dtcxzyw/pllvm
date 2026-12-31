@@ -35,6 +35,7 @@ enum class MiscOp {
   Mkstemp,
   Mkdtemp,
   Basename,
+  XpgBasename,
   Dirname,
   Strsignal,
   StrerrorRGnu,
@@ -115,6 +116,7 @@ static const MiscProto MiscProtos[] = {
     {"mkstemp", MiscOp::Mkstemp, CType::Int, PtrParam},
     {"mkdtemp", MiscOp::Mkdtemp, CType::Ptr, PtrParam},
     {"basename", MiscOp::Basename, CType::Ptr, PtrParam},
+    {"__xpg_basename", MiscOp::XpgBasename, CType::Ptr, PtrParam},
     {"dirname", MiscOp::Dirname, CType::Ptr, PtrParam},
     {"strsignal", MiscOp::Strsignal, CType::Ptr, IntParam},
     {"strerror_r", MiscOp::StrerrorRGnu, CType::Ptr, IntPtrSizeParams},
@@ -488,6 +490,30 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     }
     Ctx.storeRawBytes(*Obj, Offset, Buffer.data(), Buffer.size());
     return Args[0];
+  }
+  case MiscOp::XpgBasename: {
+    if (!checkNonNullPointer(Args[0], Proto->Name, "path", Exec, Ctx))
+      return AnyValue::poison();
+    auto Path = Exec.readCString(Args[0].asPointer());
+    if (!Path)
+      return AnyValue::poison();
+    if (Path->empty())
+      return MakeString(Proto->Name, ".");
+
+    size_t End = Path->size();
+    while (End != 0 && (*Path)[End - 1] == '/')
+      --End;
+    if (End == 0)
+      return addToPointer(Args[0].asPointer(), Path->size() - 1);
+    if (End != Path->size()) {
+      uint8_t Zero = 0;
+      if (!storeBytes(addToPointer(Args[0].asPointer(), End),
+                      ArrayRef<uint8_t>(&Zero, 1), Exec))
+        return AnyValue::poison();
+    }
+    size_t Start = Path->rfind('/', End - 1);
+    Start = Start == std::string::npos ? 0 : Start + 1;
+    return addToPointer(Args[0].asPointer(), Start);
   }
   case MiscOp::Basename:
   case MiscOp::Dirname: {

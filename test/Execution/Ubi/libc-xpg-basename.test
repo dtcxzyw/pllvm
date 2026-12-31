@@ -1,0 +1,35 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_xpg %s -- 2>&1 | %FileCheck %s --check-prefix=NULLXPG
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@path_trail = global [10 x i8] c"/usr/lib/\00"
+@path_slashes = global [4 x i8] c"///\00"
+@path_empty = global [1 x i8] zeroinitializer
+@path_root = global [2 x i8] c"/\00"
+@path_multi = global [10 x i8] c"//a//b///\00"
+@fmt = private constant [54 x i8] c"trail=%s buf=%s slashes=%s empty=%s root=%s multi=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__xpg_basename(ptr)
+
+define i32 @main() {
+entry:
+  %trail = call ptr @__xpg_basename(ptr @path_trail)
+  %slashes = call ptr @__xpg_basename(ptr @path_slashes)
+  %empty = call ptr @__xpg_basename(ptr @path_empty)
+  %root = call ptr @__xpg_basename(ptr @path_root)
+  %multi = call ptr @__xpg_basename(ptr @path_multi)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, ptr %trail, ptr @path_trail,
+                                   ptr %slashes, ptr %empty, ptr %root,
+                                   ptr %multi)
+  ret i32 0
+}
+
+define i32 @null_xpg() {
+entry:
+  %r = call ptr @__xpg_basename(ptr null)
+  ret i32 0
+}
+; CHECK: trail=lib buf=/usr/lib slashes=/ empty=. root=/ multi=b
+; NULLXPG: UB: __xpg_basename: null path pointer.
