@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/times.h>
+#include <utime.h>
 #include <vector>
 
 namespace pllvm::ubi {
@@ -439,6 +440,18 @@ std::optional<AnyValue> Libc::time(ArrayRef<AnyValue> Args,
     return AnyValue(APInt::getAllOnes(Bits));
   }
   return AnyValue(APInt(Bits, static_cast<uint64_t>(SecVal), true));
+}
+
+std::optional<AnyValue> Libc::tzset(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  (void)Args;
+  (void)Exec;
+#if defined(_WIN32)
+  _tzset();
+#else
+  ::tzset();
+#endif
+  return AnyValue();
 }
 
 std::optional<AnyValue> Libc::gettimeofday(ArrayRef<AnyValue> Args,
@@ -1073,6 +1086,60 @@ std::optional<AnyValue> Libc::utimensat(ArrayRef<AnyValue> Args,
   int Result =
       ::utimensat(HostDirFd, PathPtr, TimesPtr,
                   static_cast<int>(Args[3].asInteger().getSExtValue()));
+  if (Result != 0) {
+    setErrno(errno);
+    return AnyValue(
+        APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+  }
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
+std::optional<AnyValue> Libc::utime(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  std::optional<CStructLayout> Layout =
+      ABI->layout({CType::TimeT, CType::TimeT});
+  if (!TimeInfo || !Layout) {
+    Exec.reportError() << "utime: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  if (!checkNonNullPointer(Args[0], "utime", "filename", Exec, Ctx))
+    return AnyValue::poison();
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+
+  struct utimbuf Times;
+  const struct utimbuf *TimesPtr = nullptr;
+  if (!Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+    auto [Obj, Offset] = Exec.verifyMemAccess(Args[1].asPointer(), Layout->Size,
+                                              Align(Layout->Align), false);
+    if (!Obj)
+      return AnyValue::poison();
+    unsigned TimeBits = static_cast<unsigned>(TimeInfo->Size * 8);
+    Type *TimeTy = Type::getIntNTy(Ctx.getContext(), TimeBits);
+    bool ATimeUndef = false;
+    AnyValue ATimeValue =
+        Ctx.load(*Obj, Offset + Layout->Fields[0].Offset, TimeTy, &ATimeUndef);
+    bool MTimeUndef = false;
+    AnyValue MTimeValue =
+        Ctx.load(*Obj, Offset + Layout->Fields[1].Offset, TimeTy, &MTimeUndef);
+    if (ATimeUndef || MTimeUndef) {
+      Exec.reportImmediateUB() << "utime: uninitialized utimbuf.";
+      return AnyValue::poison();
+    }
+    if (!ATimeValue.isInteger() || !MTimeValue.isInteger())
+      return AnyValue::poison();
+    Times.actime = static_cast<time_t>(ATimeValue.asInteger().getSExtValue());
+    Times.modtime = static_cast<time_t>(MTimeValue.asInteger().getSExtValue());
+    TimesPtr = &Times;
+  }
+
+  errno = 0;
+  int Result = ::utime(Path->c_str(), TimesPtr);
   if (Result != 0) {
     setErrno(errno);
     return AnyValue(

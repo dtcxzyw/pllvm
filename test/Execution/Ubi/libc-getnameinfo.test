@@ -1,0 +1,23 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: rc=0 host=127.0.0.1 port=8080
+; CHECK-NEXT: rc=0 host=2001:db8::1 port=443
+
+@addr4 = private constant [16 x i8] c"\02\00\1F\90\7F\00\00\01\00\00\00\00\00\00\00\00", align 4
+@addr6 = private constant [28 x i8] c"\0A\00\01\BB\00\00\00\00\20\01\0D\B8\00\00\00\00\00\00\00\00\00\00\00\01\00\00\00\00", align 4
+@host4 = global [16 x i8] zeroinitializer, align 1
+@serv4 = global [8 x i8] zeroinitializer, align 1
+@host6 = global [32 x i8] zeroinitializer, align 1
+@serv6 = global [8 x i8] zeroinitializer, align 1
+@fmt = private constant [23 x i8] c"rc=%d host=%s port=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @getnameinfo(ptr, i32, ptr, i32, ptr, i32, i32)
+
+define i32 @main() {
+entry:
+  %r4 = call i32 @getnameinfo(ptr @addr4, i32 16, ptr @host4, i32 16, ptr @serv4, i32 8, i32 3)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r4, ptr @host4, ptr @serv4)
+  %r6 = call i32 @getnameinfo(ptr @addr6, i32 28, ptr @host6, i32 32, ptr @serv6, i32 8, i32 3)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r6, ptr @host6, ptr @serv6)
+  ret i32 0
+}

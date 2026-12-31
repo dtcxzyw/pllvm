@@ -442,6 +442,12 @@ def Time : LibcFunc {
   let Params = [Ptr];
 }
 
+// void tzset(void);
+def Tzset : LibcFunc {
+  let Name = "tzset";
+  let Return = Void;
+}
+
 // int gettimeofday(struct timeval *tv, struct timezone *tz);
 def GetTimeOfDay : LibcFunc {
   let Name = "gettimeofday";
@@ -1223,6 +1229,13 @@ def Utimensat : LibcFunc {
   let Name = "utimensat";
   let Return = Int;
   let Params = [Int, Ptr, Ptr, Int];
+}
+
+// int utime(const char *filename, const struct utimbuf *times);
+def Utime : LibcFunc {
+  let Name = "utime";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
 }
 
 // int utimes(const char *filename, const struct timeval times[2]);

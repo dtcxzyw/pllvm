@@ -1,0 +1,33 @@
+; RUN: %pllvm --ubi %s -- %t.txt | %FileCheck %s
+; CHECK: template={{[A-Za-z0-9]+}}suffix
+; CHECK-NEXT: fifo=0
+
+@template = global [18 x i8] c"/tmp/XXXXXXsuffix\00", align 1
+@result = global [16 x i8] zeroinitializer, align 1
+@fmt = private constant [13 x i8] c"template=%s\0A\00"
+@fmt2 = private constant [9 x i8] c"fifo=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @mkstemps(ptr, i32)
+declare i32 @mkfifo(ptr, i32)
+declare ptr @strrchr(ptr, i32)
+declare i32 @remove(ptr)
+declare i32 @close(i32)
+declare i32 @chdir(ptr)
+declare i32 @unlink(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 @mkstemps(ptr @template, i32 6)
+  %slash = call ptr @strrchr(ptr @template, i32 47)
+  %leaf = getelementptr i8, ptr %slash, i64 1
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, ptr %leaf)
+  %r = call i32 @mkfifo(ptr %path, i32 384)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %r)
+  call i32 @close(i32 %fd)
+  call i32 @unlink(ptr @template)
+  call i32 @unlink(ptr %path)
+  ret i32 0
+}

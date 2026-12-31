@@ -66,6 +66,7 @@ enum class SocketCall {
   GetAddrInfo,
   FreeAddrInfo,
   GaiStrError,
+  GetNameInfo,
   GetHostByName,
   GetHostByName2,
   GetHostByAddr,
@@ -1612,6 +1613,11 @@ std::optional<AnyValue> Libc::callSocket(Function &Callee, CallBase &CB,
     Call = SocketCall::FreeAddrInfo;
   else if (Name == "gai_strerror" && MatchesSignature(CType::Ptr, {CType::Int}))
     Call = SocketCall::GaiStrError;
+  else if (Name == "getnameinfo" &&
+           MatchesSignature(CType::Int,
+                            {CType::Ptr, CType::Int, CType::Ptr, CType::Int,
+                             CType::Ptr, CType::Int, CType::Int}))
+    Call = SocketCall::GetNameInfo;
   else if (Name == "gethostbyname" &&
            MatchesSignature(CType::Ptr, {CType::Ptr}))
     Call = SocketCall::GetHostByName;
@@ -2551,6 +2557,85 @@ std::optional<AnyValue> Libc::callSocket(Function &Callee, CallBase &CB,
       return nullPointer();
     }
     return AnyValue(Ctx.deriveFromMemoryObject(*Str));
+  }
+  case SocketCall::GetNameInfo: {
+    sockaddr_storage Storage{};
+    socklen_t HostLength = 0;
+    std::optional<bool> Loaded = LoadSockAddr(
+        Args[0], Args[1], /*AllowNull=*/false, Storage, HostLength);
+    if (!Loaded)
+      return AnyValue::poison();
+    if (!*Loaded)
+      return IntValue(guestGaiError(
+          OS, errno == EAFNOSUPPORT ? GaiError::Family : GaiError::Fail));
+
+    int GuestFlags = static_cast<int>(Args[6].asInteger().getSExtValue());
+    int Flags = 0;
+    if (GuestFlags & 1)
+      Flags |= NI_NUMERICHOST;
+    if (GuestFlags & 2)
+      Flags |= NI_NUMERICSERV;
+    if (GuestFlags & 4)
+      Flags |= NI_NOFQDN;
+    if (GuestFlags & 8)
+      Flags |= NI_NAMEREQD;
+    if (GuestFlags & 16)
+      Flags |= NI_DGRAM;
+
+    std::vector<char> HostName;
+    std::vector<char> HostService;
+    char *NamePtr = nullptr;
+    socklen_t NameLen = 0;
+    if (!IsNull(Args[2])) {
+      uint64_t Len = Args[3].asInteger().getZExtValue();
+      if (Len > (1u << 20))
+        return IntValue(guestGaiError(OS, GaiError::Overflow));
+      NameLen = static_cast<socklen_t>(Len);
+      HostName.resize(NameLen + 1);
+      NamePtr = HostName.data();
+    }
+    char *ServicePtr = nullptr;
+    socklen_t ServiceLen = 0;
+    if (!IsNull(Args[4])) {
+      uint64_t Len = Args[5].asInteger().getZExtValue();
+      if (Len > (1u << 20))
+        return IntValue(guestGaiError(OS, GaiError::Overflow));
+      ServiceLen = static_cast<socklen_t>(Len);
+      HostService.resize(ServiceLen + 1);
+      ServicePtr = HostService.data();
+    }
+
+    errno = 0;
+    int HostResult =
+        ::getnameinfo(reinterpret_cast<const sockaddr *>(&Storage), HostLength,
+                      NamePtr, NameLen, ServicePtr, ServiceLen, Flags);
+    if (HostResult != 0) {
+#ifdef EAI_SYSTEM
+      if (HostResult == EAI_SYSTEM)
+        setErrno(errno);
+#endif
+      std::optional<GaiError> Semantic = hostGaiToSemantic(HostResult);
+      if (!Semantic)
+        return IntValue(guestGaiError(OS, GaiError::Fail));
+      return IntValue(guestGaiError(OS, *Semantic));
+    }
+    if (NamePtr) {
+      size_t Size = ::strlen(NamePtr) + 1;
+      if (!storeBytes(
+              Args[2],
+              ArrayRef<uint8_t>(reinterpret_cast<uint8_t *>(NamePtr), Size),
+              Exec))
+        return AnyValue::poison();
+    }
+    if (ServicePtr) {
+      size_t Size = ::strlen(ServicePtr) + 1;
+      if (!storeBytes(
+              Args[4],
+              ArrayRef<uint8_t>(reinterpret_cast<uint8_t *>(ServicePtr), Size),
+              Exec))
+        return AnyValue::poison();
+    }
+    return IntValue(0);
   }
   case SocketCall::GetHostByName:
   case SocketCall::GetHostByName2: {

@@ -1,0 +1,17 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: tzset-ok
+
+target triple = "x86_64-unknown-linux-gnu"
+
+@msg = private constant [10 x i8] c"tzset-ok\0A\00"
+
+declare void @tzset()
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  call void @tzset()
+  call void @tzset()
+  %p = call i32 (ptr, ...) @printf(ptr @msg)
+  ret i32 0
+}

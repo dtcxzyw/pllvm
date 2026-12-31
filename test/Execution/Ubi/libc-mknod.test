@@ -1,0 +1,21 @@
+; RUN: %pllvm --ubi %s -- %t.node | %FileCheck %s
+; CHECK: mknod=0 stat=0
+
+@fmt = private constant [18 x i8] c"mknod=%d stat=%d\0A\00"
+@statbuf = global [144 x i8] zeroinitializer, align 8
+
+declare i32 @printf(ptr, ...)
+declare i32 @mknod(ptr, i32, i64)
+declare i32 @stat(ptr, ptr)
+declare i32 @remove(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %r = call i32 @mknod(ptr %path, i32 33152, i64 0)
+  %s = call i32 @stat(ptr %path, ptr @statbuf)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r, i32 %s)
+  %d = call i32 @remove(ptr %path)
+  ret i32 0
+}

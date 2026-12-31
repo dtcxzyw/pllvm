@@ -1447,6 +1447,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return clock(Args, Exec);
     case LibcFunc::Time:
       return time(Args, Exec);
+    case LibcFunc::Tzset:
+      return tzset(Args, Exec);
     case LibcFunc::GetTimeOfDay:
       return gettimeofday(Args, Exec);
     case LibcFunc::Strtol:
@@ -1606,6 +1608,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return utimensat(Args, Exec);
     case LibcFunc::Futimens:
       return futimens(Args, Exec);
+    case LibcFunc::Utime:
+      return utime(Args, Exec);
     case LibcFunc::Utimes:
       return utimes(Args, Exec);
     case LibcFunc::Getopt:

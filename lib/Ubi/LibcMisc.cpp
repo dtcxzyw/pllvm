@@ -20,6 +20,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -33,7 +34,10 @@ namespace {
 enum class MiscOp {
   Realpath,
   Mkstemp,
+  Mkstemps,
   Mkdtemp,
+  Mkfifo,
+  Mknod,
   Basename,
   XpgBasename,
   Dirname,
@@ -77,6 +81,10 @@ struct MiscProto {
 };
 
 static const CType PtrParam[] = {CType::Ptr};
+static const CType PtrIntParam[] = {CType::Ptr, CType::Int};
+static const CType PtrIntLongParam[] = {CType::Ptr, CType::Int, CType::Long};
+static const CType PtrIntLongLongParam[] = {CType::Ptr, CType::Int,
+                                            CType::LongLong};
 static const CType RealpathParams[] = {CType::Ptr, CType::Ptr};
 static const CType IntPtrSizeParams[] = {CType::Int, CType::Ptr, CType::SizeT};
 static const CType GetSuboptParams[] = {CType::Ptr, CType::Ptr, CType::Ptr};
@@ -114,7 +122,11 @@ static const CType CatgetsParams[] = {CType::Ptr, CType::Int, CType::Int,
 static const MiscProto MiscProtos[] = {
     {"realpath", MiscOp::Realpath, CType::Ptr, RealpathParams},
     {"mkstemp", MiscOp::Mkstemp, CType::Int, PtrParam},
+    {"mkstemps", MiscOp::Mkstemps, CType::Int, PtrIntParam},
     {"mkdtemp", MiscOp::Mkdtemp, CType::Ptr, PtrParam},
+    {"mkfifo", MiscOp::Mkfifo, CType::Int, PtrIntParam},
+    {"mknod", MiscOp::Mknod, CType::Int, PtrIntLongParam},
+    {"mknod", MiscOp::Mknod, CType::Int, PtrIntLongLongParam},
     {"basename", MiscOp::Basename, CType::Ptr, PtrParam},
     {"__xpg_basename", MiscOp::XpgBasename, CType::Ptr, PtrParam},
     {"dirname", MiscOp::Dirname, CType::Ptr, PtrParam},
@@ -452,14 +464,60 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
     }
     return GuestResult;
   }
+  case MiscOp::Mkfifo: {
+    if (!checkNonNullPointer(Args[0], "mkfifo", "path", Exec, Ctx))
+      return AnyValue::poison();
+    auto Path = Exec.readCString(Args[0].asPointer());
+    if (!Path)
+      return AnyValue::poison();
+    mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
+    errno = 0;
+    int Result = ::mkfifo(Path->c_str(), Mode);
+    if (Result != 0) {
+      setErrno(errno);
+      return AnyValue(
+          APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+    }
+    return AnyValue(APInt(Exec.getIntSize(), 0));
+  }
+  case MiscOp::Mknod: {
+    if (!checkNonNullPointer(Args[0], "mknod", "path", Exec, Ctx))
+      return AnyValue::poison();
+    auto Path = Exec.readCString(Args[0].asPointer());
+    if (!Path)
+      return AnyValue::poison();
+    mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
+    dev_t Dev = static_cast<dev_t>(Args[2].asInteger().getZExtValue());
+    errno = 0;
+    int Result = ::mknod(Path->c_str(), Mode, Dev);
+    if (Result != 0) {
+      setErrno(errno);
+      return AnyValue(
+          APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+    }
+    return AnyValue(APInt(Exec.getIntSize(), 0));
+  }
   case MiscOp::Mkstemp:
+  case MiscOp::Mkstemps:
   case MiscOp::Mkdtemp: {
     if (!checkNonNullPointer(Args[0], Proto->Name, "template", Exec, Ctx))
       return AnyValue::poison();
     auto Template = Exec.readCString(Args[0].asPointer());
     if (!Template)
       return AnyValue::poison();
-    if (!StringRef(*Template).ends_with("XXXXXX")) {
+    int SuffixLen = 0;
+    if (Proto->Op == MiscOp::Mkstemps) {
+      SuffixLen = static_cast<int>(Args[1].asInteger().getSExtValue());
+      if (SuffixLen < 0 ||
+          Template->size() < static_cast<size_t>(SuffixLen) + 6 ||
+          Template->compare(Template->size() - SuffixLen - 6, 6, "XXXXXX") !=
+              0) {
+        Exec.reportImmediateUB()
+            << Proto->Name
+            << ": template does not contain XXXXXX before the suffix.";
+        return AnyValue::poison();
+      }
+    } else if (!StringRef(*Template).ends_with("XXXXXX")) {
       Exec.reportImmediateUB()
           << Proto->Name << ": template does not end in XXXXXX.";
       return AnyValue::poison();
@@ -473,8 +531,10 @@ std::optional<AnyValue> Libc::callMisc(Function &Callee, CallBase &CB,
       return AnyValue::poison();
 
     errno = 0;
-    if (Proto->Op == MiscOp::Mkstemp) {
-      int HostFd = ::mkstemp(Buffer.data());
+    if (Proto->Op == MiscOp::Mkstemp || Proto->Op == MiscOp::Mkstemps) {
+      int HostFd = Proto->Op == MiscOp::Mkstemp
+                       ? ::mkstemp(Buffer.data())
+                       : ::mkstemps(Buffer.data(), SuffixLen);
       if (HostFd < 0) {
         setErrno(errno);
         return AnyValue(APInt::getAllOnes(Exec.getIntSize()));

@@ -198,6 +198,7 @@ private:
 
   std::optional<AnyValue> clock(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> time(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> tzset(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> gettimeofday(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec);
   std::optional<AnyValue> nanosleep(ArrayRef<AnyValue> Args,
@@ -226,6 +227,7 @@ private:
   std::optional<AnyValue> utimensat(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec);
   std::optional<AnyValue> futimens(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> utime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> utimes(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
   std::optional<AnyValue> strtol(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
