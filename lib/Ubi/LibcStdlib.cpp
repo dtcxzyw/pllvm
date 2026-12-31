@@ -368,6 +368,59 @@ std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
   if (Name->empty() || Name->find('=') != std::string::npos)
     return nullPointer();
 
+  const DataLayout &DL = Ctx.getDataLayout();
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+  uint64_t PtrSize = DL.getPointerSize(0);
+  uint64_t PtrAlign = DL.getPointerABIAlignment(0).value();
+
+  // Read the live guest `environ` array. Programs such as Tcl maintain the
+  // environment by replacing or editing the array directly, so the cached
+  // host-side Environment vector can be stale.
+  const Pointer *ArrayPtr = nullptr;
+  AnyValue ArrayValue;
+  for (StringRef GlobalName : {"environ", "__environ", "_environ"}) {
+    GlobalVariable *GV = Ctx.getModule().getGlobalVariable(GlobalName);
+    if (!GV)
+      continue;
+    const MaterializedConstant *Global = Ctx.getConstantValue(GV);
+    if (!Global || !Global->isPointer())
+      continue;
+    MemoryObject *Slot = Global->asPointer().provenance().getMemoryObject();
+    if (!Slot)
+      continue;
+    ArrayValue = Ctx.load(*Slot, 0, PtrTy);
+    if (ArrayValue.isPoison() || !ArrayValue.isPointer())
+      return nullPointer();
+    if (!ArrayValue.asPointer().isNullPtr(0, DL)) {
+      ArrayPtr = &ArrayValue.asPointer();
+      break;
+    }
+  }
+
+  if (ArrayPtr) {
+    for (size_t I = 0; I != 65536; ++I) {
+      uint64_t Offset = I * PtrSize;
+      auto [Obj, BaseOffset] = Exec.verifyMemAccess(
+          *ArrayPtr, Offset + PtrSize, Align(PtrAlign), /*IsStore=*/false);
+      if (!Obj)
+        return nullPointer();
+      AnyValue EntryValue = Ctx.load(*Obj, BaseOffset + Offset, PtrTy);
+      if (EntryValue.isPoison() || !EntryValue.isPointer())
+        return nullPointer();
+      const Pointer &Entry = EntryValue.asPointer();
+      if (Entry.isNullPtr(0, DL))
+        break;
+      std::optional<std::string> Text = Exec.readCString(Entry);
+      if (!Text)
+        return nullPointer();
+      if (Text->size() > Name->size() &&
+          Text->compare(0, Name->size(), *Name) == 0 &&
+          (*Text)[Name->size()] == '=')
+        return addToPointer(Entry, Name->size() + 1);
+    }
+    return nullPointer();
+  }
+
   for (size_t I = 0; I != Environment.size(); ++I) {
     const std::string &Entry = Environment[I];
     if (Entry.size() <= Name->size() ||

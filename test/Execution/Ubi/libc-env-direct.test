@@ -1,0 +1,19 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: direct=bar
+
+@environ = external global ptr
+@entry = private constant [8 x i8] c"FOO=bar\00"
+@entries = global [2 x ptr] [ptr @entry, ptr null], align 8
+@foo = private constant [4 x i8] c"FOO\00"
+@fmt = private constant [11 x i8] c"direct=%s\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @getenv(ptr)
+
+define i32 @main() {
+entry:
+  store ptr @entries, ptr @environ, align 8
+  %value = call ptr @getenv(ptr @foo)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, ptr %value)
+  ret i32 0
+}
