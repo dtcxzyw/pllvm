@@ -299,6 +299,15 @@ static NodeId parseConstant(ParseTree &Tree, TokenCursor &Cursor,
       Cursor.at(TokenKind::Less))
     return parseAggregate(Tree, Cursor, Depth);
   if (Cursor.at(TokenKind::Identifier)) {
+    if (StringSwitch<bool>(Cursor.spelling())
+            .Cases({"zeroinitializer", "undef", "poison", "none", "null",
+                    "true", "false"},
+                   true)
+            .Default(false)) {
+      Cursor.advance();
+      return addNode(Tree, NodeKind::Constant, Begin, Begin,
+                     static_cast<uint32_t>(Tree.size()), 0);
+    }
     if (Cursor.atKeyword("dso_local_equivalent") || Cursor.atKeyword("no_cfi"))
       return parseExpression(Tree, Cursor, Depth);
     if (Cursor.atKeyword("blockaddress")) {

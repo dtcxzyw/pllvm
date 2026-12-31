@@ -335,6 +335,13 @@ bool InstructionParserImpl::parseCall() {
         CalleeType = Context.Module.Values.get(Value).Type;
         IndirectCallee = true;
       }
+    } else if (isValueKeyword(Cursor.spelling())) {
+      semir::TypeId PointerType = Context.Module.Types.addPointer(
+          CallAddressSpace == ~0u ? 0 : CallAddressSpace);
+      semir::ValueId Value = parseInstructionValue(PointerType);
+      Operands.push_back(Value);
+      CalleeType = PointerType;
+      IndirectCallee = true;
     } else {
       Context.Host.reportError(DiagnosticID::err_expected_global,
                                Cursor.getIndex(), {});

@@ -1,0 +1,17 @@
+; RUN: %pllvm --emit-llvm-text %s -o %t.ll
+; RUN: %FileCheck %s --input-file=%t.ll
+
+; CHECK-DAG: call void null()
+; CHECK-DAG: call void inttoptr (i64 1 to ptr)()
+
+define void @null_callee() {
+entry:
+  call void null()
+  ret void
+}
+
+define void @constant_expression_callee() {
+entry:
+  call void inttoptr (i64 1 to ptr)()
+  ret void
+}
