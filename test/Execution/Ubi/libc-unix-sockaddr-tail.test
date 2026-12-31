@@ -1,0 +1,29 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: connect-ok=1
+
+%struct.sockaddr_un = type { i16, [108 x i8] }
+
+@path = private constant [19 x i8] c"/no-such-unix-sock\00"
+@fmt = private constant [15 x i8] c"connect-ok=%d\0A\00"
+
+declare i32 @socket(i32, i32, i32)
+declare i32 @connect(i32, ptr, i32)
+declare i32 @close(i32)
+declare i32 @printf(ptr, ...)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+define i32 @main() {
+entry:
+  %sa = alloca %struct.sockaddr_un, align 2
+  %fam = getelementptr inbounds nuw i8, ptr %sa, i64 0
+  store i16 1, ptr %fam, align 2
+  %sun_path = getelementptr inbounds nuw i8, ptr %sa, i64 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %sun_path, ptr @path, i64 19, i1 false)
+  %fd = call i32 @socket(i32 1, i32 1, i32 0)
+  %rc = call i32 @connect(i32 %fd, ptr %sa, i32 110)
+  %failed = icmp ne i32 %rc, 0
+  %ok = zext i1 %failed to i32
+  %closed = call i32 @close(i32 %fd)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %ok)
+  ret i32 0
+}

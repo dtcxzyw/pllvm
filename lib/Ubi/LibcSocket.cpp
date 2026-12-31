@@ -1751,11 +1751,86 @@ std::optional<AnyValue> Libc::callSocket(Function &Callee, CallBase &CB,
       setErrno(EINVAL);
       return false;
     }
-    auto Bytes = loadBytes(Ptr, GuestLength, Exec);
-    if (!Bytes)
+    uint64_t FamilyBytesCount = SockLayout.FamilyOffset + SockLayout.FamilySize;
+    if (GuestLength < FamilyBytesCount) {
+      setErrno(EINVAL);
+      return false;
+    }
+    auto FamilyBytes =
+        loadBytes(addToPointer(Ptr.asPointer(), SockLayout.FamilyOffset),
+                  SockLayout.FamilySize, Exec);
+    if (!FamilyBytes)
       return std::nullopt;
+    uint64_t FamilyValue = SockLayout.FamilySize == 1
+                               ? (*FamilyBytes)[0]
+                               : readU16(*FamilyBytes, 0, GuestLE);
+    auto Family = getGuestAddressFamily(OS, static_cast<int>(FamilyValue));
+
+    std::vector<uint8_t> Bytes;
+    if (Family && *Family == AddressFamily::Unix) {
+      if (GuestLength < SockLayout.UnixPathOffset) {
+        setErrno(EINVAL);
+        return false;
+      }
+      uint64_t Available =
+          std::min<uint64_t>(GuestLength, SockLayout.UnixSize) -
+          SockLayout.UnixPathOffset;
+      uint64_t PathCapacity =
+          std::min<uint64_t>(Available, SockLayout.UnixPathCapacity);
+      std::vector<uint8_t> PathBytes;
+      if (PathCapacity != 0) {
+        auto First = loadBytes(
+            addToPointer(Ptr.asPointer(), SockLayout.UnixPathOffset), 1, Exec);
+        if (!First)
+          return std::nullopt;
+        if ((*First)[0] == 0) {
+          // Abstract names use every byte up to the supplied length.
+          auto Abstract = loadBytes(
+              addToPointer(Ptr.asPointer(), SockLayout.UnixPathOffset),
+              PathCapacity, Exec);
+          if (!Abstract)
+            return std::nullopt;
+          PathBytes = std::move(*Abstract);
+        } else {
+          // Pathname sockets ignore bytes after the terminating null.
+          PathBytes.reserve(static_cast<size_t>(PathCapacity));
+          for (uint64_t I = 0; I != PathCapacity; ++I) {
+            auto Byte = loadBytes(
+                addToPointer(Ptr.asPointer(), SockLayout.UnixPathOffset + I), 1,
+                Exec);
+            if (!Byte)
+              return std::nullopt;
+            PathBytes.push_back((*Byte)[0]);
+            if ((*Byte)[0] == 0)
+              break;
+          }
+        }
+      }
+      Bytes.assign(
+          static_cast<size_t>(SockLayout.UnixPathOffset + PathBytes.size()), 0);
+      std::memcpy(Bytes.data() + SockLayout.FamilyOffset, FamilyBytes->data(),
+                  FamilyBytes->size());
+      if (!PathBytes.empty())
+        std::memcpy(Bytes.data() + SockLayout.UnixPathOffset, PathBytes.data(),
+                    PathBytes.size());
+    } else {
+      uint64_t LoadSize = FamilyBytesCount;
+      if (Family && *Family == AddressFamily::Inet)
+        LoadSize = SockLayout.InetSize;
+      else if (Family && *Family == AddressFamily::Inet6)
+        LoadSize = SockLayout.Inet6Size;
+      if (GuestLength < LoadSize) {
+        setErrno(EINVAL);
+        return false;
+      }
+      auto Loaded = loadBytes(Ptr, LoadSize, Exec);
+      if (!Loaded)
+        return std::nullopt;
+      Bytes = std::move(*Loaded);
+    }
+
     int Error = 0;
-    if (!guestToHostSockAddr(*Bytes, OS, SockLayout, GuestLE, Storage, Length,
+    if (!guestToHostSockAddr(Bytes, OS, SockLayout, GuestLE, Storage, Length,
                              Error)) {
       setErrno(Error);
       return false;
@@ -2441,8 +2516,9 @@ std::optional<AnyValue> Libc::callSocket(Function &Callee, CallBase &CB,
           return Fail(Error == EAFNOSUPPORT ? GaiError::Family
                                             : GaiError::Fail);
         }
-        AddrObj = Ctx.allocate(GuestAddrLength, 1, "getaddrinfo addr", 0,
-                               MemInitKind::Zeroed, MemAllocKind::Malloc);
+        AddrObj =
+            Ctx.allocate(GuestAddrLength, getMaxAlign(), "getaddrinfo addr", 0,
+                         MemInitKind::Zeroed, MemAllocKind::Malloc);
         if (!AddrObj)
           return Fail(GaiError::Memory);
         Ctx.storeRawBytes(*AddrObj, 0, GuestAddrBytes.data(), GuestAddrLength);

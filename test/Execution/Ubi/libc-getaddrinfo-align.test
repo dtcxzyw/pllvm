@@ -1,0 +1,23 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: gai=0 align=0
+
+@node = private constant [10 x i8] c"127.0.0.1\00"
+@ai = global ptr null, align 8
+@fmt = private constant [19 x i8] c"gai=%d align=%lld\0A\00"
+
+declare i32 @getaddrinfo(ptr, ptr, ptr, ptr)
+declare void @freeaddrinfo(ptr)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %rc = call i32 @getaddrinfo(ptr @node, ptr null, ptr null, ptr @ai)
+  %ai = load ptr, ptr @ai, align 8
+  %addrp = getelementptr inbounds nuw i8, ptr %ai, i64 24
+  %addr = load ptr, ptr %addrp, align 8
+  %bits = ptrtoint ptr %addr to i64
+  %mask = and i64 %bits, 15
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %rc, i64 %mask)
+  call void @freeaddrinfo(ptr %ai)
+  ret i32 0
+}
