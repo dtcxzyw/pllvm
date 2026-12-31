@@ -256,6 +256,137 @@ static std::time_t hostTimegm(std::tm *Tm) {
 #endif
 }
 
+/// Formats a struct tm in the C locale's asctime_r layout. Returns null when
+/// the result would not fit in the standard 26-byte buffer including the
+/// terminating null.
+static std::optional<std::string> formatAsctime(const std::tm &Tm) {
+  static const char *const Weekdays[] = {"Sun", "Mon", "Tue", "Wed",
+                                         "Thu", "Fri", "Sat"};
+  static const char *const Months[] = {"Jan", "Feb", "Mar", "Apr",
+                                       "May", "Jun", "Jul", "Aug",
+                                       "Sep", "Oct", "Nov", "Dec"};
+  const char *Weekday =
+      Tm.tm_wday >= 0 && Tm.tm_wday <= 6 ? Weekdays[Tm.tm_wday] : "???";
+  const char *Month =
+      Tm.tm_mon >= 0 && Tm.tm_mon <= 11 ? Months[Tm.tm_mon] : "???";
+  long long Year = static_cast<long long>(Tm.tm_year) + 1900;
+  char Buffer[128];
+  int Length = std::snprintf(
+      Buffer, sizeof(Buffer), "%.3s %.3s%3d %.2d:%.2d:%.2d %lld\n", Weekday,
+      Month, Tm.tm_mday, Tm.tm_hour, Tm.tm_min, Tm.tm_sec, Year);
+  if (Length < 0 || Length > 25 ||
+      static_cast<size_t>(Length) >= sizeof(Buffer))
+    return std::nullopt;
+  return std::string(Buffer, static_cast<size_t>(Length));
+}
+
+/// Writes a formatted asctime result and its terminating null into the guest
+/// buffer, returning the buffer pointer on success.
+static std::optional<AnyValue> storeAsctime(Context &Ctx, ExecutorBase &Exec,
+                                            const AnyValue &BufferPtr,
+                                            StringRef Text) {
+  auto [Obj, Offset] = Exec.verifyMemAccess(
+      BufferPtr.asPointer(), Text.size() + 1, Align(1), /*IsStore=*/true);
+  if (!Obj)
+    return AnyValue::poison();
+  Ctx.storeRawBytes(*Obj, Offset, Text.data(), Text.size());
+  Ctx.storeRawBytes(*Obj, Offset + Text.size(), "", 1);
+  return BufferPtr;
+}
+
+std::optional<AnyValue> Libc::asctimeR(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<TmLayout> Layout = getTmLayout(*ABI);
+  if (!Layout) {
+    Exec.reportError() << "asctime_r: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  if (!checkNonNullPointer(Args[0], "asctime_r", "tm", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "asctime_r", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+
+  auto [Obj, Offset] = Exec.verifyMemAccess(
+      Args[0].asPointer(), Layout->Record.Size, Align(Layout->Record.Align),
+      /*IsStore=*/false);
+  if (!Obj)
+    return AnyValue::poison();
+
+  Type *IntTy = Type::getIntNTy(Ctx.getContext(), Layout->IntBits);
+  int Fields[TmIntFieldCount];
+  for (unsigned I = 0; I != TmIntFieldCount; ++I) {
+    bool Undef = false;
+    AnyValue Value =
+        Ctx.load(*Obj, Offset + Layout->Record.Fields[I].Offset, IntTy, &Undef);
+    if (Undef) {
+      Exec.reportImmediateUB() << "asctime_r: uninitialized struct tm field.";
+      return AnyValue::poison();
+    }
+    if (!Value.isInteger())
+      return AnyValue::poison();
+    Fields[I] = static_cast<int>(Value.asInteger().getSExtValue());
+  }
+
+  std::tm Host{};
+  Host.tm_sec = Fields[0];
+  Host.tm_min = Fields[1];
+  Host.tm_hour = Fields[2];
+  Host.tm_mday = Fields[3];
+  Host.tm_mon = Fields[4];
+  Host.tm_year = Fields[5];
+  Host.tm_wday = Fields[6];
+  Host.tm_yday = Fields[7];
+  Host.tm_isdst = Fields[8];
+
+  std::optional<std::string> Text = formatAsctime(Host);
+  if (!Text) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+  std::optional<AnyValue> Stored = storeAsctime(Ctx, Exec, Args[1], *Text);
+  if (!Stored)
+    return AnyValue::poison();
+  return *Stored;
+}
+
+std::optional<AnyValue> Libc::ctimeR(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+
+  std::optional<CTypeInfo> TimeInfo = ABI->getCType(CType::TimeT);
+  if (!TimeInfo) {
+    Exec.reportError() << "ctime_r: unsupported target ABI.";
+    return AnyValue::poison();
+  }
+  if (!checkNonNullPointer(Args[0], "ctime_r", "timer", Exec, Ctx) ||
+      !checkNonNullPointer(Args[1], "ctime_r", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+
+  std::optional<int64_t> Seconds =
+      loadGuestTimeT(Ctx, Exec, Args[0], *TimeInfo, "ctime_r");
+  if (!Seconds)
+    return AnyValue::poison();
+
+  std::time_t HostTime = static_cast<std::time_t>(*Seconds);
+  std::tm *HostTm = std::localtime(&HostTime);
+  if (!HostTm) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+  std::optional<std::string> Text = formatAsctime(*HostTm);
+  if (!Text) {
+    setErrno(ErrnoOverflow);
+    return nullPointer();
+  }
+  std::optional<AnyValue> Stored = storeAsctime(Ctx, Exec, Args[1], *Text);
+  if (!Stored)
+    return AnyValue::poison();
+  return *Stored;
+}
+
 std::optional<AnyValue> Libc::clock(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
   (void)Args;

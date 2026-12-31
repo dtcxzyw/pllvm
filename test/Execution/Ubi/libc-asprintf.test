@@ -1,0 +1,12 @@
+; RUN: %clang -target x86_64-unknown-linux-gnu -O2 -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/libc-asprintf.cpp -o %t.ll
+; RUN: %pllvm --ubi %t.ll | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry nullStrp %t.ll -- 2>&1 | %FileCheck %s --check-prefix=NULLSTRP
+; RUN: %not %pllvm --ubi --ubi-entry nullFmt %t.ll -- 2>&1 | %FileCheck %s --check-prefix=NULLFMT
+; RUN: %not %pllvm --ubi --ubi-entry vasprintfNullStrp %t.ll -- 2>&1 | %FileCheck %s --check-prefix=NULLVASTRP
+
+; CHECK: asprintf=9 text=[hi 42 3.5] len=9
+; CHECK-NEXT: vasprintf=6 text=[A-ok-7]
+; CHECK-NEXT: empty=0 len=0
+; NULLSTRP: UB: asprintf: null strp pointer.
+; NULLFMT: UB: printf: null format pointer.
+; NULLVASTRP: UB: vasprintf: null strp pointer.

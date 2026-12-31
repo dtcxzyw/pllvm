@@ -1,0 +1,28 @@
+; RUN: %clang -target x86_64-unknown-linux-gnu -O2 -x c++ -std=c++17 -fno-exceptions -fno-rtti -fno-stack-protector -S -emit-llvm %S/Inputs/libc-locale-object.cpp -o %t.ll
+; RUN: %pllvm --ubi --ubi-deterministic %t.ll | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry staleUselocale %t.ll -- 2>&1 | %FileCheck %s --check-prefix=STALE
+; RUN: %not %pllvm --ubi --ubi-entry freeActive %t.ll -- 2>&1 | %FileCheck %s --check-prefix=ACTIVE
+; RUN: %not %pllvm --ubi --ubi-entry freeNull %t.ll -- 2>&1 | %FileCheck %s --check-prefix=FREENULL
+; RUN: %not %pllvm --ubi --ubi-entry dupNull %t.ll -- 2>&1 | %FileCheck %s --check-prefix=DUPNULL
+; RUN: %not %pllvm --ubi --ubi-entry newBadBase %t.ll -- 2>&1 | %FileCheck %s --check-prefix=BADBASE
+
+; CHECK: c=1
+; CHECK-NEXT: posix=1
+; CHECK-NEXT: mask0=1
+; CHECK-NEXT: empty=1
+; CHECK-NEXT: badmask=0 errno=22
+; CHECK-NEXT: bogus=0 errno=2
+; CHECK-NEXT: nullname=0 errno=22
+; CHECK-NEXT: dup=1
+; CHECK-NEXT: base=1
+; CHECK-NEXT: global=1
+; CHECK-NEXT: setprev=1
+; CHECK-NEXT: now=1
+; CHECK-NEXT: restore=1
+; CHECK-NEXT: global2=1
+; CHECK-NEXT: freed=1
+; STALE: UB: uselocale: invalid locale object.
+; ACTIVE: UB: freelocale: locale object is in use.
+; FREENULL: UB: freelocale: invalid locale object.
+; DUPNULL: UB: duplocale: invalid locale object.
+; BADBASE: UB: newlocale: invalid base locale.

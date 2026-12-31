@@ -1,0 +1,65 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_src %s -- 2>&1 | %FileCheck %s --check-prefix=NULLSRC
+; RUN: %not %pllvm --ubi --ubi-entry null_dst %s -- 2>&1 | %FileCheck %s --check-prefix=NULLDST
+
+; CHECK: trunc=5 buf=hel
+; CHECK-NEXT: fit=5 buf=hello
+; CHECK-NEXT: size0=5 buf=ZZ
+; CHECK-NEXT: cat=6 buf=abcdef
+; CHECK-NEXT: cat_trunc=6 buf=abcd
+; CHECK-NEXT: cat_noterm=7 buf=abcdef
+; CHECK-NEXT: cat_size0=3 buf=abcdef
+; NULLSRC: UB: strlcpy: null source pointer.
+; NULLDST: UB: strlcpy: null destination pointer.
+
+@hello = private constant [6 x i8] c"hello\00"
+@suffix = private constant [4 x i8] c"def\00"
+@fmt_trunc = private constant [19 x i8] c"trunc=%lld buf=%s\0A\00"
+@fmt_fit = private constant [17 x i8] c"fit=%lld buf=%s\0A\00"
+@fmt_size0 = private constant [19 x i8] c"size0=%lld buf=%s\0A\00"
+@fmt_cat = private constant [17 x i8] c"cat=%lld buf=%s\0A\00"
+@fmt_cat_trunc = private constant [23 x i8] c"cat_trunc=%lld buf=%s\0A\00"
+@fmt_cat_noterm = private constant [24 x i8] c"cat_noterm=%lld buf=%s\0A\00"
+@fmt_cat_size0 = private constant [23 x i8] c"cat_size0=%lld buf=%s\0A\00"
+
+@dst = global [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 1
+@dst0 = global [16 x i8] c"\5A\5A\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 1
+@dst2 = global [16 x i8] c"\61\62\63\00\00\00\00\00\00\00\00\00\00\00\00\00", align 1
+@dst3 = global [16 x i8] c"\61\62\63\00\00\00\00\00\00\00\00\00\00\00\00\00", align 1
+@dst4 = global [16 x i8] c"\61\62\63\64\65\66\00\00\00\00\00\00\00\00\00\00", align 1
+@dst5 = global [16 x i8] c"\61\62\63\64\65\66\00\00\00\00\00\00\00\00\00\00", align 1
+declare i32 @printf(ptr, ...)
+declare i64 @strlcpy(ptr, ptr, i64)
+declare i64 @strlcat(ptr, ptr, i64)
+
+define i32 @main() {
+entry:
+  %r1 = call i64 @strlcpy(ptr @dst, ptr @hello, i64 4)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_trunc, i64 %r1, ptr @dst)
+  %r2 = call i64 @strlcpy(ptr @dst, ptr @hello, i64 16)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_fit, i64 %r2, ptr @dst)
+  %r3 = call i64 @strlcpy(ptr @dst0, ptr @hello, i64 0)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_size0, i64 %r3, ptr @dst0)
+
+  %r4 = call i64 @strlcat(ptr @dst2, ptr @suffix, i64 16)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_cat, i64 %r4, ptr @dst2)
+  %r5 = call i64 @strlcat(ptr @dst3, ptr @suffix, i64 5)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_cat_trunc, i64 %r5, ptr @dst3)
+  %r6 = call i64 @strlcat(ptr @dst4, ptr @suffix, i64 4)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_cat_noterm, i64 %r6, ptr @dst4)
+  %r7 = call i64 @strlcat(ptr @dst5, ptr @suffix, i64 0)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_cat_size0, i64 %r7, ptr @dst5)
+  ret i32 0
+}
+
+define i32 @null_src() {
+entry:
+  %r = call i64 @strlcpy(ptr @dst, ptr null, i64 4)
+  ret i32 0
+}
+
+define i32 @null_dst() {
+entry:
+  %r = call i64 @strlcpy(ptr null, ptr @hello, i64 4)
+  ret i32 0
+}

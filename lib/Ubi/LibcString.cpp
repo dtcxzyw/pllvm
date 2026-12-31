@@ -287,6 +287,69 @@ std::optional<AnyValue> Libc::strncat(ArrayRef<AnyValue> Args,
   return Args[0];
 }
 
+std::optional<AnyValue> Libc::strlcpy(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "strlcpy", "source", Exec, Ctx))
+    return AnyValue::poison();
+  uint64_t Size = Args[2].asInteger().getZExtValue();
+  if (Size != 0 &&
+      !checkNonNullPointer(Args[0], "strlcpy", "destination", Exec, Ctx))
+    return AnyValue::poison();
+
+  auto Src = Exec.readCString(Args[1].asPointer());
+  if (!Src)
+    return AnyValue::poison();
+
+  if (Size != 0) {
+    uint64_t CopySize = Src->size() < Size - 1 ? Src->size() : Size - 1;
+    uint64_t WriteSize = CopySize + 1;
+    if (!checkNoOverlap(Args[0].asPointer(), WriteSize, Args[1].asPointer(),
+                        Src->size() + 1, "strlcpy", "source", "destination",
+                        Exec))
+      return AnyValue::poison();
+    std::vector<uint8_t> Bytes(Src->begin(), Src->begin() + CopySize);
+    Bytes.push_back(0);
+    if (!storeBytes(Args[0], Bytes, Exec))
+      return AnyValue::poison();
+  }
+  return AnyValue(APInt(getSizeTBits(), Src->size()));
+}
+
+std::optional<AnyValue> Libc::strlcat(ArrayRef<AnyValue> Args,
+                                      ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "strlcat", "source", Exec, Ctx))
+    return AnyValue::poison();
+  uint64_t Size = Args[2].asInteger().getZExtValue();
+  if (Size != 0 &&
+      !checkNonNullPointer(Args[0], "strlcat", "destination", Exec, Ctx))
+    return AnyValue::poison();
+
+  bool Terminated = false;
+  auto Dest = readStringUpTo(Args[0], Size, Terminated, Exec);
+  if (!Dest)
+    return AnyValue::poison();
+  auto Src = Exec.readCString(Args[1].asPointer());
+  if (!Src)
+    return AnyValue::poison();
+
+  uint64_t DestLen = Dest->size();
+  uint64_t SrcLen = Src->size();
+  if (!Terminated)
+    return AnyValue(APInt(getSizeTBits(), DestLen + SrcLen));
+
+  uint64_t Space = Size - DestLen;
+  uint64_t CopySize = std::min<uint64_t>(SrcLen, Space - 1);
+  if (!checkNoOverlap(addToPointer(Args[0].asPointer(), DestLen).asPointer(),
+                      CopySize + 1, Args[1].asPointer(), SrcLen + 1, "strlcat",
+                      "source", "destination", Exec))
+    return AnyValue::poison();
+  std::vector<uint8_t> Bytes(Src->begin(), Src->begin() + CopySize);
+  Bytes.push_back(0);
+  if (!storeBytes(addToPointer(Args[0].asPointer(), DestLen), Bytes, Exec))
+    return AnyValue::poison();
+  return AnyValue(APInt(getSizeTBits(), DestLen + SrcLen));
+}
+
 std::optional<AnyValue> Libc::strchr(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "strchr", "string", Exec, Ctx))

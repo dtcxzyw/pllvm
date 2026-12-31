@@ -1,0 +1,47 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; CHECK: first=4 cmp=0
+; CHECK-NEXT: second=4 cmp=0
+
+@mode_wb = private constant [3 x i8] c"wb\00"
+@mode_rb = private constant [3 x i8] c"rb\00"
+@content = private constant [9 x i8] c"abc\0Axyz\0A\00"
+@line1 = private constant [5 x i8] c"abc\0A\00"
+@line2 = private constant [5 x i8] c"xyz\0A\00"
+@fmt_first = private constant [19 x i8] c"first=%lld cmp=%d\0A\00"
+@fmt_second = private constant [20 x i8] c"second=%lld cmp=%d\0A\00"
+
+@line = global ptr null, align 8
+@cap = global i64 0, align 8
+
+declare i32 @printf(ptr, ...)
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @fputs(ptr, ptr)
+declare i64 @__getdelim(ptr, ptr, i32, ptr)
+declare i64 @__getline(ptr, ptr, ptr)
+declare i32 @strcmp(ptr, ptr)
+declare void @free(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %wf = call ptr @fopen(ptr %path, ptr @mode_wb)
+  %w = call i32 @fputs(ptr @content, ptr %wf)
+  %wc = call i32 @fclose(ptr %wf)
+
+  %f = call ptr @fopen(ptr %path, ptr @mode_rb)
+  %r1 = call i64 @__getdelim(ptr @line, ptr @cap, i32 10, ptr %f)
+  %l1 = load ptr, ptr @line, align 8
+  %c1 = call i32 @strcmp(ptr %l1, ptr @line1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_first, i64 %r1, i32 %c1)
+
+  %r2 = call i64 @__getline(ptr @line, ptr @cap, ptr %f)
+  %l2 = load ptr, ptr @line, align 8
+  %c2 = call i32 @strcmp(ptr %l2, ptr @line2)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_second, i64 %r2, i32 %c2)
+
+  %fc = call i32 @fclose(ptr %f)
+  call void @free(ptr %l2)
+  ret i32 0
+}

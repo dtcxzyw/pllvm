@@ -1,0 +1,41 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry null_address %s -- 2>&1 | %FileCheck %s --check-prefix=NULLADDR
+
+; CHECK: map=1 ro=0 zero-len=0 badprot=-1 errno=22 unaligned=-1 errno=22 unmap=0
+; NULLADDR: UB: mprotect: null address pointer.
+
+@fmt = private constant [77 x i8] c"map=%d ro=%d zero-len=%d badprot=%d errno=%d unaligned=%d errno=%d unmap=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare ptr @__errno_location()
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32 @mprotect(ptr, i64, i32)
+declare i32 @munmap(ptr, i64)
+
+define i32 @main() {
+entry:
+  ; PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS.
+  %map = call ptr @mmap(ptr null, i64 4096, i32 3, i32 34, i32 -1, i64 0)
+  %mapok = icmp ne ptr %map, inttoptr (i64 -1 to ptr)
+  %mapi = zext i1 %mapok to i32
+  %ro = call i32 @mprotect(ptr %map, i64 4096, i32 1)
+  %zl = call i32 @mprotect(ptr %map, i64 0, i32 1)
+  %errp = call ptr @__errno_location()
+  store i32 0, ptr %errp, align 4
+  %bp = call i32 @mprotect(ptr %map, i64 4096, i32 8)
+  %e1 = load i32, ptr %errp, align 4
+  %unalignedp = getelementptr i8, ptr %map, i64 1
+  store i32 0, ptr %errp, align 4
+  %ba = call i32 @mprotect(ptr %unalignedp, i64 4096, i32 1)
+  %e2 = load i32, ptr %errp, align 4
+  %un = call i32 @munmap(ptr %map, i64 4096)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %mapi, i32 %ro, i32 %zl,
+                                   i32 %bp, i32 %e1, i32 %ba, i32 %e2, i32 %un)
+  ret i32 0
+}
+
+define i32 @null_address() {
+entry:
+  %r = call i32 @mprotect(ptr null, i64 4096, i32 1)
+  ret i32 0
+}

@@ -1,0 +1,32 @@
+; RUN: %pllvm --ubi %s | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry invalid_surrogate %s -- 2>&1 | %FileCheck %s --check-prefix=BADWC
+
+; CHECK: nul=0 ctrl=-1 space=1 tilde=1 del=-1 high=-1 unicode=-1 eof=-1
+; BADWC: UB: wcwidth: argument is outside the wide character domain.
+
+@fmt = private constant [67 x i8] c"nul=%d ctrl=%d space=%d tilde=%d del=%d high=%d unicode=%d eof=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @wcwidth(i32)
+
+define i32 @main() {
+entry:
+  %nul = call i32 @wcwidth(i32 0)
+  %ctrl = call i32 @wcwidth(i32 7)
+  %space = call i32 @wcwidth(i32 32)
+  %tilde = call i32 @wcwidth(i32 126)
+  %del = call i32 @wcwidth(i32 127)
+  %high = call i32 @wcwidth(i32 233)
+  %unicode = call i32 @wcwidth(i32 19968)
+  %eof = call i32 @wcwidth(i32 -1)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %nul, i32 %ctrl, i32 %space,
+                                   i32 %tilde, i32 %del, i32 %high,
+                                   i32 %unicode, i32 %eof)
+  ret i32 0
+}
+
+define i32 @invalid_surrogate() {
+entry:
+  %w = call i32 @wcwidth(i32 55296)
+  ret i32 0
+}

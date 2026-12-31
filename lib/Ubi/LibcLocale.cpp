@@ -53,6 +53,9 @@ struct LocaleState {
   IntrusiveRefCntPtr<MemoryObject> CodeSet;
   IntrusiveRefCntPtr<MemoryObject> DecimalPoint;
   IntrusiveRefCntPtr<MemoryObject> Empty;
+  // Zero denotes LC_GLOBAL_LOCALE; otherwise this is the address of the
+  // active locale_t token in State::Locales.
+  uint64_t ThreadLocaleKey = 0;
 };
 
 struct IconvHandle {
@@ -60,9 +63,14 @@ struct IconvHandle {
   iconv_t Host = nullptr;
 };
 
+struct LocaleHandle {
+  IntrusiveRefCntPtr<MemoryObject> Token;
+};
+
 struct State {
   LocaleState Locale;
   DenseMap<uint64_t, IconvHandle> Iconvs;
+  DenseMap<uint64_t, LocaleHandle> Locales;
 };
 
 } // namespace
@@ -92,6 +100,42 @@ static IconvHandle *getIconvHandle(Context &Ctx, State &S, const AnyValue &Arg,
     return nullptr;
   }
   return &It->second;
+}
+
+/// Returns true when \p Arg is the special LC_GLOBAL_LOCALE handle.
+static bool isGlobalLocale(const Context &Ctx, const AnyValue &Arg) {
+  (void)Ctx;
+  const auto &Ptr = Arg.asPointer();
+  return Ptr.address() == APInt::getAllOnes(Ptr.address().getBitWidth());
+}
+
+/// Returns the live locale_t handle named by \p Arg. Reports undefined
+/// behavior for an invalid, stale, or wrong-kind handle.
+static LocaleHandle *getLocaleHandle(Context &Ctx, State &S,
+                                     const AnyValue &Arg, StringRef Function,
+                                     ExecutorBase &Exec) {
+  const auto &Ptr = Arg.asPointer();
+  auto It = S.Locales.find(Ptr.address().getZExtValue());
+  if (It == S.Locales.end()) {
+    Exec.reportImmediateUB() << Function << ": invalid locale object.";
+    return nullptr;
+  }
+
+  MemoryObject *Obj =
+      Ctx.checkProvenance(Ptr, [](const Provenance &) { return true; });
+  if (!Obj || Ptr.address() != Obj->getAddress() ||
+      Obj != It->second.Token.get() || Obj->getName() != "locale_t" ||
+      !Obj->isHeapAllocated() || Obj->getState() != MemoryObjectState::Alive) {
+    Exec.reportImmediateUB() << Function << ": invalid locale object.";
+    return nullptr;
+  }
+  return &It->second;
+}
+
+/// Allocates a new live locale_t token. Returns null when allocation fails.
+static IntrusiveRefCntPtr<MemoryObject> allocateLocaleObject(Context &Ctx) {
+  return Ctx.allocate(1, 1, "locale_t", 0, MemInitKind::Zeroed,
+                      MemAllocKind::Malloc);
 }
 
 /// Allocates a guest string with global lifetime. Returns null when the
@@ -271,6 +315,122 @@ std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
       return nullPointer();
     }
     return AnyValue(Ctx.deriveFromMemoryObject(Result));
+  };
+
+  auto HandleNewLocale = [&]() -> std::optional<AnyValue> {
+    int64_t Mask = Args[0].asInteger().getSExtValue();
+    // glibc's LC_ALL_MASK covers categories 0 through 12.
+    constexpr uint64_t AllMask = (1u << 13) - 1;
+    if (Mask < 0 || (static_cast<uint64_t>(Mask) & ~AllMask) != 0) {
+      setErrno(ErrnoInvalid);
+      return nullPointer();
+    }
+
+    State &S = getState(Ctx);
+    if (!Args[2].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+      if (isGlobalLocale(Ctx, Args[2])) {
+        Exec.reportImmediateUB() << "newlocale: invalid base locale.";
+        return AnyValue::poison();
+      }
+      if (!getLocaleHandle(Ctx, S, Args[2], "newlocale", Exec))
+        return AnyValue::poison();
+    }
+
+    if (Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+      setErrno(ErrnoInvalid);
+      return nullPointer();
+    }
+    auto Requested = Exec.readCString(Args[1].asPointer());
+    if (!Requested)
+      return AnyValue::poison();
+    if (*Requested != "C" && *Requested != "POSIX" && !Requested->empty()) {
+      setErrno(ErrnoNoEnt);
+      return nullPointer();
+    }
+
+    auto Token = allocateLocaleObject(Ctx);
+    if (!Token) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    uint64_t Key = Token->getAddress();
+    LocaleHandle &Handle = S.Locales[Key];
+    Handle.Token = Token;
+    return AnyValue(Ctx.deriveFromMemoryObject(Token));
+  };
+
+  auto HandleDupLocale = [&]() -> std::optional<AnyValue> {
+    State &S = getState(Ctx);
+    if (Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout()) ||
+        isGlobalLocale(Ctx, Args[0])) {
+      Exec.reportImmediateUB() << "duplocale: invalid locale object.";
+      return AnyValue::poison();
+    }
+    if (!getLocaleHandle(Ctx, S, Args[0], "duplocale", Exec))
+      return AnyValue::poison();
+
+    auto Token = allocateLocaleObject(Ctx);
+    if (!Token) {
+      setErrno(ErrnoNoMem);
+      return nullPointer();
+    }
+    uint64_t Key = Token->getAddress();
+    LocaleHandle &Handle = S.Locales[Key];
+    Handle.Token = Token;
+    return AnyValue(Ctx.deriveFromMemoryObject(Token));
+  };
+
+  auto HandleUseLocale = [&]() -> std::optional<AnyValue> {
+    State &S = getState(Ctx);
+    uint64_t OldKey = S.Locale.ThreadLocaleKey;
+
+    auto PreviousLocale = [&]() -> AnyValue {
+      if (OldKey == 0)
+        return AnyValue(allOnesPointer(Ctx));
+      auto It = S.Locales.find(OldKey);
+      if (It == S.Locales.end()) {
+        Exec.reportImmediateUB() << "uselocale: invalid current locale.";
+        return AnyValue::poison();
+      }
+      return AnyValue(Ctx.deriveFromMemoryObject(It->second.Token));
+    };
+
+    if (Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout()))
+      return PreviousLocale();
+
+    if (isGlobalLocale(Ctx, Args[0])) {
+      S.Locale.ThreadLocaleKey = 0;
+      return PreviousLocale();
+    }
+
+    if (!getLocaleHandle(Ctx, S, Args[0], "uselocale", Exec))
+      return AnyValue::poison();
+    S.Locale.ThreadLocaleKey = Args[0].asPointer().address().getZExtValue();
+    return PreviousLocale();
+  };
+
+  auto HandleFreeLocale = [&]() -> std::optional<AnyValue> {
+    State &S = getState(Ctx);
+    if (Args[0].asPointer().isNullPtr(0, Ctx.getDataLayout()) ||
+        isGlobalLocale(Ctx, Args[0])) {
+      Exec.reportImmediateUB() << "freelocale: invalid locale object.";
+      return AnyValue::poison();
+    }
+    uint64_t Key = Args[0].asPointer().address().getZExtValue();
+    LocaleHandle *Handle = getLocaleHandle(Ctx, S, Args[0], "freelocale", Exec);
+    if (!Handle)
+      return AnyValue::poison();
+    if (S.Locale.ThreadLocaleKey == Key) {
+      Exec.reportImmediateUB() << "freelocale: locale object is in use.";
+      return AnyValue::poison();
+    }
+    IntrusiveRefCntPtr<MemoryObject> Token = std::move(Handle->Token);
+    S.Locales.erase(Key);
+    if (!Ctx.free(*Token)) {
+      Exec.reportImmediateUB() << "freelocale: failed to release token.";
+      return AnyValue::poison();
+    }
+    return AnyValue();
   };
 
   auto HandleIconvOpen = [&]() -> std::optional<AnyValue> {
@@ -502,6 +662,38 @@ std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
     if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
       return Poison;
     return HandleNlLanginfo();
+  }
+  if (Name == "newlocale") {
+    static constexpr CType Params[] = {CType::Int, CType::Ptr, CType::Ptr};
+    if (!ABI || !matchesSignature(*ABI, FT, CType::Ptr, Params))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return HandleNewLocale();
+  }
+  if (Name == "duplocale") {
+    static constexpr CType Params[] = {CType::Ptr};
+    if (!ABI || !matchesSignature(*ABI, FT, CType::Ptr, Params))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return HandleDupLocale();
+  }
+  if (Name == "uselocale") {
+    static constexpr CType Params[] = {CType::Ptr};
+    if (!ABI || !matchesSignature(*ABI, FT, CType::Ptr, Params))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return HandleUseLocale();
+  }
+  if (Name == "freelocale") {
+    static constexpr CType Params[] = {CType::Ptr};
+    if (!ABI || !matchesSignature(*ABI, FT, CType::Void, Params))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return HandleFreeLocale();
   }
   if (Name == "iconv_open") {
     static constexpr CType Params[] = {CType::Ptr, CType::Ptr};

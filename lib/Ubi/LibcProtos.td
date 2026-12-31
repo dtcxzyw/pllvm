@@ -74,6 +74,14 @@ def Sprintf : LibcFunc {
   let VarArg = 1;
 }
 
+// int asprintf(char **strp, const char *format, ...);
+def Asprintf : LibcFunc {
+  let Name = "asprintf";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+  let VarArg = 1;
+}
+
 // int puts(const char *s);
 def Puts : LibcFunc {
   let Name = "puts";
@@ -358,6 +366,20 @@ def Strncat : LibcFunc {
   let Params = [Ptr, Ptr, SizeT];
 }
 
+// size_t strlcpy(char *dst, const char *src, size_t size);
+def Strlcpy : LibcFunc {
+  let Name = "strlcpy";
+  let Return = SizeT;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
+// size_t strlcat(char *dst, const char *src, size_t size);
+def Strlcat : LibcFunc {
+  let Name = "strlcat";
+  let Return = SizeT;
+  let Params = [Ptr, Ptr, SizeT];
+}
+
 // char *strchr(const char *s, int c);
 def Strchr : LibcFunc {
   let Name = "strchr";
@@ -604,6 +626,13 @@ def Msync : LibcFunc {
 // int madvise(void *addr, size_t length, int advice);
 def Madvise : LibcFunc {
   let Name = "madvise";
+  let Return = Int;
+  let Params = [Ptr, SizeT, Int];
+}
+
+// int mprotect(void *addr, size_t len, int prot);
+def Mprotect : LibcFunc {
+  let Name = "mprotect";
   let Return = Int;
   let Params = [Ptr, SizeT, Int];
 }
@@ -1132,6 +1161,20 @@ def LocaltimeR : LibcFunc {
 // struct tm *gmtime_r(const time_t *timep, struct tm *result);
 def GmtimeR : LibcFunc {
   let Name = "gmtime_r";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *asctime_r(const struct tm *tm, char *buf);
+def AsctimeR : LibcFunc {
+  let Name = "asctime_r";
+  let Return = Ptr;
+  let Params = [Ptr, Ptr];
+}
+
+// char *ctime_r(const time_t *timep, char *buf);
+def CtimeR : LibcFunc {
+  let Name = "ctime_r";
   let Return = Ptr;
   let Params = [Ptr, Ptr];
 }

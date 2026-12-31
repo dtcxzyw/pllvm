@@ -568,6 +568,41 @@ std::optional<AnyValue> Libc::madvise(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), 0));
 }
 
+std::optional<AnyValue> Libc::mprotect(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "mprotect", "address", Exec, Ctx))
+    return AnyValue::poison();
+  uint64_t Address = Args[0].asPointer().address().getZExtValue();
+  uint64_t Length = Args[1].asInteger().getZExtValue();
+  int Prot = static_cast<int>(Args[2].asInteger().getSExtValue());
+
+  long HostPageRaw = ::sysconf(_SC_PAGESIZE);
+  uint64_t PageSize =
+      HostPageRaw > 0 ? static_cast<uint64_t>(HostPageRaw) : uint64_t{4096};
+  if (Address % PageSize != 0 ||
+      (Prot & ~(MmapProtRead | MmapProtWrite | MmapProtExec)) != 0) {
+    setErrno(ErrnoInvalid);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+  if (Length == 0)
+    return AnyValue(APInt(Exec.getIntSize(), 0));
+  uint64_t RoundedLength = 0;
+  if (!roundUpToPage(Length, PageSize, RoundedLength) ||
+      Address > std::numeric_limits<uint64_t>::max() - RoundedLength) {
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+  }
+
+  // The abstract memory model has no page-protection bits, so a valid
+  // protection update only checks that the complete page range is live.
+  auto [Obj, Offset] = Exec.verifyMemAccess(Args[0].asPointer(), RoundedLength,
+                                            Align(1), /*IsStore=*/false);
+  (void)Offset;
+  if (!Obj)
+    return AnyValue::poison();
+  return AnyValue(APInt(Exec.getIntSize(), 0));
+}
+
 std::optional<AnyValue> Libc::mremap(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
   uint64_t NewLength = Args[2].asInteger().getZExtValue();

@@ -33,6 +33,11 @@ inline StringRef canonicalLibcName(StringRef Name) {
   constexpr StringLiteral Prefix = "__isoc23_";
   if (Name.starts_with(Prefix))
     return Name.drop_front(Prefix.size());
+  // glibc's stdio headers route getline through these internal entry points.
+  if (Name == "__getdelim")
+    return "getdelim";
+  if (Name == "__getline")
+    return "getline";
   return Name;
 }
 
@@ -120,6 +125,7 @@ private:
                                      ExecutorBase &Exec);
 
   static constexpr int ErrnoOverflow = 75;
+  static constexpr int ErrnoNoEnt = 2;
   static constexpr int ErrnoNoMem = 12;
   static constexpr int ErrnoRange = 34;
   static constexpr int ErrnoInvalid = 22;
@@ -166,6 +172,8 @@ private:
   std::optional<AnyValue> stpncpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strcat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strncat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strlcpy(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> strlcat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strrchr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strstr(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -207,6 +215,8 @@ private:
   std::optional<AnyValue> localtimeR(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec);
   std::optional<AnyValue> gmtimeR(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> asctimeR(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> ctimeR(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> mktime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> timegm(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strftime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -253,6 +263,7 @@ private:
                                      ExecutorBase &Exec);
   std::optional<AnyValue> snprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> sprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> asprintf(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fdopen(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fclose(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -294,6 +305,7 @@ private:
   std::optional<AnyValue> munmap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> msync(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> madvise(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> mprotect(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> mremap(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> access(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> unlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);

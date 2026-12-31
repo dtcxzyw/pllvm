@@ -141,6 +141,7 @@ enum class WideOp {
   Towctrans,
   Wctrans,
   Wcsftime,
+  Wcwidth,
 };
 
 struct WideProto {
@@ -213,6 +214,7 @@ static const WideProto WideProtos[] = {
     {"towctrans", WideOp::Towctrans, CType::Int, IntIntParams},
     {"wctrans", WideOp::Wctrans, CType::Int, PtrParam},
     {"wcsftime", WideOp::Wcsftime, CType::SizeT, WcsftimeParams},
+    {"wcwidth", WideOp::Wcwidth, CType::Int, IntParam},
 };
 
 } // namespace
@@ -1236,6 +1238,16 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
       return AnyValue::poison();
     uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
     return MakeInt(static_cast<int64_t>(wideToUpper(WC)));
+  }
+
+  case WideOp::Wcwidth: {
+    if (!checkWideCharacter(Args[0], "wcwidth", Exec))
+      return AnyValue::poison();
+    uint32_t WC = static_cast<uint32_t>(Args[0].asInteger().getZExtValue());
+    // The C locale gives NUL width zero, printable ASCII width one, and every
+    // other wide character (including WEOF) width -1.
+    int Width = WC == 0 ? 0 : (WC >= 0x20 && WC <= 0x7E ? 1 : -1);
+    return MakeInt(Width);
   }
 
   case WideOp::Towctrans: {

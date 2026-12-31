@@ -1165,6 +1165,33 @@ std::optional<AnyValue> Libc::sprintf(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
 }
 
+std::optional<AnyValue> Libc::asprintf(ArrayRef<AnyValue> Args,
+                                       ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "asprintf", "strp", Exec, Ctx))
+    return AnyValue::poison();
+  const DataLayout &DL = Ctx.getDataLayout();
+  uint64_t PtrSize = DL.getPointerSize(0);
+  Align PtrAlign = DL.getPointerABIAlignment(0);
+  if (!Exec.verifyMemAccess(Args[0].asPointer(), PtrSize, PtrAlign, true).first)
+    return AnyValue::poison();
+
+  std::string Output;
+  std::optional<int> Result = formatMessage(Args, 1, Exec, Output);
+  if (!Result)
+    return AnyValue::poison();
+
+  auto Obj = allocateString("asprintf", Output);
+  if (!Obj) {
+    consumeError(Obj.takeError());
+    setErrno(ErrnoNoMem);
+    return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(-1), true));
+  }
+  Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+  Exec.store(Args[0], PtrAlign, AnyValue(Ctx.deriveFromMemoryObject(*Obj)),
+             PtrTy);
+  return AnyValue(APInt(Exec.getIntSize(), static_cast<uint64_t>(*Result)));
+}
+
 std::optional<AnyValue> Libc::puts(ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "puts", "string", Exec, Ctx))
@@ -1388,6 +1415,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return strcat(Args, Exec);
     case LibcFunc::Strncat:
       return strncat(Args, Exec);
+    case LibcFunc::Strlcpy:
+      return strlcpy(Args, Exec);
+    case LibcFunc::Strlcat:
+      return strlcat(Args, Exec);
     case LibcFunc::Strchr:
       return strchr(Args, Exec);
     case LibcFunc::Strrchr:
@@ -1476,6 +1507,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return msync(Args, Exec);
     case LibcFunc::Madvise:
       return madvise(Args, Exec);
+    case LibcFunc::Mprotect:
+      return mprotect(Args, Exec);
     case LibcFunc::Mremap:
       return mremap(Args, Exec);
     case LibcFunc::Access:
@@ -1555,6 +1588,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return localtimeR(Args, Exec);
     case LibcFunc::GmtimeR:
       return gmtimeR(Args, Exec);
+    case LibcFunc::AsctimeR:
+      return asctimeR(Args, Exec);
+    case LibcFunc::CtimeR:
+      return ctimeR(Args, Exec);
     case LibcFunc::Mktime:
       return mktime(Args, Exec);
     case LibcFunc::Timegm:
@@ -1696,6 +1733,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return snprintf(Args, Exec);
     case LibcFunc::Sprintf:
       return sprintf(Args, Exec);
+    case LibcFunc::Asprintf:
+      return asprintf(Args, Exec);
     case LibcFunc::Fopen:
       return fopen(Args, Exec);
     case LibcFunc::Fopen64:

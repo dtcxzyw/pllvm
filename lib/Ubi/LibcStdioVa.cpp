@@ -9,6 +9,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Type.h"
 #include "llvm/Support/Alignment.h"
@@ -28,7 +29,7 @@ using namespace llvm::ubi;
 
 namespace {
 
-enum class StdioVaOp { VPrintf, VFprintf, VSnprintf, VSprintf };
+enum class StdioVaOp { VPrintf, VFprintf, VSnprintf, VSprintf, VAsprintf };
 
 struct StdioVaProto {
   StringLiteral Name;
@@ -42,12 +43,14 @@ const CType VFprintfParams[] = {CType::Ptr, CType::Ptr, CType::Ptr};
 const CType VSnprintfParams[] = {CType::Ptr, CType::SizeT, CType::Ptr,
                                  CType::Ptr};
 const CType VSprintfParams[] = {CType::Ptr, CType::Ptr, CType::Ptr};
+const CType VAsprintfParams[] = {CType::Ptr, CType::Ptr, CType::Ptr};
 
 const StdioVaProto StdioVaProtos[] = {
     {"vprintf", StdioVaOp::VPrintf, CType::Int, VPrintfParams},
     {"vfprintf", StdioVaOp::VFprintf, CType::Int, VFprintfParams},
     {"vsnprintf", StdioVaOp::VSnprintf, CType::Int, VSnprintfParams},
     {"vsprintf", StdioVaOp::VSprintf, CType::Int, VSprintfParams},
+    {"vasprintf", StdioVaOp::VAsprintf, CType::Int, VAsprintfParams},
 };
 
 struct FormatArgTypes {
@@ -365,6 +368,10 @@ std::optional<AnyValue> Libc::callStdioVa(Function &Callee, CallBase &CB,
     FormatArg = 1;
     ApArg = 2;
     break;
+  case StdioVaOp::VAsprintf:
+    FormatArg = 1;
+    ApArg = 2;
+    break;
   }
 
   if (!checkNonNullPointer(Args[FormatArg], Proto->Name, "format", Exec, Ctx))
@@ -398,6 +405,16 @@ std::optional<AnyValue> Libc::callStdioVa(Function &Callee, CallBase &CB,
              .first)
       return AnyValue::poison();
     break;
+  case StdioVaOp::VAsprintf: {
+    if (!checkNonNullPointer(Args[0], "vasprintf", "strp", Exec, Ctx))
+      return AnyValue::poison();
+    const DataLayout &DL = Ctx.getDataLayout();
+    if (!Exec.verifyMemAccess(Args[0].asPointer(), DL.getPointerSize(0),
+                              DL.getPointerABIAlignment(0), true)
+             .first)
+      return AnyValue::poison();
+    break;
+  }
   case StdioVaOp::VPrintf:
   case StdioVaOp::VFprintf:
     break;
@@ -490,6 +507,20 @@ std::optional<AnyValue> Libc::callStdioVa(Function &Callee, CallBase &CB,
     Bytes.push_back(0);
     if (!storeBytes(Args[0], Bytes, Exec))
       return AnyValue::poison();
+    break;
+  }
+  case StdioVaOp::VAsprintf: {
+    auto Obj = allocateString("vasprintf", Output);
+    if (!Obj) {
+      consumeError(Obj.takeError());
+      setErrno(ErrnoNoMem);
+      return AnyValue(
+          APInt(Exec.getIntSize(), static_cast<uint64_t>(-1), true));
+    }
+    const DataLayout &DL = Ctx.getDataLayout();
+    Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
+    Exec.store(Args[0], DL.getPointerABIAlignment(0),
+               AnyValue(Ctx.deriveFromMemoryObject(*Obj)), PtrTy);
     break;
   }
   }
