@@ -23,6 +23,7 @@
 #include "llvm/UBAwareInterpreter/ExecutorBase.h"
 
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <ctime>
 #include <optional>
@@ -526,6 +527,29 @@ buildArguments(Context &C, Function &F, ArrayRef<std::string> Args,
   return CallArgs;
 }
 
+namespace {
+
+/// Guest signal handlers are stubbed, so host SIGPIPE must not terminate the
+/// interpreter when a guest writes to a closed socket or pipe. Ignoring the
+/// signal makes those calls return EPIPE instead.
+class ScopedSigpipeIgnore {
+#if !defined(_WIN32)
+  void (*OldAction)(int) = SIG_ERR;
+
+public:
+  ScopedSigpipeIgnore() { OldAction = ::signal(SIGPIPE, SIG_IGN); }
+  ~ScopedSigpipeIgnore() {
+    if (OldAction != SIG_ERR)
+      ::signal(SIGPIPE, OldAction);
+  }
+#else
+public:
+  ScopedSigpipeIgnore() = default;
+#endif
+};
+
+} // namespace
+
 static int getExitCode(const ProgramExitInfo &Exit, const AnyValue &RetVal) {
   switch (Exit.Kind) {
   case ProgramExitInfo::ProgramExitKind::Returned:
@@ -582,6 +606,7 @@ Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
     return E;
   HandlerImpl Handler(Runtime, C, Out, Err, Opts.Verbose);
   AnyValue RetVal;
+  ScopedSigpipeIgnore SigpipeGuard;
   ProgramExitInfo Exit = C.runFunction(*Entry, *CallArgsOrErr, RetVal, Handler);
   int ExitCode = getExitCode(Exit, RetVal);
   return Result(Exit, std::move(RetVal), ExitCode);

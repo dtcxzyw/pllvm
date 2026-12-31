@@ -1,0 +1,32 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; CHECK: first=1 second=-1 errno=32
+
+@fds = global [2 x i32] zeroinitializer, align 4
+@msg = private constant [2 x i8] c"x\00"
+@fmt = private constant [33 x i8] c"first=%lld second=%lld errno=%d\0A\00"
+
+declare i32 @socketpair(i32, i32, i32, ptr)
+declare i64 @send(i32, ptr, i64, i32)
+declare i32 @close(i32)
+declare ptr @signal(i32, ptr)
+declare ptr @__errno_location()
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %ign = inttoptr i64 1 to ptr
+  %old = call ptr @signal(i32 13, ptr %ign)
+  %pair = call i32 @socketpair(i32 1, i32 1, i32 0, ptr @fds)
+  %fd0p = getelementptr inbounds nuw i8, ptr @fds, i64 0
+  %fd0 = load i32, ptr %fd0p, align 4
+  %fd1p = getelementptr inbounds nuw i8, ptr @fds, i64 4
+  %fd1 = load i32, ptr %fd1p, align 4
+  %first = call i64 @send(i32 %fd0, ptr @msg, i64 1, i32 0)
+  %closed = call i32 @close(i32 %fd1)
+  %second = call i64 @send(i32 %fd0, ptr @msg, i64 1, i32 0)
+  %errp = call ptr @__errno_location()
+  %err = load i32, ptr %errp, align 4
+  %closed2 = call i32 @close(i32 %fd0)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %first, i64 %second, i32 %err)
+  ret i32 0
+}
