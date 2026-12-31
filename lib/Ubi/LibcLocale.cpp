@@ -39,6 +39,7 @@ constexpr int NlCrncyStr = 262159;
 // Linux LC_* category values, including the GNU categories after LC_ALL. The
 // guest ABI uses these values on every libc that pllvm currently models.
 constexpr int64_t LcCtype = 0;
+constexpr int64_t LcAll = 6;
 constexpr int64_t LcIdentification = 12;
 
 // The C locale name and the nl_langinfo(CODESET) spelling are kept in one
@@ -222,8 +223,73 @@ std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
     auto Requested = Exec.readCString(Args[1].asPointer());
     if (!Requested)
       return AnyValue::poison();
-    if (*Requested != "C" && *Requested != "POSIX")
+
+    auto GetEnv = [&](StringRef Key) -> std::optional<std::string> {
+      AnyValue Ptr = findEnvironmentPointer(Key, Exec);
+      if (Ptr.isPoison() || !Ptr.isPointer() ||
+          Ptr.asPointer().isNullPtr(0, Ctx.getDataLayout()))
+        return std::nullopt;
+      return Exec.readCString(Ptr.asPointer());
+    };
+    auto IsCLocale = [](StringRef Locale) {
+      return Locale == "C" || Locale == "POSIX";
+    };
+
+    if (Requested->empty()) {
+      std::optional<std::string> Selected = GetEnv("LC_ALL");
+      if (!Selected || Selected->empty()) {
+        if (Category != LcAll) {
+          const char *CategoryEnv = nullptr;
+          switch (Category) {
+          case LcCtype:
+            CategoryEnv = "LC_CTYPE";
+            break;
+          case 1:
+            CategoryEnv = "LC_NUMERIC";
+            break;
+          case 2:
+            CategoryEnv = "LC_TIME";
+            break;
+          case 3:
+            CategoryEnv = "LC_COLLATE";
+            break;
+          case 4:
+            CategoryEnv = "LC_MONETARY";
+            break;
+          case 5:
+            CategoryEnv = "LC_MESSAGES";
+            break;
+          case 7:
+            CategoryEnv = "LC_PAPER";
+            break;
+          case 8:
+            CategoryEnv = "LC_NAME";
+            break;
+          case 9:
+            CategoryEnv = "LC_ADDRESS";
+            break;
+          case 10:
+            CategoryEnv = "LC_TELEPHONE";
+            break;
+          case 11:
+            CategoryEnv = "LC_MEASUREMENT";
+            break;
+          case LcIdentification:
+            CategoryEnv = "LC_IDENTIFICATION";
+            break;
+          default:
+            llvm_unreachable("unexpected locale category");
+          }
+          Selected = GetEnv(CategoryEnv);
+        }
+        if (!Selected || Selected->empty())
+          Selected = GetEnv("LANG");
+      }
+      if (Selected && !Selected->empty() && !IsCLocale(*Selected))
+        return nullPointer();
+    } else if (!IsCLocale(*Requested)) {
       return nullPointer();
+    }
 
     S.Locale.CurrentLocale = CLocaleName;
     MemoryObject *NameObj =

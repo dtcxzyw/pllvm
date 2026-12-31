@@ -1,0 +1,65 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: default=C
+; CHECK-NEXT: query=C
+; CHECK-NEXT: bad=(null)
+; CHECK-NEXT: after-bad=C
+; CHECK-NEXT: ctype-c=C
+; CHECK-NEXT: time-bad=(null)
+; CHECK-NEXT: lang-c=C
+
+@fmt = private constant [7 x i8] c"%s=%s\0A\00"
+@null = private constant [7 x i8] c"(null)\00"
+@empty = private constant [1 x i8] c"\00"
+@default_name = private constant [8 x i8] c"default\00"
+@query_name = private constant [6 x i8] c"query\00"
+@bad_name = private constant [4 x i8] c"bad\00"
+@after_bad_name = private constant [10 x i8] c"after-bad\00"
+@ctype_name = private constant [8 x i8] c"ctype-c\00"
+@time_name = private constant [9 x i8] c"time-bad\00"
+@lang_name = private constant [7 x i8] c"lang-c\00"
+
+@lang_bad = private constant [17 x i8] c"LANG=fr_FR.UTF-8\00"
+@lang_c = private constant [7 x i8] c"LANG=C\00"
+@lc_all_empty = private constant [8 x i8] c"LC_ALL=\00"
+@lc_ctype_c = private constant [11 x i8] c"LC_CTYPE=C\00"
+
+@entries_bad = global [2 x ptr] [ptr @lang_bad, ptr null], align 8
+@entries_lang_c = global [2 x ptr] [ptr @lang_c, ptr null], align 8
+@entries_mixed = global [4 x ptr] [ptr @lc_all_empty, ptr @lc_ctype_c, ptr @lang_bad, ptr null], align 8
+@environ = external global ptr
+
+declare i32 @printf(ptr, ...)
+declare ptr @setlocale(i32, ptr)
+
+define void @check(ptr %name, ptr %result) {
+entry:
+  %isnull = icmp eq ptr %result, null
+  %text = select i1 %isnull, ptr @null, ptr %result
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, ptr %name, ptr %text)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %r0 = call ptr @setlocale(i32 6, ptr @empty)
+  call void @check(ptr @default_name, ptr %r0)
+  %r1 = call ptr @setlocale(i32 6, ptr null)
+  call void @check(ptr @query_name, ptr %r1)
+
+  store ptr @entries_bad, ptr @environ, align 8
+  %r2 = call ptr @setlocale(i32 6, ptr @empty)
+  call void @check(ptr @bad_name, ptr %r2)
+  %r3 = call ptr @setlocale(i32 6, ptr null)
+  call void @check(ptr @after_bad_name, ptr %r3)
+
+  store ptr @entries_mixed, ptr @environ, align 8
+  %r4 = call ptr @setlocale(i32 0, ptr @empty)
+  call void @check(ptr @ctype_name, ptr %r4)
+  %r5 = call ptr @setlocale(i32 2, ptr @empty)
+  call void @check(ptr @time_name, ptr %r5)
+
+  store ptr @entries_lang_c, ptr @environ, align 8
+  %r6 = call ptr @setlocale(i32 6, ptr @empty)
+  call void @check(ptr @lang_name, ptr %r6)
+  ret i32 0
+}

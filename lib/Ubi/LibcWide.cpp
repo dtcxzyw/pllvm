@@ -94,6 +94,8 @@ struct WideGuestTm {
 };
 
 enum class WideOp {
+  Mbtowc,
+  Wctomb,
   Mbrtowc,
   Wcrtomb,
   Mbsrtowcs,
@@ -167,6 +169,8 @@ static const CType WcsftimeParams[] = {CType::Ptr, CType::SizeT, CType::Ptr,
                                        CType::Ptr};
 
 static const WideProto WideProtos[] = {
+    {"mbtowc", WideOp::Mbtowc, CType::Int, PtrPtrSizeParams},
+    {"wctomb", WideOp::Wctomb, CType::Int, PtrIntParams},
     {"mbrtowc", WideOp::Mbrtowc, CType::SizeT, MbrtowcParams},
     {"wcrtomb", WideOp::Wcrtomb, CType::SizeT, WcrtombParams},
     {"mbsrtowcs", WideOp::Mbsrtowcs, CType::SizeT, MbrtowcParams},
@@ -666,6 +670,46 @@ std::optional<AnyValue> Libc::callWide(Function &Callee, CallBase &CB,
   };
 
   switch (Proto->Op) {
+  case WideOp::Mbtowc: {
+    if (IsNull(Args[1]))
+      return MakeInt(0);
+
+    auto Byte = loadByte(Args[1], Exec);
+    if (!Byte)
+      return AnyValue::poison();
+    uint64_t Limit = Args[2].asInteger().getZExtValue();
+    if (Limit == 0) {
+      if (*Byte != 0)
+        return MakeInt(-1);
+      if (!IsNull(Args[0])) {
+        uint32_t Unit = 0;
+        if (!StoreUnits(Args[0], ArrayRef<uint32_t>(&Unit, 1)))
+          return AnyValue::poison();
+      }
+      return MakeInt(0);
+    }
+
+    uint32_t Unit = *Byte;
+    if (!IsNull(Args[0]) && !StoreUnits(Args[0], ArrayRef<uint32_t>(&Unit, 1)))
+      return AnyValue::poison();
+    return MakeInt(Unit == 0 ? 0 : 1);
+  }
+
+  case WideOp::Wctomb: {
+    if (IsNull(Args[0]))
+      return MakeInt(0);
+
+    uint64_t Wide = Args[1].asInteger().getZExtValue();
+    if (Wide > 0xFF) {
+      setErrno(ErrnoIlseq);
+      return MakeInt(-1);
+    }
+    uint8_t Byte = static_cast<uint8_t>(Wide);
+    if (!storeBytes(Args[0], ArrayRef<uint8_t>(&Byte, 1), Exec))
+      return AnyValue::poison();
+    return MakeInt(1);
+  }
+
   case WideOp::Mbrtowc: {
     if (!ResetState(Args[3]))
       return AnyValue::poison();

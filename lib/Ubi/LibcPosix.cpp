@@ -998,6 +998,43 @@ std::optional<AnyValue> Libc::readlink(ArrayRef<AnyValue> Args,
   return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
 }
 
+std::optional<AnyValue> Libc::readlinkat(ArrayRef<AnyValue> Args,
+                                         ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "readlinkat", "path", Exec, Ctx))
+    return AnyValue::poison();
+  auto Path = Exec.readCString(Args[1].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+
+  int HostDirFd = AT_FDCWD;
+  int GuestDirFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  if (GuestDirFd != AT_FDCWD) {
+    std::optional<int> DirFd = getHostFd(GuestDirFd, Exec);
+    if (!DirFd)
+      return AnyValue(APInt::getAllOnes(getSSizeTBits()));
+    HostDirFd = *DirFd;
+  }
+
+  uint64_t Size = Args[3].asInteger().getZExtValue();
+  if (Size == 0)
+    return AnyValue(APInt(getSSizeTBits(), 0));
+  if (!checkNonNullPointer(Args[2], "readlinkat", "buffer", Exec, Ctx))
+    return AnyValue::poison();
+
+  std::vector<char> Buffer(Size);
+  errno = 0;
+  ssize_t Result = ::readlinkat(HostDirFd, Path->c_str(), Buffer.data(),
+                                static_cast<size_t>(Size));
+  if (Result < 0) {
+    setErrno(errno);
+    return AnyValue(APInt::getAllOnes(getSSizeTBits()));
+  }
+  std::vector<uint8_t> Bytes(Buffer.begin(), Buffer.begin() + Result);
+  if (!Bytes.empty() && !storeBytes(Args[2], Bytes, Exec))
+    return AnyValue::poison();
+  return AnyValue(APInt(getSSizeTBits(), static_cast<uint64_t>(Result), true));
+}
+
 std::optional<AnyValue> Libc::symlink(ArrayRef<AnyValue> Args,
                                       ExecutorBase &Exec) {
   if (!checkNonNullPointer(Args[0], "symlink", "target", Exec, Ctx) ||
@@ -1026,6 +1063,43 @@ std::optional<AnyValue> Libc::link(ArrayRef<AnyValue> Args,
     return AnyValue::poison();
   errno = 0;
   int Result = ::link(OldPath->c_str(), NewPath->c_str());
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::linkat(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[1], "linkat", "oldpath", Exec, Ctx) ||
+      !checkNonNullPointer(Args[3], "linkat", "newpath", Exec, Ctx))
+    return AnyValue::poison();
+  auto OldPath = Exec.readCString(Args[1].asPointer());
+  auto NewPath = Exec.readCString(Args[3].asPointer());
+  if (!OldPath || !NewPath)
+    return AnyValue::poison();
+
+  int HostOldDirFd = AT_FDCWD;
+  int GuestOldDirFd = static_cast<int>(Args[0].asInteger().getSExtValue());
+  if (GuestOldDirFd != AT_FDCWD) {
+    std::optional<int> DirFd = getHostFd(GuestOldDirFd, Exec);
+    if (!DirFd)
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    HostOldDirFd = *DirFd;
+  }
+  int HostNewDirFd = AT_FDCWD;
+  int GuestNewDirFd = static_cast<int>(Args[2].asInteger().getSExtValue());
+  if (GuestNewDirFd != AT_FDCWD) {
+    std::optional<int> DirFd = getHostFd(GuestNewDirFd, Exec);
+    if (!DirFd)
+      return AnyValue(APInt::getAllOnes(Exec.getIntSize()));
+    HostNewDirFd = *DirFd;
+  }
+
+  int Flags = static_cast<int>(Args[4].asInteger().getSExtValue());
+  errno = 0;
+  int Result = ::linkat(HostOldDirFd, OldPath->c_str(), HostNewDirFd,
+                        NewPath->c_str(), Flags);
   if (Result < 0)
     setErrno(errno);
   return AnyValue(
@@ -1103,6 +1177,22 @@ std::optional<AnyValue> Libc::fchmod(ArrayRef<AnyValue> Args,
   mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
   errno = 0;
   int Result = ::fchmod(*HostFd, Mode);
+  if (Result < 0)
+    setErrno(errno);
+  return AnyValue(
+      APInt(Exec.getIntSize(), static_cast<uint64_t>(Result), true));
+}
+
+std::optional<AnyValue> Libc::lchmod(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "lchmod", "path", Exec, Ctx))
+    return AnyValue::poison();
+  auto Path = Exec.readCString(Args[0].asPointer());
+  if (!Path)
+    return AnyValue::poison();
+  mode_t Mode = static_cast<mode_t>(Args[1].asInteger().getZExtValue());
+  errno = 0;
+  int Result = ::lchmod(Path->c_str(), Mode);
   if (Result < 0)
     setErrno(errno);
   return AnyValue(

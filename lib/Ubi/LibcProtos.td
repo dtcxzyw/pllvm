@@ -1245,6 +1245,21 @@ def Utimes : LibcFunc {
   let Params = [Ptr, Ptr];
 }
 
+// int lutimes(const char *filename, const struct timeval times[2]);
+def Lutimes : LibcFunc {
+  let Name = "lutimes";
+  let Return = Int;
+  let Params = [Ptr, Ptr];
+}
+
+// int futimesat(int dirfd, const char *pathname,
+//               const struct timeval times[2]);
+def Futimesat : LibcFunc {
+  let Name = "futimesat";
+  let Return = Int;
+  let Params = [Int, Ptr, Ptr];
+}
+
 // int futimens(int fd, const struct timespec times[2]);
 def Futimens : LibcFunc {
   let Name = "futimens";
@@ -1307,6 +1322,13 @@ def Rmdir : LibcFunc {
 // int chmod(const char *path, mode_t mode);
 def Chmod : LibcFunc {
   let Name = "chmod";
+  let Return = Int;
+  let Params = [Ptr, Int];
+}
+
+// int lchmod(const char *path, mode_t mode);
+def Lchmod : LibcFunc {
+  let Name = "lchmod";
   let Return = Int;
   let Params = [Ptr, Int];
 }
@@ -1404,6 +1426,13 @@ def Readlink : LibcFunc {
   let Params = [Ptr, Ptr, SizeT];
 }
 
+// ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t bufsiz);
+def Readlinkat : LibcFunc {
+  let Name = "readlinkat";
+  let Return = SSizeT;
+  let Params = [Int, Ptr, Ptr, SizeT];
+}
+
 // int symlink(const char *target, const char *linkpath);
 def Symlink : LibcFunc {
   let Name = "symlink";
@@ -1416,6 +1445,14 @@ def Link : LibcFunc {
   let Name = "link";
   let Return = Int;
   let Params = [Ptr, Ptr];
+}
+
+// int linkat(int olddirfd, const char *oldpath, int newdirfd,
+//            const char *newpath, int flags);
+def Linkat : LibcFunc {
+  let Name = "linkat";
+  let Return = Int;
+  let Params = [Int, Ptr, Int, Ptr, Int];
 }
 
 // int remove(const char *path);

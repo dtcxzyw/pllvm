@@ -1,0 +1,79 @@
+; RUN: %pllvm --ubi %s -- %t.dat | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry futimesat_null_path %s -- %t.dat 2>&1 | %FileCheck %s --check-prefix=FUTIMESAT-NULL
+; RUN: %not %pllvm --ubi --ubi-entry futimesat_uninitialized %s -- %t.dat 2>&1 | %FileCheck %s --check-prefix=FUTIMESAT-UNINIT
+; RUN: %not %pllvm --ubi --ubi-entry lutimes_null_path %s -- %t.dat 2>&1 | %FileCheck %s --check-prefix=LUTIMES-NULL
+; RUN: %not %pllvm --ubi --ubi-entry lutimes_uninitialized %s -- %t.dat 2>&1 | %FileCheck %s --check-prefix=LUTIMES-UNINIT
+; CHECK: futimesat=0 sec=33333 nsec=444000000
+; CHECK-NEXT: lutimes=0 sec=55555 nsec=666000000
+; FUTIMESAT-NULL: UB: futimesat: null pathname pointer.
+; FUTIMESAT-UNINIT: UB: futimesat: uninitialized timeval.
+; LUTIMES-NULL: UB: lutimes: null filename pointer.
+; LUTIMES-UNINIT: UB: lutimes: uninitialized timeval.
+
+@times = global [32 x i8] zeroinitializer, align 8
+@times2 = global [32 x i8] zeroinitializer, align 8
+@statbuf = global [144 x i8] zeroinitializer, align 8
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@fmt = private constant [33 x i8] c"futimesat=%d sec=%lld nsec=%lld\0A\00"
+@fmt2 = private constant [31 x i8] c"lutimes=%d sec=%lld nsec=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i32 @futimesat(i32, ptr, ptr)
+declare i32 @lutimes(ptr, ptr)
+declare i32 @stat(ptr, ptr)
+declare i32 @remove(ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %pathp = getelementptr ptr, ptr %argv, i64 1
+  %path = load ptr, ptr %pathp, align 8
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 577, i32 420)
+  store i64 11111, ptr @times, align 8
+  store i64 222000, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 8), align 8
+  store i64 33333, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 16), align 8
+  store i64 444000, ptr getelementptr inbounds ([32 x i8], ptr @times, i64 0, i64 24), align 8
+  %rf = call i32 @futimesat(i32 -100, ptr %path, ptr @times)
+  %s1 = call i32 @stat(ptr %path, ptr @statbuf)
+  %sec1 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 88), align 8
+  %nsec1 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 96), align 8
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i32 %rf, i64 %sec1, i64 %nsec1)
+
+  store i64 55555, ptr getelementptr inbounds ([32 x i8], ptr @times2, i64 0, i64 16), align 8
+  store i64 666000, ptr getelementptr inbounds ([32 x i8], ptr @times2, i64 0, i64 24), align 8
+  %rl = call i32 @lutimes(ptr %path, ptr @times2)
+  %s2 = call i32 @stat(ptr %path, ptr @statbuf)
+  %sec2 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 88), align 8
+  %nsec2 = load i64, ptr getelementptr inbounds ([144 x i8], ptr @statbuf, i64 0, i64 96), align 8
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt2, i32 %rl, i64 %sec2, i64 %nsec2)
+  %c = call i32 @close(i32 %fd)
+  %rm = call i32 @remove(ptr %path)
+  ret i32 0
+}
+
+define i32 @futimesat_null_path(i32 %argc, ptr %argv) {
+entry:
+  %r = call i32 @futimesat(i32 -100, ptr null, ptr @times)
+  ret i32 0
+}
+
+define i32 @futimesat_uninitialized(i32 %argc, ptr %argv) {
+entry:
+  %times = alloca [32 x i8], align 8
+  %r = call i32 @futimesat(i32 -100, ptr @devnull, ptr %times)
+  ret i32 0
+}
+
+define i32 @lutimes_null_path(i32 %argc, ptr %argv) {
+entry:
+  %r = call i32 @lutimes(ptr null, ptr @times)
+  ret i32 0
+}
+
+define i32 @lutimes_uninitialized(i32 %argc, ptr %argv) {
+entry:
+  %times = alloca [32 x i8], align 8
+  %r = call i32 @lutimes(ptr @devnull, ptr %times)
+  ret i32 0
+}

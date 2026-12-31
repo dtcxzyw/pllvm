@@ -1,0 +1,68 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: mbtowc-reset=0
+; CHECK-NEXT: mbtowc-reset0=0
+; CHECK-NEXT: mbtowc-a=1,65
+; CHECK-NEXT: mbtowc-nul=0,0
+; CHECK-NEXT: mbtowc-zero-nul=0,0
+; CHECK-NEXT: mbtowc-zero-bad=-1
+; CHECK-NEXT: wctomb-reset=0
+; CHECK-NEXT: wctomb-a=1,65
+; CHECK-NEXT: wctomb-nul=1,0
+; CHECK-NEXT: wctomb-invalid=-1,84
+
+@a = private constant [2 x i8] c"A\00"
+@nul = private constant [1 x i8] c"\00"
+@bytebuf = global [4 x i8] zeroinitializer
+@wc = global i32 0
+@fmt_reset = private constant [17 x i8] c"mbtowc-reset=%d\0A\00"
+@fmt_reset0 = private constant [18 x i8] c"mbtowc-reset0=%d\0A\00"
+@fmt_a = private constant [16 x i8] c"mbtowc-a=%d,%d\0A\00"
+@fmt_nul = private constant [18 x i8] c"mbtowc-nul=%d,%d\0A\00"
+@fmt_zero_nul = private constant [23 x i8] c"mbtowc-zero-nul=%d,%d\0A\00"
+@fmt_zero_bad = private constant [20 x i8] c"mbtowc-zero-bad=%d\0A\00"
+@fmt_wreset = private constant [17 x i8] c"wctomb-reset=%d\0A\00"
+@fmt_wa = private constant [16 x i8] c"wctomb-a=%d,%d\0A\00"
+@fmt_wnul = private constant [18 x i8] c"wctomb-nul=%d,%d\0A\00"
+@fmt_winvalid = private constant [22 x i8] c"wctomb-invalid=%d,%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @mbtowc(ptr, ptr, i64)
+declare i32 @wctomb(ptr, i32)
+declare ptr @__errno_location()
+
+define i32 @main() {
+entry:
+  %r0 = call i32 @mbtowc(ptr null, ptr null, i64 1)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt_reset, i32 %r0)
+  %r1 = call i32 @mbtowc(ptr null, ptr null, i64 0)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_reset0, i32 %r1)
+  %r2 = call i32 @mbtowc(ptr @wc, ptr @a, i64 1)
+  %w2 = load i32, ptr @wc, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_a, i32 %r2, i32 %w2)
+  %r3 = call i32 @mbtowc(ptr @wc, ptr @nul, i64 1)
+  %w3 = load i32, ptr @wc, align 4
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_nul, i32 %r3, i32 %w3)
+  %r4 = call i32 @mbtowc(ptr @wc, ptr @nul, i64 0)
+  %w4 = load i32, ptr @wc, align 4
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt_zero_nul, i32 %r4, i32 %w4)
+  %r5 = call i32 @mbtowc(ptr @wc, ptr @a, i64 0)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt_zero_bad, i32 %r5)
+
+  %r6 = call i32 @wctomb(ptr null, i32 65)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt_wreset, i32 %r6)
+  %r7 = call i32 @wctomb(ptr @bytebuf, i32 65)
+  %b7 = load i8, ptr @bytebuf, align 1
+  %b7i = zext i8 %b7 to i32
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt_wa, i32 %r7, i32 %b7i)
+  %r8 = call i32 @wctomb(ptr @bytebuf, i32 0)
+  %b8 = load i8, ptr @bytebuf, align 1
+  %b8i = zext i8 %b8 to i32
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt_wnul, i32 %r8, i32 %b8i)
+
+  %ep = call ptr @__errno_location()
+  store i32 0, ptr %ep, align 4
+  %r9 = call i32 @wctomb(ptr @bytebuf, i32 256)
+  %e9 = load i32, ptr %ep, align 4
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt_winvalid, i32 %r9, i32 %e9)
+  ret i32 0
+}

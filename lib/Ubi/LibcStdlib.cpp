@@ -358,16 +358,7 @@ Error Libc::rebuildEnvironment() {
   return Error::success();
 }
 
-std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
-                                     ExecutorBase &Exec) {
-  if (!checkNonNullPointer(Args[0], "getenv", "name", Exec, Ctx))
-    return AnyValue::poison();
-  auto Name = Exec.readCString(Args[0].asPointer());
-  if (!Name)
-    return AnyValue::poison();
-  if (Name->empty() || Name->find('=') != std::string::npos)
-    return nullPointer();
-
+AnyValue Libc::findEnvironmentPointer(StringRef Name, ExecutorBase &Exec) {
   const DataLayout &DL = Ctx.getDataLayout();
   Type *PtrTy = PointerType::get(Ctx.getContext(), 0);
   uint64_t PtrSize = DL.getPointerSize(0);
@@ -413,24 +404,35 @@ std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
       std::optional<std::string> Text = Exec.readCString(Entry);
       if (!Text)
         return nullPointer();
-      if (Text->size() > Name->size() &&
-          Text->compare(0, Name->size(), *Name) == 0 &&
-          (*Text)[Name->size()] == '=')
-        return addToPointer(Entry, Name->size() + 1);
+      if (Text->size() > Name.size() &&
+          Text->compare(0, Name.size(), Name) == 0 &&
+          (*Text)[Name.size()] == '=')
+        return addToPointer(Entry, Name.size() + 1);
     }
     return nullPointer();
   }
 
   for (size_t I = 0; I != Environment.size(); ++I) {
     const std::string &Entry = Environment[I];
-    if (Entry.size() <= Name->size() ||
-        Entry.compare(0, Name->size(), *Name) != 0 ||
-        Entry[Name->size()] != '=')
+    if (Entry.size() <= Name.size() ||
+        Entry.compare(0, Name.size(), Name) != 0 || Entry[Name.size()] != '=')
       continue;
     AnyValue Base = AnyValue(Ctx.deriveFromMemoryObject(EnvironmentObjects[I]));
-    return addToPointer(Base.asPointer(), Name->size() + 1);
+    return addToPointer(Base.asPointer(), Name.size() + 1);
   }
   return nullPointer();
+}
+
+std::optional<AnyValue> Libc::getenv(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec) {
+  if (!checkNonNullPointer(Args[0], "getenv", "name", Exec, Ctx))
+    return AnyValue::poison();
+  auto Name = Exec.readCString(Args[0].asPointer());
+  if (!Name)
+    return AnyValue::poison();
+  if (Name->empty() || Name->find('=') != std::string::npos)
+    return nullPointer();
+  return findEnvironmentPointer(*Name, Exec);
 }
 
 std::optional<AnyValue> Libc::setenv(ArrayRef<AnyValue> Args,
@@ -581,6 +583,32 @@ std::optional<AnyValue> Libc::labs(ArrayRef<AnyValue> Args,
 std::optional<AnyValue> Libc::llabs(ArrayRef<AnyValue> Args,
                                     ExecutorBase &Exec) {
   return absoluteValue(*ABI, CType::LongLong, Args[0], Exec, "llabs");
+}
+
+std::optional<AnyValue> Libc::lldiv(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec) {
+  if (!ABI)
+    return std::nullopt;
+  APInt Dividend = Args[0].asInteger();
+  APInt Divisor = Args[1].asInteger();
+  if (Dividend.getBitWidth() != Divisor.getBitWidth()) {
+    Exec.reportError() << "lldiv: mismatched operand widths.";
+    return AnyValue::poison();
+  }
+  if (Divisor.isZero()) {
+    Exec.reportImmediateUB() << "lldiv: division by zero.";
+    return AnyValue::poison();
+  }
+  if (Dividend.isMinSignedValue() && Divisor.isAllOnes()) {
+    Exec.reportImmediateUB() << "lldiv: signed division overflow.";
+    return AnyValue::poison();
+  }
+  APInt Quotient = Dividend.sdiv(Divisor);
+  APInt Remainder = Dividend.srem(Divisor);
+  std::vector<AnyValue> Result;
+  Result.push_back(AnyValue(std::move(Quotient)));
+  Result.push_back(AnyValue(std::move(Remainder)));
+  return AnyValue(std::move(Result));
 }
 
 std::optional<AnyValue> Libc::alignedAlloc(ArrayRef<AnyValue> Args,

@@ -1,0 +1,102 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- %t.file %t.link %t.hard | %FileCheck %s --check-prefix=OK
+; RUN: %not %pllvm --ubi --ubi-entry readlinkat_null_path %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-READLINKAT-PATH
+; RUN: %not %pllvm --ubi --ubi-entry readlinkat_null_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-READLINKAT-BUFFER
+; RUN: %not %pllvm --ubi --ubi-entry linkat_null_old %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LINKAT-OLD
+; RUN: %not %pllvm --ubi --ubi-entry linkat_null_new %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LINKAT-NEW
+; RUN: %not %pllvm --ubi --ubi-entry lchmod_null %s -- 2>&1 | %FileCheck %s --check-prefix=NULL-LCHMOD
+; OK: readlinkat-ok=1 cmp=0 linkat=0 content=0 lchmod=0 access-before=-1 access-after=0
+; NULL-READLINKAT-PATH: UB: readlinkat: null path pointer.
+; NULL-READLINKAT-BUFFER: UB: readlinkat: null buffer pointer.
+; NULL-LINKAT-OLD: UB: linkat: null oldpath pointer.
+; NULL-LINKAT-NEW: UB: linkat: null newpath pointer.
+; NULL-LCHMOD: UB: lchmod: null path pointer.
+
+@data = private constant [5 x i8] c"data\00"
+@devnull = private constant [10 x i8] c"/dev/null\00"
+@buf = global [256 x i8] zeroinitializer
+@readbuf = global [8 x i8] zeroinitializer
+@fmt = private constant [89 x i8] c"readlinkat-ok=%d cmp=%d linkat=%d content=%d lchmod=%d access-before=%d access-after=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare i32 @symlink(ptr, ptr)
+declare i64 @readlinkat(i32, ptr, ptr, i64)
+declare i32 @linkat(i32, ptr, i32, ptr, i32)
+declare i32 @lchmod(ptr, i32)
+declare i32 @access(ptr, i32)
+declare i32 @unlink(ptr)
+declare i32 @strcmp(ptr, ptr)
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %p1 = getelementptr ptr, ptr %argv, i64 1
+  %file = load ptr, ptr %p1, align 8
+  %p2 = getelementptr ptr, ptr %argv, i64 2
+  %linkpath = load ptr, ptr %p2, align 8
+  %p3 = getelementptr ptr, ptr %argv, i64 3
+  %hardpath = load ptr, ptr %p3, align 8
+
+  %fd = call i32 (ptr, i32, ...) @open(ptr %file, i32 577, i32 384)
+  %w = call i64 @write(i32 %fd, ptr @data, i64 4)
+  %c0 = call i32 @close(i32 %fd)
+  %access_before = call i32 @access(ptr %file, i32 1)
+
+  %sl = call i32 @symlink(ptr %file, ptr %linkpath)
+  %rl = call i64 @readlinkat(i32 -100, ptr %linkpath, ptr @buf, i64 256)
+  %rlpos = icmp sgt i64 %rl, 0
+  %rloki = zext i1 %rlpos to i32
+  %bufend = getelementptr inbounds [256 x i8], ptr @buf, i64 0, i64 %rl
+  store i8 0, ptr %bufend, align 1
+  %cmp = call i32 @strcmp(ptr @buf, ptr %file)
+
+  %lk = call i32 @linkat(i32 -100, ptr %file, i32 -100, ptr %hardpath, i32 0)
+  %hfd = call i32 (ptr, i32, ...) @open(ptr %hardpath, i32 0)
+  %rd = call i64 @read(i32 %hfd, ptr @readbuf, i64 4)
+  %rc0 = call i32 @close(i32 %hfd)
+  store i8 0, ptr getelementptr inbounds ([8 x i8], ptr @readbuf, i64 0, i64 4), align 1
+  %content = call i32 @strcmp(ptr @readbuf, ptr @data)
+
+  %lc = call i32 @lchmod(ptr %hardpath, i32 493)
+  %access_after = call i32 @access(ptr %file, i32 1)
+
+  %u1 = call i32 @unlink(ptr %file)
+  %u2 = call i32 @unlink(ptr %linkpath)
+  %u3 = call i32 @unlink(ptr %hardpath)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %rloki, i32 %cmp, i32 %lk,
+                                   i32 %content, i32 %lc, i32 %access_before,
+                                   i32 %access_after)
+  ret i32 0
+}
+
+define i32 @readlinkat_null_path() {
+entry:
+  %r = call i64 @readlinkat(i32 -100, ptr null, ptr @buf, i64 1)
+  ret i32 0
+}
+
+define i32 @readlinkat_null_buffer() {
+entry:
+  %r = call i64 @readlinkat(i32 -100, ptr @devnull, ptr null, i64 1)
+  ret i32 0
+}
+
+define i32 @linkat_null_old() {
+entry:
+  %r = call i32 @linkat(i32 -100, ptr null, i32 -100, ptr @devnull, i32 0)
+  ret i32 0
+}
+
+define i32 @linkat_null_new() {
+entry:
+  %r = call i32 @linkat(i32 -100, ptr @devnull, i32 -100, ptr null, i32 0)
+  ret i32 0
+}
+
+define i32 @lchmod_null() {
+entry:
+  %r = call i32 @lchmod(ptr null, i32 384)
+  ret i32 0
+}

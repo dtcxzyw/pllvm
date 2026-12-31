@@ -229,6 +229,9 @@ private:
   std::optional<AnyValue> futimens(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> utime(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> utimes(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> lutimes(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> futimesat(ArrayRef<AnyValue> Args,
+                                    ExecutorBase &Exec);
 
   std::optional<AnyValue> strtol(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> strtoul(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -245,6 +248,7 @@ private:
   std::optional<AnyValue> abs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> labs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> llabs(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> lldiv(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> alignedAlloc(ArrayRef<AnyValue> Args,
                                        ExecutorBase &Exec);
   std::optional<AnyValue> mallocUsableSize(ArrayRef<AnyValue> Args,
@@ -336,6 +340,7 @@ private:
   std::optional<AnyValue> rmdir(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> chmod(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> fchmod(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> lchmod(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> umask(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> getuid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> geteuid(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
@@ -349,8 +354,11 @@ private:
                                     ExecutorBase &Exec);
   std::optional<AnyValue> truncate(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> readlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> readlinkat(ArrayRef<AnyValue> Args,
+                                     ExecutorBase &Exec);
   std::optional<AnyValue> symlink(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> link(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
+  std::optional<AnyValue> linkat(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
   std::optional<AnyValue> remove(ArrayRef<AnyValue> Args, ExecutorBase &Exec);
 
   /// Formats Args[FormatArg..] into \p Output. Returns the number of bytes
@@ -400,6 +408,7 @@ private:
   Error seedPointerGlobal(StringRef Name, const AnyValue &Value);
   Error rebuildEnvironment();
   Error initializeCTypes();
+  AnyValue findEnvironmentPointer(StringRef Name, ExecutorBase &Exec);
 
   HostEnvironment &Env;
   Context &Ctx;

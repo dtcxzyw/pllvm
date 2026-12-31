@@ -1,0 +1,44 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry lldiv_zero %s -- 2>&1 | %FileCheck %s --check-prefix=ZERO
+; RUN: %not %pllvm --ubi --ubi-entry lldiv_overflow %s -- 2>&1 | %FileCheck %s --check-prefix=OVERFLOW
+; CHECK: 17/5=3 rem=2
+; CHECK-NEXT: -17/5=-3 rem=-2
+; CHECK-NEXT: 17/-5=-3 rem=2
+; CHECK-NEXT: -17/-5=3 rem=-2
+; ZERO: UB: lldiv: division by zero.
+; OVERFLOW: UB: lldiv: signed division overflow.
+
+@fmt = private constant [25 x i8] c"%lld/%lld=%lld rem=%lld\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare { i64, i64 } @lldiv(i64, i64)
+
+define void @show(i64 %a, i64 %b) {
+entry:
+  %r = call { i64, i64 } @lldiv(i64 %a, i64 %b)
+  %q = extractvalue { i64, i64 } %r, 0
+  %rem = extractvalue { i64, i64 } %r, 1
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a, i64 %b, i64 %q, i64 %rem)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  call void @show(i64 17, i64 5)
+  call void @show(i64 -17, i64 5)
+  call void @show(i64 17, i64 -5)
+  call void @show(i64 -17, i64 -5)
+  ret i32 0
+}
+
+define i32 @lldiv_zero() {
+entry:
+  %r = call { i64, i64 } @lldiv(i64 1, i64 0)
+  ret i32 0
+}
+
+define i32 @lldiv_overflow() {
+entry:
+  %r = call { i64, i64 } @lldiv(i64 -9223372036854775808, i64 -1)
+  ret i32 0
+}

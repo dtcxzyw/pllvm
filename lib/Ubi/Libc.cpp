@@ -1357,7 +1357,22 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
                                    ArrayRef<AnyValue> Args,
                                    ExecutorBase &Exec) {
   bool C23Alias = Callee.getName().starts_with("__isoc23_");
-  const LibcEntry *Entry = lookupLibcEntry(canonicalLibcName(Callee.getName()));
+  StringRef Name = canonicalLibcName(Callee.getName());
+  if (Name == "lldiv") {
+    FunctionType *FT = CB.getFunctionType();
+    auto *ST = dyn_cast<StructType>(FT->getReturnType());
+    if (!ABI || FT->isVarArg() || FT->getNumParams() != 2 || !ST ||
+        ST->getNumElements() != 2 ||
+        !ABI->matches(CType::LongLong, FT->getParamType(0)) ||
+        !ABI->matches(CType::LongLong, FT->getParamType(1)) ||
+        !ABI->matches(CType::LongLong, ST->getElementType(0)) ||
+        !ABI->matches(CType::LongLong, ST->getElementType(1)))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return lldiv(Args, Exec);
+  }
+  const LibcEntry *Entry = lookupLibcEntry(Name);
   if (Entry) {
     if (!ABI || !matches(*ABI, *Entry, CB.getFunctionType()))
       return std::nullopt;
@@ -1544,10 +1559,14 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return truncate(Args, Exec);
     case LibcFunc::Readlink:
       return readlink(Args, Exec);
+    case LibcFunc::Readlinkat:
+      return readlinkat(Args, Exec);
     case LibcFunc::Symlink:
       return symlink(Args, Exec);
     case LibcFunc::Link:
       return link(Args, Exec);
+    case LibcFunc::Linkat:
+      return linkat(Args, Exec);
     case LibcFunc::Remove:
       return remove(Args, Exec);
     case LibcFunc::Mkdir:
@@ -1558,6 +1577,8 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return chmod(Args, Exec);
     case LibcFunc::Fchmod:
       return fchmod(Args, Exec);
+    case LibcFunc::Lchmod:
+      return lchmod(Args, Exec);
     case LibcFunc::Umask:
       return umask(Args, Exec);
     case LibcFunc::Getuid:
@@ -1612,6 +1633,10 @@ std::optional<AnyValue> Libc::call(Function &Callee, CallBase &CB,
       return utime(Args, Exec);
     case LibcFunc::Utimes:
       return utimes(Args, Exec);
+    case LibcFunc::Lutimes:
+      return lutimes(Args, Exec);
+    case LibcFunc::Futimesat:
+      return futimesat(Args, Exec);
     case LibcFunc::Getopt:
       return getopt(Args, Exec);
     case LibcFunc::GetoptLong:
