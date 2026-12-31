@@ -1,0 +1,22 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: poll=0 revents=0
+
+%struct.pollfd = type { i32, i16, i16 }
+@fmt = private constant [20 x i8] c"poll=%d revents=%d\0A\00"
+
+declare i32 @printf(ptr, ...)
+declare i32 @poll(ptr, i64, i32)
+
+define i32 @main() {
+entry:
+  %pfd = alloca %struct.pollfd, align 4
+  store i32 -1, ptr %pfd, align 4
+  %events = getelementptr inbounds %struct.pollfd, ptr %pfd, i32 0, i32 1
+  store i16 1, ptr %events, align 2
+  %r = call i32 @poll(ptr %pfd, i64 1, i32 0)
+  %reventsp = getelementptr inbounds %struct.pollfd, ptr %pfd, i32 0, i32 2
+  %revents = load i16, ptr %reventsp, align 2
+  %reventsi = sext i16 %revents to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 %r, i32 %reventsi)
+  ret i32 0
+}

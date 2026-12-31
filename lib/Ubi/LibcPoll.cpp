@@ -268,13 +268,24 @@ std::optional<AnyValue> Libc::callPoll(Function &Callee, CallBase &CB,
     if (Bytes != 0 && !verifyGuestRange(Exec, Args[0], Bytes, Align(4), true))
       return AnyValue::poison();
 
-    std::vector<uint8_t> GuestFds;
+    std::vector<uint8_t> GuestFds(Bytes, 0);
     if (Bytes != 0) {
-      std::optional<std::vector<uint8_t>> Loaded =
-          loadBytes(Args[0], Bytes, Exec);
-      if (!Loaded)
-        return AnyValue::poison();
-      GuestFds = std::move(*Loaded);
+      for (uint64_t I = 0; I != NFds; ++I) {
+        uint64_t Offset = I * GuestPollFdSize;
+        // poll() only consumes fd and events. revents is output-only and
+        // callers are allowed to leave it uninitialized.
+        std::optional<std::vector<uint8_t>> FdBuf =
+            loadBytes(addToPointer(Args[0].asPointer(), Offset), 4, Exec);
+        if (!FdBuf)
+          return AnyValue::poison();
+        std::optional<std::vector<uint8_t>> EventsBuf =
+            loadBytes(addToPointer(Args[0].asPointer(), Offset + 4), 2, Exec);
+        if (!EventsBuf)
+          return AnyValue::poison();
+        std::copy(FdBuf->begin(), FdBuf->end(), GuestFds.begin() + Offset);
+        std::copy(EventsBuf->begin(), EventsBuf->end(),
+                  GuestFds.begin() + Offset + 4);
+      }
     }
 
     bool LittleEndian = ABI->isLittleEndian();
