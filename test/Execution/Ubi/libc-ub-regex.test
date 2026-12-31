@@ -47,10 +47,11 @@ target triple = "x86_64-unknown-linux-gnu"
 @upperpat = private constant [7 x i8] c"FILE.C\00"
 @file = private constant [7 x i8] c"file.c\00"
 @other = private constant [9 x i8] c"file.txt\00"
-@matches = global [4 x i64] zeroinitializer, align 8
+%struct.regmatch_t = type { i32, i32 }
+@matches = global [2 x %struct.regmatch_t] zeroinitializer, align 4
 
 @fmt_comp = private constant [9 x i8] c"comp=%d\0A\00"
-@fmt_exec = private constant [43 x i8] c"exec=%d so=%lld eo=%lld gso=%lld geo=%lld\0A\00"
+@fmt_exec = private constant [35 x i8] c"exec=%d so=%d eo=%d gso=%d geo=%d\0A\00"
 @fmt_miss = private constant [9 x i8] c"miss=%d\0A\00"
 @fmt_bad = private constant [8 x i8] c"bad=%d\0A\00"
 @fmt_fn = private constant [12 x i8] c"fnmatch=%d\0A\00"
@@ -70,15 +71,15 @@ entry:
   %p1 = call i32 (ptr, ...) @printf(ptr @fmt_comp, i32 %comp)
 
   %exec = call i32 @regexec(ptr @re, ptr @subject, i64 2, ptr @matches, i32 0)
-  %so.p = getelementptr i64, ptr @matches, i64 0
-  %so = load i64, ptr %so.p, align 8
-  %eo.p = getelementptr i64, ptr @matches, i64 1
-  %eo = load i64, ptr %eo.p, align 8
-  %gso.p = getelementptr i64, ptr @matches, i64 2
-  %gso = load i64, ptr %gso.p, align 8
-  %geo.p = getelementptr i64, ptr @matches, i64 3
-  %geo = load i64, ptr %geo.p, align 8
-  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_exec, i32 %exec, i64 %so, i64 %eo, i64 %gso, i64 %geo)
+  %so.p = getelementptr %struct.regmatch_t, ptr @matches, i64 0, i32 0
+  %so = load i32, ptr %so.p, align 4
+  %eo.p = getelementptr %struct.regmatch_t, ptr @matches, i64 0, i32 1
+  %eo = load i32, ptr %eo.p, align 4
+  %gso.p = getelementptr %struct.regmatch_t, ptr @matches, i64 1, i32 0
+  %gso = load i32, ptr %gso.p, align 4
+  %geo.p = getelementptr %struct.regmatch_t, ptr @matches, i64 1, i32 1
+  %geo = load i32, ptr %geo.p, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_exec, i32 %exec, i32 %so, i32 %eo, i32 %gso, i32 %geo)
 
   %miss = call i32 @regexec(ptr @re, ptr @nomatch, i64 0, ptr null, i32 0)
   %p3 = call i32 (ptr, ...) @printf(ptr @fmt_miss, i32 %miss)

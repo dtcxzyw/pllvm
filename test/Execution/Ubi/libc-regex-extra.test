@@ -16,10 +16,11 @@ target triple = "x86_64-unknown-linux-gnu"
 @file = private constant [7 x i8] c"file.c\00"
 @other = private constant [9 x i8] c"file.txt\00"
 @errbuf = global [64 x i8] zeroinitializer, align 8
-@matches = global [4 x i64] zeroinitializer, align 8
+%struct.regmatch_t = type { i32, i32 }
+@matches = global [2 x %struct.regmatch_t] zeroinitializer, align 4
 
 @fmt_comp = private constant [12 x i8] c"regcomp=%d\0A\00"
-@fmt_exec = private constant [46 x i8] c"regexec=%d so=%lld eo=%lld gso=%lld geo=%lld\0A\00"
+@fmt_exec = private constant [38 x i8] c"regexec=%d so=%d eo=%d gso=%d geo=%d\0A\00"
 @fmt_err = private constant [30 x i8] c"errlen=%lld errnul=%d err=%s\0A\00"
 @fmt_reuse = private constant [10 x i8] c"reuse=%d\0A\00"
 @fmt_fn = private constant [20 x i8] c"fnmatch=%d miss=%d\0A\00"
@@ -37,15 +38,15 @@ entry:
   %p1 = call i32 (ptr, ...) @printf(ptr @fmt_comp, i32 %comp)
 
   %exec = call i32 @regexec(ptr @re, ptr @subject, i64 2, ptr @matches, i32 0)
-  %so.p = getelementptr i64, ptr @matches, i64 0
-  %so = load i64, ptr %so.p, align 8
-  %eo.p = getelementptr i64, ptr @matches, i64 1
-  %eo = load i64, ptr %eo.p, align 8
-  %gso.p = getelementptr i64, ptr @matches, i64 2
-  %gso = load i64, ptr %gso.p, align 8
-  %geo.p = getelementptr i64, ptr @matches, i64 3
-  %geo = load i64, ptr %geo.p, align 8
-  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_exec, i32 %exec, i64 %so, i64 %eo, i64 %gso, i64 %geo)
+  %so.p = getelementptr %struct.regmatch_t, ptr @matches, i64 0, i32 0
+  %so = load i32, ptr %so.p, align 4
+  %eo.p = getelementptr %struct.regmatch_t, ptr @matches, i64 0, i32 1
+  %eo = load i32, ptr %eo.p, align 4
+  %gso.p = getelementptr %struct.regmatch_t, ptr @matches, i64 1, i32 0
+  %gso = load i32, ptr %gso.p, align 4
+  %geo.p = getelementptr %struct.regmatch_t, ptr @matches, i64 1, i32 1
+  %geo = load i32, ptr %geo.p, align 4
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_exec, i32 %exec, i32 %so, i32 %eo, i32 %gso, i32 %geo)
 
   %errlen = call i64 @regerror(i32 0, ptr @re, ptr @errbuf, i64 64)
   %erridx = sub i64 %errlen, 1

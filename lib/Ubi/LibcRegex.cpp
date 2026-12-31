@@ -13,6 +13,8 @@
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 
 #include <cstdint>
 #include <fnmatch.h>
@@ -252,9 +254,15 @@ std::optional<AnyValue> Libc::callRegex(Function &Callee, CallBase &CB,
     if (!Subject)
       return AnyValue::poison();
 
-    // POSIX says regoff_t is at least as wide as ssize_t; pllvm models it as
-    // long on LP64 and as int on ILP32.
-    CType RegOffType = PtrInfo->Size == 8 ? CType::Long : CType::Int;
+    // Linux libcs define regoff_t as int by default (glibc only widens it
+    // when _REGEX_LARGE_OFFSETS is requested). Other targets retain the
+    // long-on-LP64, int-on-ILP32 convention.
+    Triple Target = Ctx.getTargetTriple();
+    if (Target.getArch() == Triple::UnknownArch)
+      Target = Triple(sys::getDefaultTargetTriple());
+    CType RegOffType = Target.isOSLinux()
+                           ? CType::Int
+                           : (PtrInfo->Size == 8 ? CType::Long : CType::Int);
     std::optional<CTypeInfo> RegOffInfo = ABI->getCType(RegOffType);
     std::optional<CStructLayout> MatchLayout =
         ABI->layout({RegOffType, RegOffType});
