@@ -1,0 +1,102 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: packssdw=7fff,8000,007b,fe38,7fff,8000,7fff,8000
+; CHECK-NEXT: packsswb=7f,80,7f,80,00,01,ff,7f,80,7f,80,05,fb,7f,80,2a
+; CHECK-NEXT: packuswb=00,00,01,ff,ff,ff,00,80,2a,00,ff,64,00,ff,ff,02
+; CHECK-NEXT: pmadd.wd=00000011,ffffffcb,ffff8001,00000000
+
+@fmt_i16 = private constant [44 x i8] c"%s=%04x,%04x,%04x,%04x,%04x,%04x,%04x,%04x\0A\00"
+@fmt_i8 = private constant [84 x i8] c"%s=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x\0A\00"
+@fmt_i32 = private constant [24 x i8] c"%s=%08x,%08x,%08x,%08x\0A\00"
+@n_ssdw = private constant [9 x i8] c"packssdw\00"
+@n_sswb = private constant [9 x i8] c"packsswb\00"
+@n_uswb = private constant [9 x i8] c"packuswb\00"
+@n_madd = private constant [9 x i8] c"pmadd.wd\00"
+
+declare i32 @printf(ptr, ...)
+declare <8 x i16> @llvm.x86.sse2.packssdw.128(<4 x i32>, <4 x i32>)
+declare <16 x i8> @llvm.x86.sse2.packsswb.128(<8 x i16>, <8 x i16>)
+declare <16 x i8> @llvm.x86.sse2.packuswb.128(<8 x i16>, <8 x i16>)
+declare <4 x i32> @llvm.x86.sse2.pmadd.wd(<8 x i16>, <8 x i16>)
+
+define void @show_i16(ptr %name, <8 x i16> %v) {
+entry:
+  %e0 = extractelement <8 x i16> %v, i32 0
+  %e1 = extractelement <8 x i16> %v, i32 1
+  %e2 = extractelement <8 x i16> %v, i32 2
+  %e3 = extractelement <8 x i16> %v, i32 3
+  %e4 = extractelement <8 x i16> %v, i32 4
+  %e5 = extractelement <8 x i16> %v, i32 5
+  %e6 = extractelement <8 x i16> %v, i32 6
+  %e7 = extractelement <8 x i16> %v, i32 7
+  %z0 = zext i16 %e0 to i32
+  %z1 = zext i16 %e1 to i32
+  %z2 = zext i16 %e2 to i32
+  %z3 = zext i16 %e3 to i32
+  %z4 = zext i16 %e4 to i32
+  %z5 = zext i16 %e5 to i32
+  %z6 = zext i16 %e6 to i32
+  %z7 = zext i16 %e7 to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_i16, ptr %name, i32 %z0, i32 %z1, i32 %z2, i32 %z3, i32 %z4, i32 %z5, i32 %z6, i32 %z7)
+  ret void
+}
+
+define void @show_i8(ptr %name, <16 x i8> %v) {
+entry:
+  %e0 = extractelement <16 x i8> %v, i32 0
+  %e1 = extractelement <16 x i8> %v, i32 1
+  %e2 = extractelement <16 x i8> %v, i32 2
+  %e3 = extractelement <16 x i8> %v, i32 3
+  %e4 = extractelement <16 x i8> %v, i32 4
+  %e5 = extractelement <16 x i8> %v, i32 5
+  %e6 = extractelement <16 x i8> %v, i32 6
+  %e7 = extractelement <16 x i8> %v, i32 7
+  %e8 = extractelement <16 x i8> %v, i32 8
+  %e9 = extractelement <16 x i8> %v, i32 9
+  %e10 = extractelement <16 x i8> %v, i32 10
+  %e11 = extractelement <16 x i8> %v, i32 11
+  %e12 = extractelement <16 x i8> %v, i32 12
+  %e13 = extractelement <16 x i8> %v, i32 13
+  %e14 = extractelement <16 x i8> %v, i32 14
+  %e15 = extractelement <16 x i8> %v, i32 15
+  %z0 = zext i8 %e0 to i32
+  %z1 = zext i8 %e1 to i32
+  %z2 = zext i8 %e2 to i32
+  %z3 = zext i8 %e3 to i32
+  %z4 = zext i8 %e4 to i32
+  %z5 = zext i8 %e5 to i32
+  %z6 = zext i8 %e6 to i32
+  %z7 = zext i8 %e7 to i32
+  %z8 = zext i8 %e8 to i32
+  %z9 = zext i8 %e9 to i32
+  %z10 = zext i8 %e10 to i32
+  %z11 = zext i8 %e11 to i32
+  %z12 = zext i8 %e12 to i32
+  %z13 = zext i8 %e13 to i32
+  %z14 = zext i8 %e14 to i32
+  %z15 = zext i8 %e15 to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_i8, ptr %name, i32 %z0, i32 %z1, i32 %z2, i32 %z3, i32 %z4, i32 %z5, i32 %z6, i32 %z7, i32 %z8, i32 %z9, i32 %z10, i32 %z11, i32 %z12, i32 %z13, i32 %z14, i32 %z15)
+  ret void
+}
+
+define void @show_i32(ptr %name, <4 x i32> %v) {
+entry:
+  %e0 = extractelement <4 x i32> %v, i32 0
+  %e1 = extractelement <4 x i32> %v, i32 1
+  %e2 = extractelement <4 x i32> %v, i32 2
+  %e3 = extractelement <4 x i32> %v, i32 3
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_i32, ptr %name, i32 %e0, i32 %e1, i32 %e2, i32 %e3)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %a = call <8 x i16> @llvm.x86.sse2.packssdw.128(<4 x i32> <i32 70000, i32 -70000, i32 123, i32 -456>, <4 x i32> <i32 32767, i32 -32768, i32 40000, i32 -40000>)
+  call void @show_i16(ptr @n_ssdw, <8 x i16> %a)
+  %b = call <16 x i8> @llvm.x86.sse2.packsswb.128(<8 x i16> <i16 200, i16 -200, i16 127, i16 -128, i16 0, i16 1, i16 -1, i16 30000>, <8 x i16> <i16 -30000, i16 128, i16 -129, i16 5, i16 -5, i16 32767, i16 -32768, i16 42>)
+  call void @show_i8(ptr @n_sswb, <16 x i8> %b)
+  %c = call <16 x i8> @llvm.x86.sse2.packuswb.128(<8 x i16> <i16 -1, i16 0, i16 1, i16 255, i16 256, i16 32767, i16 -32768, i16 128>, <8 x i16> <i16 42, i16 -42, i16 300, i16 100, i16 0, i16 255, i16 256, i16 2>)
+  call void @show_i8(ptr @n_uswb, <16 x i8> %c)
+  %d = call <4 x i32> @llvm.x86.sse2.pmadd.wd(<8 x i16> <i16 1, i16 2, i16 -3, i16 4, i16 32767, i16 32767, i16 -32768, i16 -32768>, <8 x i16> <i16 5, i16 6, i16 7, i16 -8, i16 2, i16 -3, i16 -1, i16 1>)
+  call void @show_i32(ptr @n_madd, <4 x i32> %d)
+  ret i32 0
+}

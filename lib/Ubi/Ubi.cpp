@@ -17,6 +17,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsX86.h"
+#include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/Error.h"
@@ -361,6 +362,345 @@ static AnyValue movemaskFloatVector(ExecutorBase &Exec, CallBase &CB,
   return AnyValue(APInt(32, Mask));
 }
 
+static AnyValue packIntegerVector(ExecutorBase &Exec, CallBase &CB,
+                                  StringRef Name, ArrayRef<AnyValue> Args,
+                                  unsigned SrcLanes, unsigned SrcWidth,
+                                  unsigned DstWidth, bool Signed) {
+  if (Args.size() < 2) {
+    Exec.reportError() << Name << ": missing vector operands.";
+    return poisonResult(Exec, CB);
+  }
+  auto Info = getVectorTypeInfo(CB.getType());
+  if (!Info || !Info->second->isIntegerTy() || Info->first != 2 * SrcLanes ||
+      Info->second->getIntegerBitWidth() != DstWidth) {
+    Exec.reportError() << Name << ": result has the wrong integer vector type.";
+    return poisonResult(Exec, CB);
+  }
+  auto Low = getIntegerVectorLanes(Exec, Name, Args[0], SrcLanes, SrcWidth);
+  auto High = getIntegerVectorLanes(Exec, Name, Args[1], SrcLanes, SrcWidth);
+  if (!Low || !High)
+    return poisonResult(Exec, CB);
+
+  APInt MinSigned = APInt::getSignedMinValue(DstWidth).sext(SrcWidth);
+  APInt MaxSigned = APInt::getSignedMaxValue(DstWidth).sext(SrcWidth);
+  APInt Zero(SrcWidth, 0);
+  APInt MaxUnsigned(SrcWidth, APInt::getMaxValue(DstWidth).getZExtValue());
+  SmallVector<APInt, 16> Result;
+  Result.reserve(2 * SrcLanes);
+  auto Append = [&](SmallVectorImpl<APInt> &Src) {
+    for (APInt Lane : Src) {
+      if (Signed) {
+        if (Lane.slt(MinSigned))
+          Lane = MinSigned;
+        else if (Lane.sgt(MaxSigned))
+          Lane = MaxSigned;
+      } else {
+        if (Lane.isNegative())
+          Lane = Zero;
+        else if (Lane.sgt(MaxUnsigned))
+          Lane = MaxUnsigned;
+      }
+      Result.push_back(Lane.trunc(DstWidth));
+    }
+  };
+  Append(*Low);
+  Append(*High);
+  return makeIntegerVector(Result);
+}
+
+static AnyValue multiplyAddWords(ExecutorBase &Exec, CallBase &CB,
+                                 StringRef Name, ArrayRef<AnyValue> Args) {
+  if (Args.size() < 2) {
+    Exec.reportError() << Name << ": missing vector operands.";
+    return poisonResult(Exec, CB);
+  }
+  auto Info = getVectorTypeInfo(CB.getType());
+  if (!Info || !Info->second->isIntegerTy() || Info->first != 4 ||
+      Info->second->getIntegerBitWidth() != 32) {
+    Exec.reportError() << Name << ": result is not a 4-lane i32 vector.";
+    return poisonResult(Exec, CB);
+  }
+  auto LHS = getIntegerVectorLanes(Exec, Name, Args[0], 8, 16);
+  auto RHS = getIntegerVectorLanes(Exec, Name, Args[1], 8, 16);
+  if (!LHS || !RHS)
+    return poisonResult(Exec, CB);
+  SmallVector<APInt, 4> Result;
+  Result.reserve(4);
+  for (unsigned I = 0; I != 4; ++I) {
+    APInt A0 = (*LHS)[2 * I].sext(32);
+    APInt A1 = (*LHS)[2 * I + 1].sext(32);
+    APInt B0 = (*RHS)[2 * I].sext(32);
+    APInt B1 = (*RHS)[2 * I + 1].sext(32);
+    Result.push_back(A0 * B0 + A1 * B1);
+  }
+  return makeIntegerVector(Result);
+}
+
+static std::optional<StringRef> getMetadataString(ExecutorBase &Exec,
+                                                  CallBase &CB, StringRef Name,
+                                                  unsigned ArgIndex) {
+  if (ArgIndex >= CB.arg_size()) {
+    Exec.reportError() << Name << ": missing metadata operand.";
+    return std::nullopt;
+  }
+  auto *MAV = dyn_cast<MetadataAsValue>(CB.getArgOperand(ArgIndex));
+  if (!MAV) {
+    Exec.reportError() << Name << ": operand is not metadata.";
+    return std::nullopt;
+  }
+  auto *MD = dyn_cast<MDString>(MAV->getMetadata());
+  if (!MD) {
+    Exec.reportError() << Name << ": metadata operand is not a string.";
+    return std::nullopt;
+  }
+  return MD->getString();
+}
+
+static std::optional<RoundingMode>
+getConstrainedRoundingMode(ExecutorBase &Exec, CallBase &CB, StringRef Name,
+                           unsigned ArgIndex) {
+  auto Mode = getMetadataString(Exec, CB, Name, ArgIndex);
+  if (!Mode)
+    return std::nullopt;
+  if (*Mode == "round.dynamic")
+    return Exec.getContext().getCurrentRoundingMode();
+  if (*Mode == "round.tonearest")
+    return RoundingMode::NearestTiesToEven;
+  if (*Mode == "round.towardzero")
+    return RoundingMode::TowardZero;
+  if (*Mode == "round.upward")
+    return RoundingMode::TowardPositive;
+  if (*Mode == "round.downward")
+    return RoundingMode::TowardNegative;
+  if (*Mode == "round.tonearestaway")
+    return RoundingMode::NearestTiesToAway;
+  Exec.reportError() << Name << ": unsupported rounding mode '" << *Mode
+                     << "'.";
+  return std::nullopt;
+}
+
+static std::optional<APFloat> getFloatOperand(ExecutorBase &Exec,
+                                              StringRef Name,
+                                              ArrayRef<AnyValue> Args,
+                                              unsigned Index) {
+  if (Index >= Args.size()) {
+    Exec.reportError() << Name << ": missing float operand.";
+    return std::nullopt;
+  }
+  if (Args[Index].isPoison())
+    return std::nullopt;
+  if (!Args[Index].isFloat()) {
+    Exec.reportError() << Name << ": operand is not floating-point.";
+    return std::nullopt;
+  }
+  return Args[Index].asFloat();
+}
+
+static std::optional<APInt> getIntegerOperand(ExecutorBase &Exec,
+                                              StringRef Name,
+                                              ArrayRef<AnyValue> Args,
+                                              unsigned Index) {
+  if (Index >= Args.size()) {
+    Exec.reportError() << Name << ": missing integer operand.";
+    return std::nullopt;
+  }
+  if (Args[Index].isPoison())
+    return std::nullopt;
+  if (!Args[Index].isInteger()) {
+    Exec.reportError() << Name << ": operand is not an integer.";
+    return std::nullopt;
+  }
+  return Args[Index].asInteger();
+}
+
+static AnyValue constrainedFloatBinary(ExecutorBase &Exec, CallBase &CB,
+                                       StringRef Name, ArrayRef<AnyValue> Args,
+                                       unsigned Op) {
+  auto LHS = getFloatOperand(Exec, Name, Args, 0);
+  auto RHS = getFloatOperand(Exec, Name, Args, 1);
+  auto RM = getConstrainedRoundingMode(Exec, CB, Name, 2);
+  if (!LHS || !RHS || !RM)
+    return poisonResult(Exec, CB);
+  if (&LHS->getSemantics() != &RHS->getSemantics()) {
+    Exec.reportError() << Name << ": operands have different FP semantics.";
+    return poisonResult(Exec, CB);
+  }
+  APFloat Result(*LHS);
+  switch (Op) {
+  case 0:
+    Result.add(*RHS, *RM);
+    break;
+  case 1:
+    Result.subtract(*RHS, *RM);
+    break;
+  case 2:
+    Result.multiply(*RHS, *RM);
+    break;
+  case 3:
+    Result.divide(*RHS, *RM);
+    break;
+  case 4:
+    Result.mod(*RHS);
+    break;
+  default:
+    llvm_unreachable("unknown constrained float binary operation");
+  }
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue constrainedFloatFMA(ExecutorBase &Exec, CallBase &CB,
+                                    StringRef Name, ArrayRef<AnyValue> Args,
+                                    bool Fused) {
+  auto A = getFloatOperand(Exec, Name, Args, 0);
+  auto B = getFloatOperand(Exec, Name, Args, 1);
+  auto C = getFloatOperand(Exec, Name, Args, 2);
+  auto RM = getConstrainedRoundingMode(Exec, CB, Name, 3);
+  if (!A || !B || !C || !RM)
+    return poisonResult(Exec, CB);
+  if (&A->getSemantics() != &B->getSemantics() ||
+      &A->getSemantics() != &C->getSemantics()) {
+    Exec.reportError() << Name << ": operands have different FP semantics.";
+    return poisonResult(Exec, CB);
+  }
+  APFloat Result(*A);
+  if (Fused) {
+    Result.fusedMultiplyAdd(*B, *C, *RM);
+  } else {
+    Result.multiply(*B, *RM);
+    Result.add(*C, *RM);
+  }
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue constrainedFloatToInt(ExecutorBase &Exec, CallBase &CB,
+                                      StringRef Name, ArrayRef<AnyValue> Args,
+                                      bool IsSigned) {
+  auto *RetTy = dyn_cast<IntegerType>(CB.getType());
+  if (!RetTy) {
+    Exec.reportError() << Name << ": result is not an integer.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getFloatOperand(Exec, Name, Args, 0);
+  if (!Src)
+    return poisonResult(Exec, CB);
+  APSInt Converted(APInt(RetTy->getBitWidth(), 0), !IsSigned);
+  bool IsExact = false;
+  // C and LLVM floating-point to integer conversions truncate toward zero.
+  APFloat::opStatus Status =
+      Src->convertToInteger(Converted, RoundingMode::TowardZero, &IsExact);
+  if (Status & (APFloat::opInvalidOp | APFloat::opOverflow))
+    return poisonResult(Exec, CB);
+  return AnyValue(APInt(Converted));
+}
+
+static AnyValue constrainedIntToFloat(ExecutorBase &Exec, CallBase &CB,
+                                      StringRef Name, ArrayRef<AnyValue> Args,
+                                      bool IsSigned) {
+  if (!CB.getType()->isFloatingPointTy()) {
+    Exec.reportError() << Name << ": result is not floating-point.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getIntegerOperand(Exec, Name, Args, 0);
+  auto RM = getConstrainedRoundingMode(Exec, CB, Name, 1);
+  if (!Src || !RM)
+    return poisonResult(Exec, CB);
+  const fltSemantics &Sem = CB.getType()->getFltSemantics();
+  APFloat Result = APFloat::getZero(Sem);
+  Result.convertFromAPInt(*Src, IsSigned, *RM);
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue constrainedFloatConvert(ExecutorBase &Exec, CallBase &CB,
+                                        StringRef Name, ArrayRef<AnyValue> Args,
+                                        bool Truncate) {
+  if (!CB.getType()->isFloatingPointTy()) {
+    Exec.reportError() << Name << ": result is not floating-point.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getFloatOperand(Exec, Name, Args, 0);
+  if (!Src)
+    return poisonResult(Exec, CB);
+  RoundingMode RM = Exec.getContext().getCurrentRoundingMode();
+  if (Truncate) {
+    auto ParsedRM = getConstrainedRoundingMode(Exec, CB, Name, 1);
+    if (!ParsedRM)
+      return poisonResult(Exec, CB);
+    RM = *ParsedRM;
+  }
+  APFloat Result(*Src);
+  bool LosesInfo = false;
+  Result.convert(CB.getType()->getFltSemantics(), RM, &LosesInfo);
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue constrainedRoundToIntegral(ExecutorBase &Exec, CallBase &CB,
+                                           StringRef Name,
+                                           ArrayRef<AnyValue> Args,
+                                           RoundingMode RM) {
+  auto Src = getFloatOperand(Exec, Name, Args, 0);
+  if (!Src)
+    return poisonResult(Exec, CB);
+  APFloat Result(*Src);
+  Result.roundToIntegral(RM);
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue constrainedFCmp(ExecutorBase &Exec, CallBase &CB,
+                                StringRef Name, ArrayRef<AnyValue> Args) {
+  auto LHS = getFloatOperand(Exec, Name, Args, 0);
+  auto RHS = getFloatOperand(Exec, Name, Args, 1);
+  auto Pred = getMetadataString(Exec, CB, Name, 2);
+  if (!LHS || !RHS || !Pred)
+    return poisonResult(Exec, CB);
+  if (&LHS->getSemantics() != &RHS->getSemantics()) {
+    Exec.reportError() << Name << ": operands have different FP semantics.";
+    return poisonResult(Exec, CB);
+  }
+  APFloat::cmpResult Cmp = LHS->compare(*RHS);
+  bool Unordered = Cmp == APFloat::cmpUnordered;
+  bool Result = false;
+  if (*Pred == "false")
+    Result = false;
+  else if (*Pred == "true" || *Pred == "always")
+    Result = true;
+  else if (*Pred == "oeq")
+    Result = Cmp == APFloat::cmpEqual;
+  else if (*Pred == "ogt")
+    Result = Cmp == APFloat::cmpGreaterThan;
+  else if (*Pred == "oge")
+    Result = Cmp == APFloat::cmpGreaterThan || Cmp == APFloat::cmpEqual;
+  else if (*Pred == "olt")
+    Result = Cmp == APFloat::cmpLessThan;
+  else if (*Pred == "ole")
+    Result = Cmp == APFloat::cmpLessThan || Cmp == APFloat::cmpEqual;
+  else if (*Pred == "one")
+    Result = Cmp == APFloat::cmpLessThan || Cmp == APFloat::cmpGreaterThan;
+  else if (*Pred == "ord")
+    Result = !Unordered;
+  else if (*Pred == "ueq")
+    Result = Cmp == APFloat::cmpEqual || Unordered;
+  else if (*Pred == "ugt")
+    Result = Cmp == APFloat::cmpGreaterThan || Unordered;
+  else if (*Pred == "uge")
+    Result =
+        Cmp == APFloat::cmpGreaterThan || Cmp == APFloat::cmpEqual || Unordered;
+  else if (*Pred == "ult")
+    Result = Cmp == APFloat::cmpLessThan || Unordered;
+  else if (*Pred == "ule")
+    Result =
+        Cmp == APFloat::cmpLessThan || Cmp == APFloat::cmpEqual || Unordered;
+  else if (*Pred == "une")
+    Result = Cmp != APFloat::cmpEqual;
+  else if (*Pred == "uno")
+    Result = Unordered;
+  else {
+    Exec.reportError() << Name << ": unsupported comparison predicate '"
+                       << *Pred << "'.";
+    return poisonResult(Exec, CB);
+  }
+  return AnyValue(APInt(1, Result));
+}
+
 namespace {
 
 class HandlerImpl final : public EventHandler {
@@ -703,6 +1043,58 @@ public:
       }
       return AnyValue(APInt(32, Mask));
     }
+    case Intrinsic::experimental_constrained_fadd:
+      return constrainedFloatBinary(Exec, CB, "fadd", Args, 0);
+    case Intrinsic::experimental_constrained_fsub:
+      return constrainedFloatBinary(Exec, CB, "fsub", Args, 1);
+    case Intrinsic::experimental_constrained_fmul:
+      return constrainedFloatBinary(Exec, CB, "fmul", Args, 2);
+    case Intrinsic::experimental_constrained_fdiv:
+      return constrainedFloatBinary(Exec, CB, "fdiv", Args, 3);
+    case Intrinsic::experimental_constrained_frem:
+      return constrainedFloatBinary(Exec, CB, "frem", Args, 4);
+    case Intrinsic::experimental_constrained_fma:
+      return constrainedFloatFMA(Exec, CB, "fma", Args, /*Fused=*/true);
+    case Intrinsic::experimental_constrained_fmuladd:
+      return constrainedFloatFMA(Exec, CB, "fmuladd", Args, /*Fused=*/false);
+    case Intrinsic::experimental_constrained_fptosi:
+      return constrainedFloatToInt(Exec, CB, "fptosi", Args,
+                                   /*IsSigned=*/true);
+    case Intrinsic::experimental_constrained_fptoui:
+      return constrainedFloatToInt(Exec, CB, "fptoui", Args,
+                                   /*IsSigned=*/false);
+    case Intrinsic::experimental_constrained_sitofp:
+      return constrainedIntToFloat(Exec, CB, "sitofp", Args,
+                                   /*IsSigned=*/true);
+    case Intrinsic::experimental_constrained_uitofp:
+      return constrainedIntToFloat(Exec, CB, "uitofp", Args,
+                                   /*IsSigned=*/false);
+    case Intrinsic::experimental_constrained_fptrunc:
+      return constrainedFloatConvert(Exec, CB, "fptrunc", Args,
+                                     /*Truncate=*/true);
+    case Intrinsic::experimental_constrained_fpext:
+      return constrainedFloatConvert(Exec, CB, "fpext", Args,
+                                     /*Truncate=*/false);
+    case Intrinsic::experimental_constrained_ceil:
+      return constrainedRoundToIntegral(Exec, CB, "ceil", Args,
+                                        RoundingMode::TowardPositive);
+    case Intrinsic::experimental_constrained_floor:
+      return constrainedRoundToIntegral(Exec, CB, "floor", Args,
+                                        RoundingMode::TowardNegative);
+    case Intrinsic::experimental_constrained_fcmp:
+    case Intrinsic::experimental_constrained_fcmps:
+      return constrainedFCmp(Exec, CB, "fcmp", Args);
+    case Intrinsic::x86_sse2_packsswb_128:
+      return packIntegerVector(Exec, CB, "packsswb", Args, 8, 16, 8,
+                               /*Signed=*/true);
+    case Intrinsic::x86_sse2_packssdw_128:
+      return packIntegerVector(Exec, CB, "packssdw", Args, 4, 32, 16,
+                               /*Signed=*/true);
+    case Intrinsic::x86_sse2_packuswb_128:
+      return packIntegerVector(Exec, CB, "packuswb", Args, 8, 16, 8,
+                               /*Signed=*/false);
+    case Intrinsic::x86_sse2_pmadd_wd:
+      return multiplyAddWords(Exec, CB, "pmadd.wd", Args);
     case Intrinsic::x86_sse2_pslli_w:
       return shiftIntegerVector(Exec, CB, "pslli.w", Args, /*IsLeft=*/true,
                                 /*IsArithmetic=*/false, /*Immediate=*/true);
@@ -941,6 +1333,48 @@ public:
 
 } // namespace
 
+namespace {
+
+struct GlobalHook {
+  uint64_t Priority;
+  unsigned Index;
+  Function *Func;
+};
+
+} // namespace
+
+static SmallVector<GlobalHook, 8> getGlobalHooks(Module &M, StringRef Name,
+                                                 bool Reverse) {
+  SmallVector<GlobalHook, 8> Hooks;
+  GlobalVariable *GV = M.getNamedGlobal(Name);
+  if (!GV || !GV->hasInitializer())
+    return Hooks;
+  Constant *Init = GV->getInitializer();
+  if (Init->isNullValue())
+    return Hooks;
+  auto *Array = dyn_cast<ConstantArray>(Init);
+  if (!Array)
+    return Hooks;
+  for (unsigned I = 0; I != Array->getNumOperands(); ++I) {
+    auto *Entry = dyn_cast<ConstantStruct>(Array->getOperand(I));
+    if (!Entry || Entry->getNumOperands() < 2)
+      continue;
+    auto *Priority = dyn_cast<ConstantInt>(Entry->getOperand(0));
+    if (!Priority)
+      continue;
+    auto *Func = dyn_cast<Function>(Entry->getOperand(1)->stripPointerCasts());
+    if (!Func || Func->isDeclaration())
+      continue;
+    Hooks.push_back({Priority->getZExtValue(), I, Func});
+  }
+  llvm::sort(Hooks, [Reverse](const GlobalHook &A, const GlobalHook &B) {
+    if (A.Priority != B.Priority)
+      return Reverse ? A.Priority > B.Priority : A.Priority < B.Priority;
+    return Reverse ? A.Index > B.Index : A.Index < B.Index;
+  });
+  return Hooks;
+}
+
 static int getExitCode(const ProgramExitInfo &Exit, const AnyValue &RetVal) {
   switch (Exit.Kind) {
   case ProgramExitInfo::ProgramExitKind::Returned:
@@ -996,10 +1430,27 @@ Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
   if (Error E = Runtime.initializeGlobals())
     return E;
   HandlerImpl Handler(Runtime, C, Out, Err, Opts.Verbose);
-  AnyValue RetVal;
   ScopedSigpipeIgnore SigpipeGuard;
+  auto RunHooks = [&](StringRef Name, bool Reverse) -> std::optional<Result> {
+    for (const GlobalHook &Hook : getGlobalHooks(M, Name, Reverse)) {
+      AnyValue HookRet;
+      ProgramExitInfo HookExit =
+          C.runFunction(*Hook.Func, ArrayRef<AnyValue>(), HookRet, Handler);
+      if (HookExit.Kind != ProgramExitInfo::ProgramExitKind::Returned)
+        return Result(HookExit, std::move(HookRet),
+                      getExitCode(HookExit, HookRet));
+    }
+    return std::nullopt;
+  };
+  if (std::optional<Result> Early = RunHooks("llvm.global_ctors", false))
+    return std::move(*Early);
+  AnyValue RetVal;
   ProgramExitInfo Exit = C.runFunction(*Entry, *CallArgsOrErr, RetVal, Handler);
   int ExitCode = getExitCode(Exit, RetVal);
+  if (Exit.Kind == ProgramExitInfo::ProgramExitKind::Returned ||
+      Exit.Kind == ProgramExitInfo::ProgramExitKind::Exited)
+    if (std::optional<Result> Early = RunHooks("llvm.global_dtors", true))
+      return std::move(*Early);
   return Result(Exit, std::move(RetVal), ExitCode);
 }
 

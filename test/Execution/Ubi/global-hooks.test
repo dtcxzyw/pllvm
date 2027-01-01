@@ -1,0 +1,54 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: ctor1
+; CHECK-NEXT: ctor2
+; CHECK-NEXT: main
+; CHECK-NEXT: dtor2
+; CHECK-NEXT: dtor1
+
+@fmt = private constant [4 x i8] c"%s\0A\00"
+@m_ctor1 = private constant [6 x i8] c"ctor1\00"
+@m_ctor2 = private constant [6 x i8] c"ctor2\00"
+@m_main = private constant [5 x i8] c"main\00"
+@m_dtor1 = private constant [6 x i8] c"dtor1\00"
+@m_dtor2 = private constant [6 x i8] c"dtor2\00"
+
+declare i32 @printf(ptr, ...)
+
+define internal void @ctor1() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, ptr @m_ctor1)
+  ret void
+}
+
+define internal void @ctor2() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, ptr @m_ctor2)
+  ret void
+}
+
+define internal void @dtor1() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, ptr @m_dtor1)
+  ret void
+}
+
+define internal void @dtor2() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, ptr @m_dtor2)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, ptr @m_main)
+  ret i32 0
+}
+
+@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [
+  { i32, ptr, ptr } { i32 200, ptr @ctor2, ptr null },
+  { i32, ptr, ptr } { i32 100, ptr @ctor1, ptr null }
+]
+@llvm.global_dtors = appending global [2 x { i32, ptr, ptr }] [
+  { i32, ptr, ptr } { i32 100, ptr @dtor1, ptr null },
+  { i32, ptr, ptr } { i32 200, ptr @dtor2, ptr null }
+]
