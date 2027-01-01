@@ -1,0 +1,10 @@
+; RUN: %pllvm --ubi --ubi-argv0 /some/dir/guestprog --ubi-entry main %s -- 2>&1 >/dev/null | %FileCheck %s
+; CHECK: guestprog: fallback-message
+
+@msg = private constant [17 x i8] c"fallback-message\00"
+declare void @warnx(ptr, ...)
+define void @main() {
+entry:
+  call void (ptr, ...) @warnx(ptr @msg)
+  ret void
+}

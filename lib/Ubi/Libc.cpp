@@ -94,8 +94,9 @@ static std::optional<SmallVector<CType, 3>> timespecFields(const TargetABI &ABI,
   return SmallVector<CType, 3>{TimeT, CType::Int, CType::Long};
 }
 
-Libc::Libc(HostEnvironment &Env, Context &Ctx)
-    : Env(Env), Ctx(Ctx), ABI(TargetABI::create(Ctx.getModule())) {
+Libc::Libc(HostEnvironment &Env, Context &Ctx, StringRef ProgramName)
+    : Env(Env), Ctx(Ctx), ProgramName(ProgramName.str()),
+      ABI(TargetABI::create(Ctx.getModule())) {
   Fds[0] = 0;
   Fds[1] = 1;
   Fds[2] = 2;

@@ -1426,7 +1426,7 @@ Expected<Result> runModule(Module &M, ArrayRef<std::string> Args,
   if (!CallArgsOrErr)
     return CallArgsOrErr.takeError();
 
-  Libc Runtime(Env, C);
+  Libc Runtime(Env, C, Args.empty() ? StringRef() : StringRef(Args.front()));
   if (Error E = Runtime.initializeGlobals())
     return E;
   HandlerImpl Handler(Runtime, C, Out, Err, Opts.Verbose);

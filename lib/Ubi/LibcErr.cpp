@@ -187,12 +187,20 @@ static std::optional<std::string> readGuestProgramName(Context &Ctx,
 /// Returns the program name used by the err and error families. An explicit
 /// setprogname value wins; otherwise a guest program_invocation_short_name
 /// global is honored; the final fallback is the interpreter name.
-static std::string effectiveProgramName(Context &Ctx, ExecutorBase &Exec) {
+static std::string effectiveProgramName(Context &Ctx, ExecutorBase &Exec,
+                                        StringRef Fallback) {
   ErrState &State = getErrState(Ctx);
   if (State.HasProgramName)
     return State.ProgramName;
   if (std::optional<std::string> Guest = readGuestProgramName(Ctx, Exec))
     return std::move(*Guest);
+  if (!Fallback.empty()) {
+    size_t Slash = Fallback.find_last_of("/\\");
+    if (Slash != StringRef::npos)
+      Fallback = Fallback.substr(Slash + 1);
+    if (!Fallback.empty())
+      return Fallback.str();
+  }
   return "pllvm";
 }
 
@@ -455,8 +463,9 @@ static std::optional<size_t> parseStrptime(StringRef Text, StringRef Format,
       break;
     case 'b':
     case 'B': {
-      std::optional<unsigned> Month =
-          matchMonth(Text, Pos, /*Full=*/Directive == 'B');
+      std::optional<unsigned> Month = matchMonth(Text, Pos, /*Full=*/true);
+      if (!Month)
+        Month = matchMonth(Text, Pos, /*Full=*/false);
       if (!Month)
         return std::nullopt;
       Result.Mon = static_cast<int>(*Month);
@@ -465,8 +474,9 @@ static std::optional<size_t> parseStrptime(StringRef Text, StringRef Format,
     }
     case 'a':
     case 'A': {
-      std::optional<unsigned> Wday =
-          matchWeekday(Text, Pos, /*Full=*/Directive == 'A');
+      std::optional<unsigned> Wday = matchWeekday(Text, Pos, /*Full=*/true);
+      if (!Wday)
+        Wday = matchWeekday(Text, Pos, /*Full=*/false);
       if (!Wday)
         return std::nullopt;
       Result.Wday = static_cast<int>(*Wday);
@@ -588,8 +598,8 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
 
     int Status =
         IsErr ? static_cast<int>(Args[0].asInteger().getSExtValue()) : 0;
-    writeErrMessage(effectiveProgramName(Ctx, Exec), Message, WithErrno,
-                    getErrno(), StringRef(), false, 0);
+    writeErrMessage(effectiveProgramName(Ctx, Exec, ProgramName), Message,
+                    WithErrno, getErrno(), StringRef(), false, 0);
     if (IsErr)
       Exec.requestProgramExit(ProgramExitInfo::ProgramExitKind::Exited,
                               static_cast<uint64_t>(Status));
@@ -620,8 +630,9 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
     if (!formatMessage(Args, FormatArg, Exec, Message))
       return AnyValue::poison();
 
-    writeErrMessage(effectiveProgramName(Ctx, Exec), Message, Errnum != 0,
-                    Errnum, FileName ? StringRef(*FileName) : StringRef(),
+    writeErrMessage(effectiveProgramName(Ctx, Exec, ProgramName), Message,
+                    Errnum != 0, Errnum,
+                    FileName ? StringRef(*FileName) : StringRef(),
                     FileName.has_value(), Line);
     if (Status != 0)
       Exec.requestProgramExit(ProgramExitInfo::ProgramExitKind::Exited,
@@ -657,7 +668,8 @@ std::optional<AnyValue> Libc::callErr(Function &Callee, CallBase &CB,
     if (State.ProgramNameObj)
       return AnyValue(Ctx.deriveFromMemoryObject(State.ProgramNameObj));
 
-    auto Obj = allocateString("progname", effectiveProgramName(Ctx, Exec));
+    auto Obj = allocateString("progname",
+                              effectiveProgramName(Ctx, Exec, ProgramName));
     if (!Obj) {
       consumeError(Obj.takeError());
       setErrno(ErrnoNoMem);

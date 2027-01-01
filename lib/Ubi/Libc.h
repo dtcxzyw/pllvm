@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace pllvm::ubi {
@@ -47,7 +48,7 @@ inline StringRef canonicalLibcName(StringRef Name) {
 /// to the interpreter's built-in Library fallback.
 class Libc {
 public:
-  Libc(HostEnvironment &Env, Context &Ctx);
+  Libc(HostEnvironment &Env, Context &Ctx, StringRef ProgramName = StringRef());
 
   /// Seeds the libc globals that the guest module declares, such as stdout and
   /// stderr. Call this after Context::initGlobalValues().
@@ -417,6 +418,7 @@ private:
 
   HostEnvironment &Env;
   Context &Ctx;
+  std::string ProgramName;
   std::optional<TargetABI> ABI;
   DenseMap<uint64_t, std::FILE *> Files;
   DenseMap<uint64_t, int> FileFds;
