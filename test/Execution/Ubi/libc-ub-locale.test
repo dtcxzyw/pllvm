@@ -1,7 +1,8 @@
 ; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
 ; RUN: %not %pllvm --ubi --ubi-entry setlocale_bad_category %s -- 2>&1 | %FileCheck %s --check-prefix=BADCATEGORY
 ; RUN: %not %pllvm --ubi --ubi-entry iconv_open_null_tocode %s -- 2>&1 | %FileCheck %s --check-prefix=NULLTOCODE
-; RUN: %not %pllvm --ubi --ubi-entry iconv_null_inbuf_slot %s -- 2>&1 | %FileCheck %s --check-prefix=NULLINBUFSLOT
+; RUN: %pllvm --ubi --ubi-entry iconv_null_inbuf_slot %s --
+; RUN: %pllvm --ubi --ubi-entry iconv_reset_all_null %s --
 ; RUN: %not %pllvm --ubi --ubi-entry iconv_null_input_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULLINPUT
 ; RUN: %not %pllvm --ubi --ubi-entry iconv_null_output_buffer %s -- 2>&1 | %FileCheck %s --check-prefix=NULLOUTPUT
 ; RUN: %not %pllvm --ubi --ubi-entry iconv_stale_descriptor %s -- 2>&1 | %FileCheck %s --check-prefix=STALE
@@ -21,7 +22,6 @@
 ; CHECK-NEXT: badclose=-1 errno=9
 ; BADCATEGORY: UB: setlocale: invalid category.
 ; NULLTOCODE: UB: iconv_open: null tocode pointer.
-; NULLINBUFSLOT: UB: iconv: null input pointer.
 ; NULLINPUT: UB: iconv: null input buffer.
 ; NULLOUTPUT: UB: iconv: null output buffer.
 ; STALE: UB: iconv: invalid conversion descriptor.
@@ -143,7 +143,18 @@ entry:
   store ptr @out, ptr @outptr, align 8
   store i64 16, ptr @outleft, align 8
   %r = call i64 @iconv(ptr %cd, ptr null, ptr @inleft, ptr @outptr, ptr @outleft)
-  ret i32 0
+  %ok = icmp eq i64 %r, 0
+  %ret = select i1 %ok, i32 0, i32 1
+  ret i32 %ret
+}
+
+define i32 @iconv_reset_all_null() {
+entry:
+  %cd = call ptr @iconv_open(ptr @utf8, ptr @utf8)
+  %r = call i64 @iconv(ptr %cd, ptr null, ptr null, ptr null, ptr null)
+  %ok = icmp eq i64 %r, 0
+  %ret = select i1 %ok, i32 0, i32 1
+  ret i32 %ret
 }
 
 define i32 @iconv_null_input_buffer() {

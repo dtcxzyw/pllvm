@@ -9,6 +9,8 @@
 ; CHECK-NEXT: codeset=ANSI_X3.4-1968
 ; CHECK-NEXT: radix=.
 ; CHECK-NEXT: unknown=
+; CHECK-NEXT: gettext=Hello
+; CHECK-NEXT: ngettext=one
 ; CHECK-NEXT: open=0
 ; CHECK-NEXT: iconv=0 inleft=0 outleft=5 cmp=0
 ; CHECK-NEXT: close=0
@@ -27,6 +29,9 @@
 @latin1 = private constant [6 x i8] c"h\E9llo\00"
 @badseq = private constant [1 x i8] c"\FF"
 @incomplete = private constant [1 x i8] c"\C3"
+@msg_hello = private constant [6 x i8] c"Hello\00"
+@msg_one = private constant [4 x i8] c"one\00"
+@msg_many = private constant [5 x i8] c"many\00"
 
 @out = global [16 x i8] zeroinitializer, align 8
 @inptr = global ptr null, align 8
@@ -44,6 +49,8 @@
 @fmt_codeset = private constant [12 x i8] c"codeset=%s\0A\00"
 @fmt_radix = private constant [10 x i8] c"radix=%s\0A\00"
 @fmt_unknown = private constant [12 x i8] c"unknown=%s\0A\00"
+@fmt_gettext = private constant [12 x i8] c"gettext=%s\0A\00"
+@fmt_ngettext = private constant [13 x i8] c"ngettext=%s\0A\00"
 @fmt_open = private constant [9 x i8] c"open=%d\0A\00"
 @fmt_iconv = private constant [44 x i8] c"iconv=%lld inleft=%lld outleft=%lld cmp=%d\0A\00"
 @fmt_close = private constant [10 x i8] c"close=%d\0A\00"
@@ -55,6 +62,8 @@ declare i32 @printf(ptr, ...)
 declare ptr @setlocale(i32, ptr)
 declare ptr @localeconv()
 declare ptr @nl_langinfo(i32)
+declare ptr @dcgettext(ptr, ptr, i32)
+declare ptr @ngettext(ptr, ptr, i64)
 declare ptr @iconv_open(ptr, ptr)
 declare i64 @iconv(ptr, ptr, ptr, ptr, ptr)
 declare i32 @iconv_close(ptr)
@@ -95,6 +104,12 @@ entry:
   %p8 = call i32 (ptr, ...) @printf(ptr @fmt_radix, ptr %rc)
   %unk = call ptr @nl_langinfo(i32 999999)
   %p9 = call i32 (ptr, ...) @printf(ptr @fmt_unknown, ptr %unk)
+
+  ; The C locale has no message catalogs, so msgid is returned unchanged.
+  %gt = call ptr @dcgettext(ptr null, ptr @msg_hello, i32 5)
+  %pgettext = call i32 (ptr, ...) @printf(ptr @fmt_gettext, ptr %gt)
+  %ng = call ptr @ngettext(ptr @msg_one, ptr @msg_many, i64 1)
+  %pngettext = call i32 (ptr, ...) @printf(ptr @fmt_ngettext, ptr %ng)
 
   ; Convert "hello" with a non-ASCII UTF-8 'e' to ISO-8859-1.
   store ptr @utf8, ptr @inptr, align 8

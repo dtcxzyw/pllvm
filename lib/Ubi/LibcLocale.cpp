@@ -560,6 +560,19 @@ std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
 
     auto AllOnes = [&]() { return AnyValue(APInt::getAllOnes(SizeBits)); };
 
+    // A null inbuf pointer resets the conversion state. The other pointer
+    // arguments are ignored for that call, so all-null reset is valid too.
+    if (Args[1].isPointer() &&
+        Args[1].asPointer().isNullPtr(0, Ctx.getDataLayout())) {
+      errno = 0;
+      size_t Result = ::iconv(Host, nullptr, nullptr, nullptr, nullptr);
+      if (Result == static_cast<size_t>(-1)) {
+        setErrno(errno != 0 ? errno : ErrnoInvalid);
+        return AllOnes();
+      }
+      return AnyValue(APInt(SizeBits, Result));
+    }
+
     // The pointer and count arguments are all required. The pointer slots are
     // written back with the converted range.
     if (!checkNonNullPointer(Args[1], "iconv", "input", Exec, Ctx) ||
@@ -785,6 +798,58 @@ std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
     if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
       return Poison;
     return HandleIconvClose();
+  }
+  if (Name == "gettext") {
+    static constexpr CType Params[] = {CType::Ptr};
+    if (!ABI || !matchesSignature(*ABI, FT, CType::Ptr, Params))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return Args[0];
+  }
+  if (Name == "dgettext" || Name == "dcgettext") {
+    static constexpr CType DgettextParams[] = {CType::Ptr, CType::Ptr};
+    static constexpr CType DcgettextParams[] = {CType::Ptr, CType::Ptr,
+                                                CType::Int};
+    bool HasCategory = Name == "dcgettext";
+    if (!ABI ||
+        (HasCategory &&
+         !matchesSignature(*ABI, FT, CType::Ptr, DcgettextParams)) ||
+        (!HasCategory &&
+         !matchesSignature(*ABI, FT, CType::Ptr, DgettextParams)))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    // The C locale has no message catalog, so the msgid is returned as-is.
+    return Args[1];
+  }
+  if (Name == "ngettext" || Name == "dngettext" || Name == "dcngettext") {
+    static constexpr CType NgettextParams[] = {CType::Ptr, CType::Ptr,
+                                               CType::Long};
+    static constexpr CType DngettextParams[] = {CType::Ptr, CType::Ptr,
+                                                CType::Ptr, CType::Long};
+    static constexpr CType DcngettextParams[] = {
+        CType::Ptr, CType::Ptr, CType::Ptr, CType::Long, CType::Int};
+    unsigned Msg1 = 0, Msg2 = 1, N = 2;
+    if (Name == "dngettext") {
+      Msg1 = 1;
+      Msg2 = 2;
+      N = 3;
+      if (!ABI || !matchesSignature(*ABI, FT, CType::Ptr, DngettextParams))
+        return std::nullopt;
+    } else if (Name == "dcngettext") {
+      Msg1 = 1;
+      Msg2 = 2;
+      N = 3;
+      if (!ABI || !matchesSignature(*ABI, FT, CType::Ptr, DcngettextParams))
+        return std::nullopt;
+    } else if (!ABI ||
+               !matchesSignature(*ABI, FT, CType::Ptr, NgettextParams)) {
+      return std::nullopt;
+    }
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return Args[N].asInteger().getZExtValue() == 1 ? Args[Msg1] : Args[Msg2];
   }
   return std::nullopt;
 }
