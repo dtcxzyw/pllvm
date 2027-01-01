@@ -369,19 +369,29 @@ TEST(Options, WindowsSubsystem) {
 }
 
 TEST(Options, UbiInterpretation) {
-  const char *Args[] = {"--ubi",           "--ubi-deterministic",
-                        "--ubi-max-mem",   "1024",
-                        "--ubi-max-steps", "99",
-                        "--ubi-seed",      "7",
-                        "--ubi-entry",     "start",
-                        "in.ll",           "--",
-                        "alpha",           "beta"};
+  const char *Args[] = {"--ubi",
+                        "--ubi-deterministic",
+                        "--ubi-max-mem",
+                        "1024",
+                        "--ubi-max-steps",
+                        "99",
+                        "--ubi-max-stack-depth",
+                        "8192",
+                        "--ubi-seed",
+                        "7",
+                        "--ubi-entry",
+                        "start",
+                        "in.ll",
+                        "--",
+                        "alpha",
+                        "beta"};
   auto Parsed = parse(Args);
   ASSERT_TRUE(static_cast<bool>(Parsed)) << toString(Parsed.takeError());
   EXPECT_TRUE(Parsed->Ubi);
   EXPECT_TRUE(Parsed->UbiDeterministic);
   EXPECT_EQ(Parsed->UbiMaxMem, 1024u);
   EXPECT_EQ(Parsed->UbiMaxSteps, 99u);
+  EXPECT_EQ(Parsed->UbiMaxStackDepth, 8192u);
   EXPECT_EQ(Parsed->UbiSeed, 7u);
   EXPECT_EQ(Parsed->UbiEntry, "start");
   ASSERT_EQ(Parsed->Inputs.size(), 1u);
@@ -394,4 +404,10 @@ TEST(Options, UbiInterpretation) {
   auto InvalidResult = parse(Invalid);
   EXPECT_FALSE(static_cast<bool>(InvalidResult));
   consumeError(InvalidResult.takeError());
+
+  const char *InvalidStackDepth[] = {"--ubi-max-stack-depth", "not-a-number",
+                                     "in.ll"};
+  auto InvalidStackDepthResult = parse(InvalidStackDepth);
+  EXPECT_FALSE(static_cast<bool>(InvalidStackDepthResult));
+  consumeError(InvalidStackDepthResult.takeError());
 }

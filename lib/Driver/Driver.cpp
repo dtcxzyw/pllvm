@@ -218,6 +218,7 @@ static int runUbi(const Options &Opts) {
   pllvm::ubi::Options UbiOpts;
   UbiOpts.MaxMemory = Opts.UbiMaxMem;
   UbiOpts.MaxSteps = Opts.UbiMaxSteps;
+  UbiOpts.MaxStackDepth = Opts.UbiMaxStackDepth;
   UbiOpts.Deterministic = Opts.UbiDeterministic;
   UbiOpts.Seed = Opts.UbiSeed;
   UbiOpts.Entry = Opts.UbiEntry;

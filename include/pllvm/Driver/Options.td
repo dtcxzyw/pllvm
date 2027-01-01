@@ -130,6 +130,9 @@ def ubi_max_mem : Separate<["--"], "ubi-max-mem">, Flags<[HelpHidden]>,
 def ubi_max_steps : Separate<["--"], "ubi-max-steps">, Flags<[HelpHidden]>,
                     MetaVarName<"<count>">,
                     HelpText<"Instruction limit for --ubi; 0 disables it">;
+def ubi_max_stack_depth : Separate<["--"], "ubi-max-stack-depth">,
+                          Flags<[HelpHidden]>, MetaVarName<"<depth>">,
+                          HelpText<"Call-stack depth limit for --ubi; 0 disables it">;
 def ubi_deterministic : Flag<["--"], "ubi-deterministic">, Flags<[HelpHidden]>,
                         HelpText<"Use a deterministic virtual clock for --ubi">;
 def ubi_seed : Separate<["--"], "ubi-seed">, Flags<[HelpHidden]>,

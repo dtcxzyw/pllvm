@@ -66,7 +66,7 @@ struct Options {
   uint32_t MaxSteps = 0;
   /// Maximum guest call-stack depth. Zero disables the limit. Real programs
   /// often recurse through a few thousand frames while parsing nested input.
-  uint32_t MaxStackDepth = 4096;
+  uint32_t MaxStackDepth = 8192;
   /// Value of llvm.vscale for scalable vectors.
   uint32_t VScale = 4;
   /// Fuse llvm.fmuladd.* intrinsic calls.

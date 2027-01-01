@@ -53,6 +53,7 @@ struct Options {
   unsigned TemplateDepth = 256;
   uint64_t UbiMaxMem = std::numeric_limits<uint32_t>::max();
   uint32_t UbiMaxSteps = 0;
+  uint32_t UbiMaxStackDepth = 8192;
   uint32_t UbiSeed = 0;
   bool PgoGenerate = false;
   bool PgoContextSensitive = false;

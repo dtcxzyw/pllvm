@@ -206,6 +206,12 @@ Expected<Options> Options::parse(ArrayRef<const char *> Args) {
                              "invalid --ubi-max-steps value '%s'",
                              Value.str().c_str());
   }
+  if (StringRef Value = getValue(Parsed, OPT_ubi_max_stack_depth);
+      !Value.empty() && Value.getAsInteger(10, Options.UbiMaxStackDepth)) {
+    return createStringError(inconvertibleErrorCode(),
+                             "invalid --ubi-max-stack-depth value '%s'",
+                             Value.str().c_str());
+  }
   if (StringRef Value = getValue(Parsed, OPT_ubi_seed);
       !Value.empty() && Value.getAsInteger(10, Options.UbiSeed)) {
     return createStringError(inconvertibleErrorCode(),
