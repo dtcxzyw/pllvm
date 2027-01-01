@@ -1,0 +1,49 @@
+; RUN: %pllvm --ubi %s -- -a -b val operand 2>&1 | %FileCheck %s
+; CHECK: r=97
+; CHECK-NEXT: r=98 arg=val
+; CHECK-NEXT: end=-1
+
+@optstring = private constant [4 x i8] c"ab:\00"
+@optarg = external global ptr
+@nullstr = private constant [7 x i8] c"(null)\00"
+@fmt_plain = private constant [6 x i8] c"r=%d\0A\00"
+@fmt_arg = private constant [13 x i8] c"r=%d arg=%s\0A\00"
+@fmt_end = private constant [8 x i8] c"end=%d\0A\00"
+
+declare i32 @getopt(i32, ptr, ptr)
+declare i32 @printf(ptr, ...)
+
+define ptr @argtext(ptr %p) {
+entry:
+  %isnull = icmp eq ptr %p, null
+  %sel = select i1 %isnull, ptr @nullstr, ptr %p
+  ret ptr %sel
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  br label %loop
+
+loop:
+  %r = call i32 @getopt(i32 %argc, ptr %argv, ptr @optstring)
+  %isend = icmp eq i32 %r, -1
+  br i1 %isend, label %end, label %body
+
+body:
+  %isb = icmp eq i32 %r, 98
+  br i1 %isb, label %witharg, label %plain
+
+plain:
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_plain, i32 %r)
+  br label %loop
+
+witharg:
+  %a = load ptr, ptr @optarg, align 8
+  %at = call ptr @argtext(ptr %a)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_arg, i32 %r, ptr %at)
+  br label %loop
+
+end:
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt_end, i32 %r)
+  ret i32 0
+}

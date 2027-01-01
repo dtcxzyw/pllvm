@@ -39,15 +39,19 @@ struct LongLookup {
 /// Holds the state shared by getopt, getopt_long, and getopt_long_only.
 ///
 /// The public optarg, optind, opterr, and optopt globals are read and written
-/// through guest memory. GetoptNext points at the next character of an active
-/// short option cluster; its presence also distinguishes an in-progress scan
-/// from a fresh one.
+/// through guest memory when the module declares them. The integer fallbacks
+/// keep the scan state when a program only uses the return value and never
+/// references those globals. GetoptNext points at the next character of an
+/// active short option cluster; its presence also distinguishes an in-progress
+/// scan from a fresh one.
 class GetoptSession {
 public:
   GetoptSession(Context &Ctx, ExecutorBase &Exec, std::optional<Pointer> &Next,
+                int &FallbackOptInd, int &FallbackOptErr, int &FallbackOptOpt,
                 StringRef Function, bool HasLong, bool LongOnly)
-      : Ctx(Ctx), Exec(Exec), Next(Next), Function(Function), HasLong(HasLong),
-        LongOnly(LongOnly) {
+      : Ctx(Ctx), Exec(Exec), Next(Next), FallbackOptInd(FallbackOptInd),
+        FallbackOptErr(FallbackOptErr), FallbackOptOpt(FallbackOptOpt),
+        Function(Function), HasLong(HasLong), LongOnly(LongOnly) {
     const DataLayout &DL = Ctx.getDataLayout();
     PtrSize = DL.getPointerSize(0);
     PtrAlign = DL.getPointerABIAlignment(0);
@@ -123,9 +127,9 @@ public:
     }
     SpecStart = Pos;
 
-    OptInd = readGlobalInt("optind", 1);
-    Opterr = readGlobalInt("opterr", 1);
-    OptOpt = readGlobalInt("optopt", 0);
+    OptInd = readGlobalInt("optind", FallbackOptInd);
+    Opterr = readGlobalInt("opterr", FallbackOptErr);
+    OptOpt = readGlobalInt("optopt", FallbackOptOpt);
     OptArg = nullPointer();
     if (!Valid)
       return AnyValue::poison();
@@ -429,7 +433,7 @@ private:
     return AnyValue(Value->asPointer());
   }
 
-  int readGlobalInt(StringRef Name, int Fallback) {
+  int readGlobalInt(StringRef Name, int &Fallback) {
     auto Addr = globalAddress(Name);
     if (!Addr)
       return Fallback;
@@ -437,7 +441,8 @@ private:
     return Value ? *Value : Fallback;
   }
 
-  void writeGlobalInt(StringRef Name, int Value) {
+  void writeGlobalInt(StringRef Name, int Value, int &Fallback) {
+    Fallback = Value;
     auto Addr = globalAddress(Name);
     if (!Addr)
       return;
@@ -831,10 +836,10 @@ private:
   std::optional<AnyValue> finish(int Value) {
     if (!Valid)
       return AnyValue::poison();
-    writeGlobalInt("optind", OptInd);
+    writeGlobalInt("optind", OptInd, FallbackOptInd);
     if (!Valid)
       return AnyValue::poison();
-    writeGlobalInt("optopt", OptOpt);
+    writeGlobalInt("optopt", OptOpt, FallbackOptOpt);
     if (!Valid)
       return AnyValue::poison();
     writeGlobalPointer("optarg", OptArg);
@@ -846,6 +851,9 @@ private:
   Context &Ctx;
   ExecutorBase &Exec;
   std::optional<Pointer> &Next;
+  int &FallbackOptInd;
+  int &FallbackOptErr;
+  int &FallbackOptOpt;
   StringRef Function;
   const bool HasLong;
   const bool LongOnly;
@@ -885,22 +893,25 @@ private:
 
 std::optional<AnyValue> Libc::getopt(ArrayRef<AnyValue> Args,
                                      ExecutorBase &Exec) {
-  GetoptSession Session(Ctx, Exec, GetoptNext, "getopt", /*HasLong=*/false,
+  GetoptSession Session(Ctx, Exec, GetoptNext, GetoptOptInd, GetoptOptErr,
+                        GetoptOptOpt, "getopt", /*HasLong=*/false,
                         /*LongOnly=*/false);
   return Session.run(Args);
 }
 
 std::optional<AnyValue> Libc::getoptLong(ArrayRef<AnyValue> Args,
                                          ExecutorBase &Exec) {
-  GetoptSession Session(Ctx, Exec, GetoptNext, "getopt_long",
-                        /*HasLong=*/true, /*LongOnly=*/false);
+  GetoptSession Session(Ctx, Exec, GetoptNext, GetoptOptInd, GetoptOptErr,
+                        GetoptOptOpt, "getopt_long", /*HasLong=*/true,
+                        /*LongOnly=*/false);
   return Session.run(Args);
 }
 
 std::optional<AnyValue> Libc::getoptLongOnly(ArrayRef<AnyValue> Args,
                                              ExecutorBase &Exec) {
-  GetoptSession Session(Ctx, Exec, GetoptNext, "getopt_long_only",
-                        /*HasLong=*/true, /*LongOnly=*/true);
+  GetoptSession Session(Ctx, Exec, GetoptNext, GetoptOptInd, GetoptOptErr,
+                        GetoptOptOpt, "getopt_long_only", /*HasLong=*/true,
+                        /*LongOnly=*/true);
   return Session.run(Args);
 }
 

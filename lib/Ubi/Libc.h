@@ -439,6 +439,9 @@ private:
   int NextFd = 3;
   std::optional<Pointer> StrtokNext;
   std::optional<Pointer> GetoptNext;
+  int GetoptOptInd = 1;
+  int GetoptOptErr = 1;
+  int GetoptOptOpt = 0;
   uint32_t RandState = 1;
   DenseMap<uint32_t, AnyValue> ThreadSpecific;
   uint32_t NextThreadKey = 0;
