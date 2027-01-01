@@ -34,6 +34,7 @@ enum class SignalOp {
   Sigdelset,
   Sigismember,
   Sigprocmask,
+  Alarm,
 };
 
 struct SignalProto {
@@ -48,6 +49,7 @@ static const CType IntPtrPtrParams[] = {CType::Int, CType::Ptr, CType::Ptr};
 static const CType PtrParam[] = {CType::Ptr};
 static const CType PtrIntParams[] = {CType::Ptr, CType::Int};
 static const CType PtrPtrParams[] = {CType::Ptr, CType::Ptr};
+static const CType IntParams[] = {CType::Int};
 
 static const SignalProto SignalProtos[] = {
     {"signal", SignalOp::Signal, CType::Ptr, IntPtrParams},
@@ -60,6 +62,7 @@ static const SignalProto SignalProtos[] = {
     {"sigdelset", SignalOp::Sigdelset, CType::Int, PtrIntParams},
     {"sigismember", SignalOp::Sigismember, CType::Int, PtrIntParams},
     {"sigprocmask", SignalOp::Sigprocmask, CType::Int, IntPtrPtrParams},
+    {"alarm", SignalOp::Alarm, CType::Int, IntParams},
 };
 
 } // namespace
@@ -144,6 +147,7 @@ std::optional<AnyValue> Libc::callSignal(Function &Callee, CallBase &CB,
   case SignalOp::Sigaction:
   case SignalOp::Sigaltstack:
   case SignalOp::Sigprocmask:
+  case SignalOp::Alarm:
     return intResult(0, Exec);
   case SignalOp::Sigemptyset:
   case SignalOp::Sigfillset: {

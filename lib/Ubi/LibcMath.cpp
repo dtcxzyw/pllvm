@@ -669,6 +669,20 @@ std::optional<AnyValue> Libc::callMath(Function &Callee, CallBase &CB,
     }
   }
 
+  if (Name == "feenableexcept" || Name == "fedisableexcept") {
+    if (!matchesSignature(*ABI, FT, CType::Int, {CType::Int}))
+      return std::nullopt;
+    if (std::optional<AnyValue> Poison = checkPoisonArgs(Args, Exec))
+      return Poison;
+    return makeIntegerResult(*ABI, Exec, Name, CType::Int, 0);
+  }
+
+  if (Name == "fegetexcept") {
+    if (!matchesSignature(*ABI, FT, CType::Int, ArrayRef<CType>()))
+      return std::nullopt;
+    return makeIntegerResult(*ABI, Exec, Name, CType::Int, 0);
+  }
+
   if (Name == "fma" || Name == "fmaf") {
     bool IsFloat = Name == "fmaf";
     CType ValueType = IsFloat ? CType::Float : CType::Double;
