@@ -62,6 +62,33 @@ struct LocaleState {
 struct IconvHandle {
   IntrusiveRefCntPtr<MemoryObject> Token;
   iconv_t Host = nullptr;
+
+  IconvHandle() = default;
+  IconvHandle(const IconvHandle &) = delete;
+  IconvHandle &operator=(const IconvHandle &) = delete;
+
+  IconvHandle(IconvHandle &&Other) noexcept { takeFrom(std::move(Other)); }
+  ~IconvHandle() { reset(); }
+
+  int close() {
+    if (Host == nullptr)
+      return 0;
+    int Result = ::iconv_close(Host);
+    Host = nullptr;
+    return Result;
+  }
+
+  void reset() {
+    close();
+    Token.reset();
+  }
+
+private:
+  void takeFrom(IconvHandle &&Other) {
+    Token = std::move(Other.Token);
+    Host = Other.Host;
+    Other.Host = nullptr;
+  }
 };
 
 struct LocaleHandle {
@@ -704,7 +731,7 @@ std::optional<AnyValue> Libc::callLocale(Function &Callee, CallBase &CB,
     if (!Handle)
       return AnyValue::poison();
 
-    int Result = ::iconv_close(Handle->Host);
+    int Result = Handle->close();
     int HostError = errno;
     IntrusiveRefCntPtr<MemoryObject> Token = std::move(Handle->Token);
     S.Iconvs.erase(Key);
