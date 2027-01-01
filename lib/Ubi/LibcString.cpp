@@ -413,8 +413,8 @@ std::optional<AnyValue> Libc::memcmp(ArrayRef<AnyValue> Args,
       !checkNonNullPointer(Args[1], "memcmp", "second buffer", Exec, Ctx))
     return AnyValue::poison();
   uint64_t Size = Args[2].asInteger().getZExtValue();
-  auto A = loadBytes(Args[0], Size, Exec);
-  auto B = loadBytes(Args[1], Size, Exec);
+  auto A = loadBytes(Args[0], Size, Exec, /*AllowUndefined=*/true);
+  auto B = loadBytes(Args[1], Size, Exec, /*AllowUndefined=*/true);
   if (!A || !B)
     return AnyValue::poison();
 

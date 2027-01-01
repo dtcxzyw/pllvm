@@ -375,8 +375,13 @@ private:
   int registerFd(int HostFd);
 
   std::optional<uint8_t> loadByte(const AnyValue &Ptr, ExecutorBase &Exec);
-  std::optional<std::vector<uint8_t>>
-  loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec);
+  /// Loads \p Size bytes from \p Ptr. If \p AllowUndefined is false, an
+  /// uninitialized byte is immediate UB; otherwise it returns std::nullopt so
+  /// the caller can propagate poison.
+  std::optional<std::vector<uint8_t>> loadBytes(const AnyValue &Ptr,
+                                                uint64_t Size,
+                                                ExecutorBase &Exec,
+                                                bool AllowUndefined = false);
   bool storeBytes(const AnyValue &Ptr, ArrayRef<uint8_t> Bytes,
                   ExecutorBase &Exec);
   void updateFileMappings(int HostFd, uint64_t FileOffset,

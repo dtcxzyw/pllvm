@@ -159,8 +159,10 @@ std::optional<uint8_t> Libc::loadByte(const AnyValue &Ptr, ExecutorBase &Exec) {
   return static_cast<uint8_t>(Value.asInteger().getZExtValue());
 }
 
-std::optional<std::vector<uint8_t>>
-Libc::loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec) {
+std::optional<std::vector<uint8_t>> Libc::loadBytes(const AnyValue &Ptr,
+                                                    uint64_t Size,
+                                                    ExecutorBase &Exec,
+                                                    bool AllowUndefined) {
   if (Size == 0)
     return std::vector<uint8_t>();
   auto [Obj, Offset] =
@@ -172,7 +174,8 @@ Libc::loadBytes(const AnyValue &Ptr, uint64_t Size, ExecutorBase &Exec) {
   Result.reserve(Size);
   for (const auto &B : Obj->getBytes().slice(Offset, Size)) {
     if (B.ConcreteMask != 0xFF) {
-      Exec.reportImmediateUB() << "read of uninitialized byte.";
+      if (!AllowUndefined)
+        Exec.reportImmediateUB() << "read of uninitialized byte.";
       return std::nullopt;
     }
     Result.push_back(B.Value);

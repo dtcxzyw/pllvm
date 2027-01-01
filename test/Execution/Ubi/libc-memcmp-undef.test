@@ -1,0 +1,32 @@
+; RUN: %pllvm --ubi %s -- | %FileCheck %s
+; RUN: %not %pllvm --ubi --ubi-entry poison_main %s -- 2>&1 | %FileCheck %s --check-prefix=POISON
+; CHECK: done=1
+; POISON: Branch on poison condition.
+
+@zero = private constant i8 0
+@fmt = private constant [9 x i8] c"done=%d\0A\00"
+
+declare i32 @memcmp(ptr, ptr, i64)
+declare i32 @printf(ptr, ...)
+
+define i32 @main() {
+entry:
+  %buf = alloca i8, align 1
+  %r = call i32 @memcmp(ptr %buf, ptr @zero, i64 1)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i32 1)
+  ret i32 0
+}
+
+define i32 @poison_main() {
+entry:
+  %buf = alloca i8, align 1
+  %r = call i32 @memcmp(ptr %buf, ptr @zero, i64 1)
+  %cmp = icmp eq i32 %r, 0
+  br i1 %cmp, label %yes, label %no
+
+yes:
+  ret i32 1
+
+no:
+  ret i32 2
+}
