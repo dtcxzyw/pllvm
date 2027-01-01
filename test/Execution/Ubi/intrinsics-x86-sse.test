@@ -1,0 +1,300 @@
+; RUN: %pllvm --ubi --ubi-deterministic %s -- | %FileCheck %s
+; CHECK: psrai.d1=fffffffc,00000004,00000000,ffffffff
+; CHECK-NEXT: psrai.d31=ffffffff,00000000,00000000,ffffffff
+; CHECK-NEXT: psrai.d33=ffffffff,00000000,00000000,ffffffff
+; CHECK-NEXT: psrli.d1=7ffffffc,00000004,00000000,7fffffff
+; CHECK-NEXT: psrli.d32=00000000,00000000,00000000,00000000
+; CHECK-NEXT: pslli.d1=fffffff0,00000010,00000002,fffffffe
+; CHECK-NEXT: pslli.d32=00000000,00000000,00000000,00000000
+; CHECK-NEXT: psrai.w2=fffe,0002,ffff,0000,0000,0000,0000,0000
+; CHECK-NEXT: psrai.w20=ffff,0000,ffff,0000,0000,0000,0000,0000
+; CHECK-NEXT: psrli.w1=7ffc,0004,7fff,0000,0000,0000,0000,0000
+; CHECK-NEXT: pslli.w2=ffe0,0020,fffc,0004,0000,0000,0000,0000
+; CHECK-NEXT: psrli.q1=7ffffffffffffffc,0000000000000000
+; CHECK-NEXT: pslli.q4=ffffffffffffff80,0000000000000010
+; CHECK-NEXT: pslli.q64=0000000000000000,0000000000000000
+; CHECK-NEXT: psra.d=fffffffc,00000004,00000000,ffffffff
+; CHECK-NEXT: psrl.d=7ffffffc,00000004,00000000,7fffffff
+; CHECK-NEXT: psll.d=fffffff0,00000010,00000002,fffffffe
+; CHECK-NEXT: psra.w=fffe,0002,ffff,0000,0000,0000,0000,0000
+; CHECK-NEXT: psrl.w=7ffc,0004,7fff,0000,0000,0000,0000,0000
+; CHECK-NEXT: psll.w=ffe0,0020,fffc,0004,0000,0000,0000,0000
+; CHECK-NEXT: psrl.q=3ffffffffffffffe,0000000000000000
+; CHECK-NEXT: psll.q=ffffffffffffffc0,0000000000000008
+; CHECK-NEXT: cvtss2si=00000002,00000004,fffffffe
+; CHECK-NEXT: cvttss2si=00000002,fffffffe
+; CHECK-NEXT: cvtss64=0000000000000004,fffffffffffffffe
+; CHECK-NEXT: cvtss_bad=80000000,80000000,80000000
+; CHECK-NEXT: cvtss_round=00000003,00000002
+; CHECK-NEXT: cvtsd2si=00000002,fffffffe
+; CHECK-NEXT: cvtsd64=0000000000000004,8000000000000000
+; CHECK-NEXT: cvtps2dq=00000002,00000004,fffffffe,00000001
+; CHECK-NEXT: cvttps2dq=00000002,fffffffe,80000000,80000000
+; CHECK-NEXT: cvtpd2dq=00000002,00000004,00000000,00000000
+; CHECK-NEXT: cvttpd2dq=fffffffe,00000001,00000000,00000000
+; CHECK-NEXT: cvtpd2ps=1.50,-2.25,0.00,0.00
+; CHECK-NEXT: cvtsd2ss=2.50,5.00,6.00,7.00
+; CHECK-NEXT: movmsk.ps=5,2
+; CHECK-NEXT: movmsk.pd=3,2
+
+@fmt_v4 = private constant [24 x i8] c"%s=%08x,%08x,%08x,%08x\0A\00"
+@fmt_v8 = private constant [44 x i8] c"%s=%04x,%04x,%04x,%04x,%04x,%04x,%04x,%04x\0A\00"
+@fmt_v2q = private constant [20 x i8] c"%s=%016llx,%016llx\0A\00"
+@fmt_i32 = private constant [19 x i8] c"%s=%08x,%08x,%08x\0A\00"
+@fmt_i32x2 = private constant [14 x i8] c"%s=%08x,%08x\0A\00"
+@fmt_i64x2 = private constant [20 x i8] c"%s=%016llx,%016llx\0A\00"
+@fmt_f4 = private constant [24 x i8] c"%s=%.2f,%.2f,%.2f,%.2f\0A\00"
+@fmt_mask2 = private constant [10 x i8] c"%s=%x,%x\0A\00"
+
+@d1 = private constant [9 x i8] c"psrai.d1\00"
+@d31 = private constant [10 x i8] c"psrai.d31\00"
+@d33 = private constant [10 x i8] c"psrai.d33\00"
+@rd1 = private constant [9 x i8] c"psrli.d1\00"
+@rd32 = private constant [10 x i8] c"psrli.d32\00"
+@ld1 = private constant [9 x i8] c"pslli.d1\00"
+@ld32 = private constant [10 x i8] c"pslli.d32\00"
+@w1 = private constant [9 x i8] c"psrai.w2\00"
+@w20 = private constant [10 x i8] c"psrai.w20\00"
+@rw = private constant [9 x i8] c"psrli.w1\00"
+@lw = private constant [9 x i8] c"pslli.w2\00"
+@rq = private constant [9 x i8] c"psrli.q1\00"
+@lq = private constant [9 x i8] c"pslli.q4\00"
+@lq64 = private constant [10 x i8] c"pslli.q64\00"
+@vd = private constant [7 x i8] c"psra.d\00"
+@vrd = private constant [7 x i8] c"psrl.d\00"
+@vld = private constant [7 x i8] c"psll.d\00"
+@vw = private constant [7 x i8] c"psra.w\00"
+@vrw = private constant [7 x i8] c"psrl.w\00"
+@vlw = private constant [7 x i8] c"psll.w\00"
+@vrq = private constant [7 x i8] c"psrl.q\00"
+@vlq = private constant [7 x i8] c"psll.q\00"
+@cvtss = private constant [9 x i8] c"cvtss2si\00"
+@cvttss = private constant [10 x i8] c"cvttss2si\00"
+@cvtss64 = private constant [8 x i8] c"cvtss64\00"
+@cvtssbad = private constant [10 x i8] c"cvtss_bad\00"
+@cvtssround = private constant [12 x i8] c"cvtss_round\00"
+@cvtsd = private constant [9 x i8] c"cvtsd2si\00"
+@cvtsd64 = private constant [8 x i8] c"cvtsd64\00"
+@cvtps = private constant [9 x i8] c"cvtps2dq\00"
+@cvttps = private constant [10 x i8] c"cvttps2dq\00"
+@cvtpd = private constant [9 x i8] c"cvtpd2dq\00"
+@cvttpd = private constant [10 x i8] c"cvttpd2dq\00"
+@cvtpdps = private constant [9 x i8] c"cvtpd2ps\00"
+@cvtsdss = private constant [9 x i8] c"cvtsd2ss\00"
+@mmps = private constant [10 x i8] c"movmsk.ps\00"
+@mmpd = private constant [10 x i8] c"movmsk.pd\00"
+
+declare i32 @printf(ptr, ...)
+declare void @llvm.set.rounding(i32)
+declare <4 x i32> @llvm.x86.sse2.psrai.d(<4 x i32>, i32)
+declare <8 x i16> @llvm.x86.sse2.psrai.w(<8 x i16>, i32)
+declare <4 x i32> @llvm.x86.sse2.psrli.d(<4 x i32>, i32)
+declare <4 x i32> @llvm.x86.sse2.pslli.d(<4 x i32>, i32)
+declare <8 x i16> @llvm.x86.sse2.psrli.w(<8 x i16>, i32)
+declare <8 x i16> @llvm.x86.sse2.pslli.w(<8 x i16>, i32)
+declare <2 x i64> @llvm.x86.sse2.psrli.q(<2 x i64>, i32)
+declare <2 x i64> @llvm.x86.sse2.pslli.q(<2 x i64>, i32)
+declare <4 x i32> @llvm.x86.sse2.psra.d(<4 x i32>, <4 x i32>)
+declare <4 x i32> @llvm.x86.sse2.psrl.d(<4 x i32>, <4 x i32>)
+declare <4 x i32> @llvm.x86.sse2.psll.d(<4 x i32>, <4 x i32>)
+declare <8 x i16> @llvm.x86.sse2.psra.w(<8 x i16>, <8 x i16>)
+declare <8 x i16> @llvm.x86.sse2.psrl.w(<8 x i16>, <8 x i16>)
+declare <8 x i16> @llvm.x86.sse2.psll.w(<8 x i16>, <8 x i16>)
+declare <2 x i64> @llvm.x86.sse2.psrl.q(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.sse2.psll.q(<2 x i64>, <2 x i64>)
+declare i32 @llvm.x86.sse.cvtss2si(<4 x float>)
+declare i64 @llvm.x86.sse.cvtss2si64(<4 x float>)
+declare i32 @llvm.x86.sse.cvttss2si(<4 x float>)
+declare i64 @llvm.x86.sse.cvttss2si64(<4 x float>)
+declare i32 @llvm.x86.sse2.cvtsd2si(<2 x double>)
+declare i64 @llvm.x86.sse2.cvtsd2si64(<2 x double>)
+declare i32 @llvm.x86.sse2.cvttsd2si(<2 x double>)
+declare i64 @llvm.x86.sse2.cvttsd2si64(<2 x double>)
+declare <4 x i32> @llvm.x86.sse2.cvtps2dq(<4 x float>)
+declare <4 x i32> @llvm.x86.sse2.cvttps2dq(<4 x float>)
+declare <4 x i32> @llvm.x86.sse2.cvtpd2dq(<2 x double>)
+declare <4 x i32> @llvm.x86.sse2.cvttpd2dq(<2 x double>)
+declare <4 x float> @llvm.x86.sse2.cvtpd2ps(<2 x double>)
+declare <4 x float> @llvm.x86.sse2.cvtsd2ss(<4 x float>, <2 x double>)
+declare i32 @llvm.x86.sse.movmsk.ps(<4 x float>)
+declare i32 @llvm.x86.sse2.movmsk.pd(<2 x double>)
+declare void @llvm.x86.sse.sfence()
+declare void @llvm.x86.sse2.lfence()
+declare void @llvm.x86.sse2.mfence()
+declare void @llvm.x86.sse2.pause()
+
+define void @show_v4(ptr %name, <4 x i32> %v) {
+entry:
+  %e0 = extractelement <4 x i32> %v, i32 0
+  %e1 = extractelement <4 x i32> %v, i32 1
+  %e2 = extractelement <4 x i32> %v, i32 2
+  %e3 = extractelement <4 x i32> %v, i32 3
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_v4, ptr %name, i32 %e0, i32 %e1, i32 %e2, i32 %e3)
+  ret void
+}
+
+define void @show_v8(ptr %name, <8 x i16> %v) {
+entry:
+  %e0 = extractelement <8 x i16> %v, i32 0
+  %e1 = extractelement <8 x i16> %v, i32 1
+  %e2 = extractelement <8 x i16> %v, i32 2
+  %e3 = extractelement <8 x i16> %v, i32 3
+  %e4 = extractelement <8 x i16> %v, i32 4
+  %e5 = extractelement <8 x i16> %v, i32 5
+  %e6 = extractelement <8 x i16> %v, i32 6
+  %e7 = extractelement <8 x i16> %v, i32 7
+  %z0 = zext i16 %e0 to i32
+  %z1 = zext i16 %e1 to i32
+  %z2 = zext i16 %e2 to i32
+  %z3 = zext i16 %e3 to i32
+  %z4 = zext i16 %e4 to i32
+  %z5 = zext i16 %e5 to i32
+  %z6 = zext i16 %e6 to i32
+  %z7 = zext i16 %e7 to i32
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_v8, ptr %name, i32 %z0, i32 %z1, i32 %z2, i32 %z3, i32 %z4, i32 %z5, i32 %z6, i32 %z7)
+  ret void
+}
+
+define void @show_v2q(ptr %name, <2 x i64> %v) {
+entry:
+  %e0 = extractelement <2 x i64> %v, i32 0
+  %e1 = extractelement <2 x i64> %v, i32 1
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_v2q, ptr %name, i64 %e0, i64 %e1)
+  ret void
+}
+
+define void @show_i32x3(ptr %name, i32 %a, i32 %b, i32 %c) {
+entry:
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_i32, ptr %name, i32 %a, i32 %b, i32 %c)
+  ret void
+}
+
+define void @show_i32x2(ptr %name, i32 %a, i32 %b) {
+entry:
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_i32x2, ptr %name, i32 %a, i32 %b)
+  ret void
+}
+
+define void @show_i64x2(ptr %name, i64 %a, i64 %b) {
+entry:
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_i64x2, ptr %name, i64 %a, i64 %b)
+  ret void
+}
+
+define void @show_f4(ptr %name, <4 x float> %v) {
+entry:
+  %e0 = extractelement <4 x float> %v, i32 0
+  %e1 = extractelement <4 x float> %v, i32 1
+  %e2 = extractelement <4 x float> %v, i32 2
+  %e3 = extractelement <4 x float> %v, i32 3
+  %d0 = fpext float %e0 to double
+  %d1 = fpext float %e1 to double
+  %d2 = fpext float %e2 to double
+  %d3 = fpext float %e3 to double
+  %p = call i32 (ptr, ...) @printf(ptr @fmt_f4, ptr %name, double %d0, double %d1, double %d2, double %d3)
+  ret void
+}
+
+define i32 @main() {
+entry:
+  %vi32 = call <4 x i32> @llvm.x86.sse2.psrai.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 1)
+  call void @show_v4(ptr @d1, <4 x i32> %vi32)
+  %vi32b = call <4 x i32> @llvm.x86.sse2.psrai.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 31)
+  call void @show_v4(ptr @d31, <4 x i32> %vi32b)
+  %vi32c = call <4 x i32> @llvm.x86.sse2.psrai.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 33)
+  call void @show_v4(ptr @d33, <4 x i32> %vi32c)
+  %vi32d = call <4 x i32> @llvm.x86.sse2.psrli.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 1)
+  call void @show_v4(ptr @rd1, <4 x i32> %vi32d)
+  %vi32e = call <4 x i32> @llvm.x86.sse2.psrli.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 32)
+  call void @show_v4(ptr @rd32, <4 x i32> %vi32e)
+  %vi32f = call <4 x i32> @llvm.x86.sse2.pslli.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 1)
+  call void @show_v4(ptr @ld1, <4 x i32> %vi32f)
+  %vi32g = call <4 x i32> @llvm.x86.sse2.pslli.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, i32 32)
+  call void @show_v4(ptr @ld32, <4 x i32> %vi32g)
+
+  %vi16 = call <8 x i16> @llvm.x86.sse2.psrai.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, i32 2)
+  call void @show_v8(ptr @w1, <8 x i16> %vi16)
+  %vi16b = call <8 x i16> @llvm.x86.sse2.psrai.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, i32 20)
+  call void @show_v8(ptr @w20, <8 x i16> %vi16b)
+  %vi16c = call <8 x i16> @llvm.x86.sse2.psrli.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, i32 1)
+  call void @show_v8(ptr @rw, <8 x i16> %vi16c)
+  %vi16d = call <8 x i16> @llvm.x86.sse2.pslli.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, i32 2)
+  call void @show_v8(ptr @lw, <8 x i16> %vi16d)
+
+  %vi64 = call <2 x i64> @llvm.x86.sse2.psrli.q(<2 x i64> <i64 -8, i64 0>, i32 1)
+  call void @show_v2q(ptr @rq, <2 x i64> %vi64)
+  %vi64b = call <2 x i64> @llvm.x86.sse2.pslli.q(<2 x i64> <i64 -8, i64 1>, i32 4)
+  call void @show_v2q(ptr @lq, <2 x i64> %vi64b)
+  %vi64c = call <2 x i64> @llvm.x86.sse2.pslli.q(<2 x i64> <i64 -8, i64 1>, i32 64)
+  call void @show_v2q(ptr @lq64, <2 x i64> %vi64c)
+
+  %vpsra = call <4 x i32> @llvm.x86.sse2.psra.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, <4 x i32> <i32 1, i32 0, i32 99, i32 99>)
+  call void @show_v4(ptr @vd, <4 x i32> %vpsra)
+  %vpsrl = call <4 x i32> @llvm.x86.sse2.psrl.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, <4 x i32> <i32 1, i32 0, i32 99, i32 99>)
+  call void @show_v4(ptr @vrd, <4 x i32> %vpsrl)
+  %vpsll = call <4 x i32> @llvm.x86.sse2.psll.d(<4 x i32> <i32 -8, i32 8, i32 1, i32 -1>, <4 x i32> <i32 1, i32 0, i32 99, i32 99>)
+  call void @show_v4(ptr @vld, <4 x i32> %vpsll)
+  %vpsraw = call <8 x i16> @llvm.x86.sse2.psra.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, <8 x i16> <i16 2, i16 0, i16 0, i16 0, i16 99, i16 99, i16 99, i16 99>)
+  call void @show_v8(ptr @vw, <8 x i16> %vpsraw)
+  %vpsrlw = call <8 x i16> @llvm.x86.sse2.psrl.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, <8 x i16> <i16 1, i16 0, i16 0, i16 0, i16 99, i16 99, i16 99, i16 99>)
+  call void @show_v8(ptr @vrw, <8 x i16> %vpsrlw)
+  %vpsllw = call <8 x i16> @llvm.x86.sse2.psll.w(<8 x i16> <i16 -8, i16 8, i16 -1, i16 1, i16 0, i16 0, i16 0, i16 0>, <8 x i16> <i16 2, i16 0, i16 0, i16 0, i16 99, i16 99, i16 99, i16 99>)
+  call void @show_v8(ptr @vlw, <8 x i16> %vpsllw)
+  %vpsrlq = call <2 x i64> @llvm.x86.sse2.psrl.q(<2 x i64> <i64 -8, i64 0>, <2 x i64> <i64 2, i64 99>)
+  call void @show_v2q(ptr @vrq, <2 x i64> %vpsrlq)
+  %vpsllq = call <2 x i64> @llvm.x86.sse2.psll.q(<2 x i64> <i64 -8, i64 1>, <2 x i64> <i64 3, i64 0>)
+  call void @show_v2q(ptr @vlq, <2 x i64> %vpsllq)
+
+  %c0 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float 2.5, float 0.0, float 0.0, float 0.0>)
+  %c1 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float 3.5, float 0.0, float 0.0, float 0.0>)
+  %c2 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float -2.5, float 0.0, float 0.0, float 0.0>)
+  call void @show_i32x3(ptr @cvtss, i32 %c0, i32 %c1, i32 %c2)
+  %t0 = call i32 @llvm.x86.sse.cvttss2si(<4 x float> <float 2.9, float 0.0, float 0.0, float 0.0>)
+  %t1 = call i32 @llvm.x86.sse.cvttss2si(<4 x float> <float -2.9, float 0.0, float 0.0, float 0.0>)
+  call void @show_i32x2(ptr @cvttss, i32 %t0, i32 %t1)
+  %s64a = call i64 @llvm.x86.sse.cvtss2si64(<4 x float> <float 3.5, float 0.0, float 0.0, float 0.0>)
+  %s64b = call i64 @llvm.x86.sse.cvttss2si64(<4 x float> <float -2.9, float 0.0, float 0.0, float 0.0>)
+  call void @show_i64x2(ptr @cvtss64, i64 %s64a, i64 %s64b)
+  %bad0 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float 0x7FF8000000000000, float 0.0, float 0.0, float 0.0>)
+  %bad1 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float 0x7FF0000000000000, float 0.0, float 0.0, float 0.0>)
+  %bad2 = call i32 @llvm.x86.sse.cvttss2si(<4 x float> <float 0x47B0000000000000, float 0.0, float 0.0, float 0.0>)
+  call void @show_i32x3(ptr @cvtssbad, i32 %bad0, i32 %bad1, i32 %bad2)
+  call void @llvm.set.rounding(i32 2)
+  %r0 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float 2.1, float 0.0, float 0.0, float 0.0>)
+  call void @llvm.set.rounding(i32 3)
+  %r1 = call i32 @llvm.x86.sse.cvtss2si(<4 x float> <float 2.9, float 0.0, float 0.0, float 0.0>)
+  call void @llvm.set.rounding(i32 1)
+  call void @show_i32x2(ptr @cvtssround, i32 %r0, i32 %r1)
+
+  %d0 = call i32 @llvm.x86.sse2.cvtsd2si(<2 x double> <double 2.5, double 0.0>)
+  %d1 = call i32 @llvm.x86.sse2.cvttsd2si(<2 x double> <double -2.9, double 0.0>)
+  call void @show_i32x2(ptr @cvtsd, i32 %d0, i32 %d1)
+  %dq0 = call i64 @llvm.x86.sse2.cvtsd2si64(<2 x double> <double 3.5, double 0.0>)
+  %dq1 = call i64 @llvm.x86.sse2.cvttsd2si64(<2 x double> <double 0x43E0000000000000, double 0.0>)
+  call void @show_i64x2(ptr @cvtsd64, i64 %dq0, i64 %dq1)
+
+  %vps = call <4 x i32> @llvm.x86.sse2.cvtps2dq(<4 x float> <float 2.5, float 3.5, float -2.5, float 1.1>)
+  call void @show_v4(ptr @cvtps, <4 x i32> %vps)
+  %vtps = call <4 x i32> @llvm.x86.sse2.cvttps2dq(<4 x float> <float 2.9, float -2.9, float 0x7FF0000000000000, float 0x7FF8000000000000>)
+  call void @show_v4(ptr @cvttps, <4 x i32> %vtps)
+  %vpd = call <4 x i32> @llvm.x86.sse2.cvtpd2dq(<2 x double> <double 2.5, double 3.5>)
+  call void @show_v4(ptr @cvtpd, <4 x i32> %vpd)
+  %vtpd = call <4 x i32> @llvm.x86.sse2.cvttpd2dq(<2 x double> <double -2.9, double 1.9>)
+  call void @show_v4(ptr @cvttpd, <4 x i32> %vtpd)
+  %vpdps = call <4 x float> @llvm.x86.sse2.cvtpd2ps(<2 x double> <double 1.5, double -2.25>)
+  call void @show_f4(ptr @cvtpdps, <4 x float> %vpdps)
+  %vsdss = call <4 x float> @llvm.x86.sse2.cvtsd2ss(<4 x float> <float 4.0, float 5.0, float 6.0, float 7.0>, <2 x double> <double 2.5, double 9.0>)
+  call void @show_f4(ptr @cvtsdss, <4 x float> %vsdss)
+
+  %m0 = call i32 @llvm.x86.sse.movmsk.ps(<4 x float> <float -1.0, float 2.0, float -0.0, float 3.0>)
+  %m1 = call i32 @llvm.x86.sse.movmsk.ps(<4 x float> <float 1.0, float -2.0, float 3.0, float 4.0>)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt_mask2, ptr @mmps, i32 %m0, i32 %m1)
+  %m2 = call i32 @llvm.x86.sse2.movmsk.pd(<2 x double> <double -3.0, double -0.0>)
+  %m3 = call i32 @llvm.x86.sse2.movmsk.pd(<2 x double> <double 1.0, double -2.0>)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt_mask2, ptr @mmpd, i32 %m2, i32 %m3)
+  call void @llvm.x86.sse.sfence()
+  call void @llvm.x86.sse2.lfence()
+  call void @llvm.x86.sse2.mfence()
+  call void @llvm.x86.sse2.pause()
+  ret i32 0
+}

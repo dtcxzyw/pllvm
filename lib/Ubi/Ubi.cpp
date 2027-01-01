@@ -6,6 +6,7 @@
 #include "VaList.h"
 
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/APSInt.h"
 #include "llvm/ADT/FloatingPointMode.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -59,6 +60,305 @@ DeterministicHostEnvironment::clockGetTime(int ClockId) const {
   uint64_t Result = Now;
   Now += Step;
   return std::chrono::nanoseconds(Result);
+}
+
+static AnyValue poisonResult(ExecutorBase &Exec, CallBase &CB) {
+  return AnyValue::getPoisonValue(Exec.getContext(), CB.getType());
+}
+
+static std::optional<std::pair<unsigned, Type *>> getVectorTypeInfo(Type *Ty) {
+  auto *VT = dyn_cast<FixedVectorType>(Ty);
+  if (!VT)
+    return std::nullopt;
+  return std::pair<unsigned, Type *>{VT->getNumElements(),
+                                     VT->getElementType()};
+}
+
+static std::optional<SmallVector<APInt, 16>>
+getIntegerVectorLanes(ExecutorBase &Exec, StringRef Name, const AnyValue &Value,
+                      unsigned Lanes, unsigned Width) {
+  if (Value.isPoison())
+    return std::nullopt;
+  if (!Value.isAggregate() || Value.asAggregate().size() != Lanes) {
+    Exec.reportError() << Name << ": expected a " << Lanes
+                       << "-lane vector operand.";
+    return std::nullopt;
+  }
+  SmallVector<APInt, 16> Result;
+  Result.reserve(Lanes);
+  for (const AnyValue &Lane : Value.asAggregate()) {
+    if (Lane.isPoison())
+      return std::nullopt;
+    if (!Lane.isInteger() || Lane.asInteger().getBitWidth() != Width) {
+      Exec.reportError() << Name << ": vector lane is not an i" << Width << ".";
+      return std::nullopt;
+    }
+    Result.push_back(Lane.asInteger());
+  }
+  return Result;
+}
+
+static std::optional<SmallVector<APFloat, 8>>
+getFloatVectorLanes(ExecutorBase &Exec, StringRef Name, const AnyValue &Value,
+                    unsigned Lanes, const fltSemantics &Semantics) {
+  if (Value.isPoison())
+    return std::nullopt;
+  if (!Value.isAggregate() || Value.asAggregate().size() != Lanes) {
+    Exec.reportError() << Name << ": expected a " << Lanes
+                       << "-lane vector operand.";
+    return std::nullopt;
+  }
+  SmallVector<APFloat, 8> Result;
+  Result.reserve(Lanes);
+  for (const AnyValue &Lane : Value.asAggregate()) {
+    if (Lane.isPoison())
+      return std::nullopt;
+    if (!Lane.isFloat() || &Lane.asFloat().getSemantics() != &Semantics) {
+      Exec.reportError() << Name << ": vector lane has the wrong float type.";
+      return std::nullopt;
+    }
+    Result.push_back(Lane.asFloat());
+  }
+  return Result;
+}
+
+static std::optional<APFloat>
+getScalarFloatLane(ExecutorBase &Exec, StringRef Name, const AnyValue &Value,
+                   unsigned Lanes, const fltSemantics &Semantics) {
+  if (Value.isPoison())
+    return std::nullopt;
+  if (!Value.isAggregate() || Value.asAggregate().size() != Lanes) {
+    Exec.reportError() << Name << ": expected a " << Lanes
+                       << "-lane vector operand.";
+    return std::nullopt;
+  }
+  const AnyValue &Lane = Value.asAggregate()[0];
+  if (Lane.isPoison())
+    return std::nullopt;
+  if (!Lane.isFloat() || &Lane.asFloat().getSemantics() != &Semantics) {
+    Exec.reportError() << Name << ": scalar lane has the wrong float type.";
+    return std::nullopt;
+  }
+  return Lane.asFloat();
+}
+
+static AnyValue makeIntegerVector(SmallVectorImpl<APInt> &Lanes) {
+  std::vector<AnyValue> Result;
+  Result.reserve(Lanes.size());
+  for (APInt &Lane : Lanes)
+    Result.emplace_back(std::move(Lane));
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue makeFloatVector(SmallVectorImpl<APFloat> &Lanes) {
+  std::vector<AnyValue> Result;
+  Result.reserve(Lanes.size());
+  for (APFloat &Lane : Lanes)
+    Result.emplace_back(std::move(Lane));
+  return AnyValue(std::move(Result));
+}
+
+static AnyValue shiftIntegerVector(ExecutorBase &Exec, CallBase &CB,
+                                   StringRef Name, ArrayRef<AnyValue> Args,
+                                   bool IsLeft, bool IsArithmetic,
+                                   bool Immediate) {
+  if (Args.size() < 2) {
+    Exec.reportError() << Name << ": missing shift operands.";
+    return poisonResult(Exec, CB);
+  }
+  auto Info = getVectorTypeInfo(CB.getType());
+  if (!Info || !Info->second->isIntegerTy()) {
+    Exec.reportError() << Name << ": result is not an integer vector.";
+    return poisonResult(Exec, CB);
+  }
+  unsigned Lanes = Info->first;
+  unsigned Width = Info->second->getIntegerBitWidth();
+  auto LaneValues = getIntegerVectorLanes(Exec, Name, Args[0], Lanes, Width);
+  if (!LaneValues)
+    return poisonResult(Exec, CB);
+
+  unsigned Shift = 0;
+  if (Immediate) {
+    if (Args[1].isPoison())
+      return poisonResult(Exec, CB);
+    if (!Args[1].isInteger()) {
+      Exec.reportError() << Name << ": shift count is not an integer.";
+      return poisonResult(Exec, CB);
+    }
+    const APInt &Count = Args[1].asInteger();
+    if (Count.uge(Width))
+      Shift = Width;
+    else
+      Shift = Count.getZExtValue();
+  } else {
+    auto CountLanes = getIntegerVectorLanes(Exec, Name, Args[1], Lanes, Width);
+    if (!CountLanes)
+      return poisonResult(Exec, CB);
+    APInt Count(64, 0);
+    unsigned CountLanesNeeded = std::min<unsigned>(Lanes, 64 / Width);
+    for (unsigned I = 0; I != CountLanesNeeded; ++I)
+      Count |= (*CountLanes)[I].zextOrTrunc(64).shl(I * Width);
+    if (Count.uge(Width))
+      Shift = Width;
+    else
+      Shift = Count.getZExtValue();
+  }
+
+  for (APInt &Lane : *LaneValues) {
+    if (IsLeft)
+      Lane = Lane.shl(Shift);
+    else if (IsArithmetic)
+      Lane = Lane.ashr(Shift);
+    else
+      Lane = Lane.lshr(Shift);
+  }
+  return makeIntegerVector(*LaneValues);
+}
+
+static APInt convertFloatToSignedInt(const APFloat &Value, unsigned Width,
+                                     RoundingMode RM) {
+  APSInt Converted(APInt(Width, 0), /*IsUnsigned=*/false);
+  bool IsExact = false;
+  APFloat::opStatus Status = Value.convertToInteger(Converted, RM, &IsExact);
+  if (Status & (APFloat::opInvalidOp | APFloat::opOverflow))
+    return APInt::getSignedMinValue(Width);
+  return APInt(Converted);
+}
+
+static AnyValue convertScalarFloatToInt(ExecutorBase &Exec, CallBase &CB,
+                                        StringRef Name, ArrayRef<AnyValue> Args,
+                                        unsigned SrcLanes,
+                                        const fltSemantics &SrcSemantics,
+                                        bool Truncate) {
+  if (Args.size() < 1) {
+    Exec.reportError() << Name << ": missing float operand.";
+    return poisonResult(Exec, CB);
+  }
+  auto *RetTy = dyn_cast<IntegerType>(CB.getType());
+  if (!RetTy) {
+    Exec.reportError() << Name << ": result is not an integer.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getScalarFloatLane(Exec, Name, Args[0], SrcLanes, SrcSemantics);
+  if (!Src)
+    return poisonResult(Exec, CB);
+  RoundingMode RM = Truncate ? RoundingMode::TowardZero
+                             : Exec.getContext().getCurrentRoundingMode();
+  return AnyValue(convertFloatToSignedInt(*Src, RetTy->getBitWidth(), RM));
+}
+
+static AnyValue convertFloatVectorToInt(ExecutorBase &Exec, CallBase &CB,
+                                        StringRef Name, ArrayRef<AnyValue> Args,
+                                        unsigned SrcLanes,
+                                        const fltSemantics &SrcSemantics,
+                                        bool Truncate) {
+  if (Args.size() < 1) {
+    Exec.reportError() << Name << ": missing float vector operand.";
+    return poisonResult(Exec, CB);
+  }
+  auto Info = getVectorTypeInfo(CB.getType());
+  if (!Info || !Info->second->isIntegerTy()) {
+    Exec.reportError() << Name << ": result is not an integer vector.";
+    return poisonResult(Exec, CB);
+  }
+  unsigned DstLanes = Info->first;
+  unsigned DstWidth = Info->second->getIntegerBitWidth();
+  if (SrcLanes > DstLanes) {
+    Exec.reportError() << Name << ": source does not fit in result vector.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getFloatVectorLanes(Exec, Name, Args[0], SrcLanes, SrcSemantics);
+  if (!Src)
+    return poisonResult(Exec, CB);
+  RoundingMode RM = Truncate ? RoundingMode::TowardZero
+                             : Exec.getContext().getCurrentRoundingMode();
+  SmallVector<APInt, 8> Result;
+  Result.reserve(DstLanes);
+  for (const APFloat &Value : *Src)
+    Result.push_back(convertFloatToSignedInt(Value, DstWidth, RM));
+  while (Result.size() < DstLanes)
+    Result.push_back(APInt(DstWidth, 0));
+  return makeIntegerVector(Result);
+}
+
+static AnyValue convertDoubleVectorToFloatVector(ExecutorBase &Exec,
+                                                 CallBase &CB, StringRef Name,
+                                                 ArrayRef<AnyValue> Args) {
+  if (Args.size() < 1) {
+    Exec.reportError() << Name << ": missing double vector operand.";
+    return poisonResult(Exec, CB);
+  }
+  auto Info = getVectorTypeInfo(CB.getType());
+  if (!Info || !Info->second->isFloatTy()) {
+    Exec.reportError() << Name << ": result is not a float vector.";
+    return poisonResult(Exec, CB);
+  }
+  unsigned DstLanes = Info->first;
+  if (DstLanes < 2) {
+    Exec.reportError() << Name << ": result vector is too short.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getFloatVectorLanes(Exec, Name, Args[0], 2, APFloat::IEEEdouble());
+  if (!Src)
+    return poisonResult(Exec, CB);
+  RoundingMode RM = Exec.getContext().getCurrentRoundingMode();
+  SmallVector<APFloat, 8> Result;
+  Result.reserve(DstLanes);
+  for (const APFloat &Value : *Src) {
+    APFloat Converted(Value);
+    bool LosesInfo = false;
+    Converted.convert(APFloat::IEEEsingle(), RM, &LosesInfo);
+    Result.push_back(std::move(Converted));
+  }
+  while (Result.size() < DstLanes)
+    Result.push_back(APFloat::getZero(APFloat::IEEEsingle()));
+  return makeFloatVector(Result);
+}
+
+static AnyValue convertDoubleScalarToFloatVector(ExecutorBase &Exec,
+                                                 CallBase &CB, StringRef Name,
+                                                 ArrayRef<AnyValue> Args) {
+  if (Args.size() < 2) {
+    Exec.reportError() << Name << ": missing conversion operands.";
+    return poisonResult(Exec, CB);
+  }
+  auto Info = getVectorTypeInfo(CB.getType());
+  if (!Info || !Info->second->isFloatTy()) {
+    Exec.reportError() << Name << ": result is not a float vector.";
+    return poisonResult(Exec, CB);
+  }
+  auto Dst = getFloatVectorLanes(Exec, Name, Args[0], Info->first,
+                                 APFloat::IEEEsingle());
+  if (!Dst)
+    return poisonResult(Exec, CB);
+  auto Src = getScalarFloatLane(Exec, Name, Args[1], 2, APFloat::IEEEdouble());
+  if (!Src)
+    return poisonResult(Exec, CB);
+  APFloat Converted(*Src);
+  bool LosesInfo = false;
+  Converted.convert(APFloat::IEEEsingle(),
+                    Exec.getContext().getCurrentRoundingMode(), &LosesInfo);
+  (*Dst)[0] = std::move(Converted);
+  return makeFloatVector(*Dst);
+}
+
+static AnyValue movemaskFloatVector(ExecutorBase &Exec, CallBase &CB,
+                                    StringRef Name, ArrayRef<AnyValue> Args,
+                                    unsigned Lanes,
+                                    const fltSemantics &Semantics) {
+  if (Args.size() < 1) {
+    Exec.reportError() << Name << ": missing vector operand.";
+    return poisonResult(Exec, CB);
+  }
+  auto Src = getFloatVectorLanes(Exec, Name, Args[0], Lanes, Semantics);
+  if (!Src)
+    return poisonResult(Exec, CB);
+  uint64_t Mask = 0;
+  for (auto [Index, Lane] : enumerate(*Src)) {
+    if (Lane.isNegative())
+      Mask |= uint64_t{1} << Index;
+  }
+  return AnyValue(APInt(32, Mask));
 }
 
 namespace {
@@ -403,6 +703,97 @@ public:
       }
       return AnyValue(APInt(32, Mask));
     }
+    case Intrinsic::x86_sse2_pslli_w:
+      return shiftIntegerVector(Exec, CB, "pslli.w", Args, /*IsLeft=*/true,
+                                /*IsArithmetic=*/false, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_pslli_d:
+      return shiftIntegerVector(Exec, CB, "pslli.d", Args, /*IsLeft=*/true,
+                                /*IsArithmetic=*/false, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_pslli_q:
+      return shiftIntegerVector(Exec, CB, "pslli.q", Args, /*IsLeft=*/true,
+                                /*IsArithmetic=*/false, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_psrli_w:
+      return shiftIntegerVector(Exec, CB, "psrli.w", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/false, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_psrli_d:
+      return shiftIntegerVector(Exec, CB, "psrli.d", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/false, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_psrli_q:
+      return shiftIntegerVector(Exec, CB, "psrli.q", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/false, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_psrai_w:
+      return shiftIntegerVector(Exec, CB, "psrai.w", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/true, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_psrai_d:
+      return shiftIntegerVector(Exec, CB, "psrai.d", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/true, /*Immediate=*/true);
+    case Intrinsic::x86_sse2_psll_w:
+      return shiftIntegerVector(Exec, CB, "psll.w", Args, /*IsLeft=*/true,
+                                /*IsArithmetic=*/false, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psll_d:
+      return shiftIntegerVector(Exec, CB, "psll.d", Args, /*IsLeft=*/true,
+                                /*IsArithmetic=*/false, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psll_q:
+      return shiftIntegerVector(Exec, CB, "psll.q", Args, /*IsLeft=*/true,
+                                /*IsArithmetic=*/false, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psrl_w:
+      return shiftIntegerVector(Exec, CB, "psrl.w", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/false, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psrl_d:
+      return shiftIntegerVector(Exec, CB, "psrl.d", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/false, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psrl_q:
+      return shiftIntegerVector(Exec, CB, "psrl.q", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/false, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psra_w:
+      return shiftIntegerVector(Exec, CB, "psra.w", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/true, /*Immediate=*/false);
+    case Intrinsic::x86_sse2_psra_d:
+      return shiftIntegerVector(Exec, CB, "psra.d", Args, /*IsLeft=*/false,
+                                /*IsArithmetic=*/true, /*Immediate=*/false);
+    case Intrinsic::x86_sse_cvtss2si:
+    case Intrinsic::x86_sse_cvtss2si64:
+      return convertScalarFloatToInt(Exec, CB, "cvtss2si", Args, 4,
+                                     APFloat::IEEEsingle(), /*Truncate=*/false);
+    case Intrinsic::x86_sse_cvttss2si:
+    case Intrinsic::x86_sse_cvttss2si64:
+      return convertScalarFloatToInt(Exec, CB, "cvttss2si", Args, 4,
+                                     APFloat::IEEEsingle(), /*Truncate=*/true);
+    case Intrinsic::x86_sse2_cvtsd2si:
+    case Intrinsic::x86_sse2_cvtsd2si64:
+      return convertScalarFloatToInt(Exec, CB, "cvtsd2si", Args, 2,
+                                     APFloat::IEEEdouble(), /*Truncate=*/false);
+    case Intrinsic::x86_sse2_cvttsd2si:
+    case Intrinsic::x86_sse2_cvttsd2si64:
+      return convertScalarFloatToInt(Exec, CB, "cvttsd2si", Args, 2,
+                                     APFloat::IEEEdouble(), /*Truncate=*/true);
+    case Intrinsic::x86_sse2_cvtps2dq:
+      return convertFloatVectorToInt(Exec, CB, "cvtps2dq", Args, 4,
+                                     APFloat::IEEEsingle(), /*Truncate=*/false);
+    case Intrinsic::x86_sse2_cvttps2dq:
+      return convertFloatVectorToInt(Exec, CB, "cvttps2dq", Args, 4,
+                                     APFloat::IEEEsingle(), /*Truncate=*/true);
+    case Intrinsic::x86_sse2_cvtpd2dq:
+      return convertFloatVectorToInt(Exec, CB, "cvtpd2dq", Args, 2,
+                                     APFloat::IEEEdouble(), /*Truncate=*/false);
+    case Intrinsic::x86_sse2_cvttpd2dq:
+      return convertFloatVectorToInt(Exec, CB, "cvttpd2dq", Args, 2,
+                                     APFloat::IEEEdouble(), /*Truncate=*/true);
+    case Intrinsic::x86_sse2_cvtpd2ps:
+      return convertDoubleVectorToFloatVector(Exec, CB, "cvtpd2ps", Args);
+    case Intrinsic::x86_sse2_cvtsd2ss:
+      return convertDoubleScalarToFloatVector(Exec, CB, "cvtsd2ss", Args);
+    case Intrinsic::x86_sse_movmsk_ps:
+      return movemaskFloatVector(Exec, CB, "movmsk.ps", Args, 4,
+                                 APFloat::IEEEsingle());
+    case Intrinsic::x86_sse2_movmsk_pd:
+      return movemaskFloatVector(Exec, CB, "movmsk.pd", Args, 2,
+                                 APFloat::IEEEdouble());
+    case Intrinsic::x86_sse_sfence:
+    case Intrinsic::x86_sse2_lfence:
+    case Intrinsic::x86_sse2_mfence:
+    case Intrinsic::x86_sse2_pause:
+      return AnyValue();
     case Intrinsic::ptrmask: {
       if (Args.size() < 2) {
         Exec.reportError() << "ptrmask: missing operands.";
