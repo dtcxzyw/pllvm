@@ -4,6 +4,7 @@ import hashlib
 import json
 import tomllib
 import zipfile
+from pathlib import Path
 
 import pytest
 from tools.portc import portc, portcomments, portlib
@@ -97,6 +98,65 @@ def test_write_recipe_records_link_args(tmp_path):
     assert data["translate"]["macros"] is True
     assert data["translate"]["fields"] is True
     assert data["translate"]["comments"] is True
+
+
+def test_project_modules_deduplicates_shared_sources(tmp_path):
+    recipe = tmp_path / "portc.toml"
+    recipe.write_text('[upstream]\nname = "pkg"\n')
+    manifest = portc.Manifest(recipe)
+
+    def module(name: str, rel_source: str) -> portc.Module:
+        source = tmp_path / rel_source
+        command = portc.CompileCommand(
+            source=source,
+            native_object=tmp_path / "obj" / f"{name}.o",
+            cwd=tmp_path,
+            argv=[],
+        )
+        return portc.Module(
+            source=source,
+            rel_source=Path(rel_source),
+            module_path=rel_source.removesuffix(".c").replace("/", "."),
+            pll=manifest.build / "pll" / Path(rel_source).with_suffix(".pll"),
+            obj=manifest.build / "obj" / Path(rel_source).with_suffix(".o"),
+            flags=["-O2"],
+            command=command,
+        )
+
+    shared = module("shared", "common.c")
+    main_a = module("main_a", "a.c")
+    main_b = module("main_b", "b.c")
+    obj_a = tmp_path / "a.o"
+    obj_b = tmp_path / "b.o"
+    shared_a = tmp_path / "a_common.o"
+    shared_b = tmp_path / "b_common.o"
+    targets = [
+        portc.ProjectTarget(
+            name="a",
+            objects=[obj_a, shared_a],
+            main_object=obj_a,
+            main_module=main_a,
+        ),
+        portc.ProjectTarget(
+            name="b",
+            objects=[obj_b, shared_b],
+            main_object=obj_b,
+            main_module=main_b,
+        ),
+    ]
+    object_map = {
+        obj_a: main_a,
+        obj_b: main_b,
+        shared_a: shared,
+        shared_b: shared,
+    }
+
+    modules = portc.project_modules(manifest, object_map, targets)
+
+    support = [m for m in modules if m.module_path not in {"a", "b"}]
+    assert len(support) == 1
+    assert support[0].source == shared.source
+    assert support[0].pll == manifest.dir / "src" / "port" / "common.pll"
 
 
 def test_file_decls_skips_only_the_malformed_node():

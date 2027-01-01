@@ -1345,7 +1345,7 @@ def project_modules(
 ) -> list[Module]:
     main_objects = {target.main_object for target in targets}
     modules: list[Module] = []
-    non_main: set[Path] = set()
+    non_main: dict[Path, Module] = {}
     for target in targets:
         for obj in target.objects:
             if obj in main_objects and obj != target.main_object:
@@ -1353,15 +1353,18 @@ def project_modules(
                     f"{target.name}: main object {obj} is also needed by another target"
                 )
             if obj != target.main_object:
-                non_main.add(obj)
+                module = object_map[obj]
+                # The same source compiled into several targets with identical
+                # flags maps to one translation module. Emit that module once;
+                # linking it into each target is enough.
+                non_main.setdefault(module.pll, module)
 
     # pllvm derives a module name from the file stem, so support module stems
     # must stay unique across the whole package.  Keep target names intact and
     # disambiguate support modules that collide with them or with each other.
     pll_root = manifest.build / "pll"
     used_stems = {target.name for target in targets}
-    for obj in sorted(non_main):
-        old = object_map[obj]
+    for old in sorted(non_main.values(), key=lambda module: module.pll.as_posix()):
         relative = old.pll.relative_to(pll_root)
         stem = unique_module_stem(relative.stem, used_stems)
         used_stems.add(stem)
